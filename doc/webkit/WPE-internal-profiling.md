@@ -131,6 +131,52 @@ Detailed tracing had a higher emulated forward p95. Use coarse mode
 for timing and detail mode for text call counts. Physical timing
 and overhead remain unmeasured.
 
+## Controlled diagnostics
+
+The navigation diagnostic stops at `LOAD_FINISHED` before ReaderSession
+pagination-tail work or snapshot capture. It serves identical long XHTML
+and resources with the same 1440 × 1920 viewport and font settings.
+Each navigation variant ran in three fresh sessions on both runtimes.
+
+| Forward navigation | Navigation wall median / p95 | Full-frame layout CPU median / p95 |
+|---|---:|---:|
+| Native, body columns | 21.10 / 22.96 ms | 10.19 / 10.81 ms |
+| Native, continuous | 17.27 / 18.86 ms | 6.68 / 7.10 ms |
+| Cortex-A9 emulation, body columns | 245.57 / 319.35 ms | 175.66 / 255.25 ms |
+| Cortex-A9 emulation, continuous | 197.56 / 270.74 ms | 126.83 / 190.63 ms |
+
+The median reduction across matched forward pairs was 3.38 ms layout
+CPU natively and 25.14 ms under emulation. Both modes ran one full
+layout pass. The detailed runs counted 15,372 width measurements and
+12 HarfBuzz calls per crossing in both modes. The treatment therefore
+isolates incremental work within fragmented layout on this fixture.
+
+The synthetic widow fixture forced 16 restarts under the authored
+3/2 rule. Setting 1/1 removed those restarts and reduced the inline
+layout count from 48 to 32, with little change in layout CPU. The
+2/2 treatment retained the restarts natively and removed them under
+emulation. All variants produced 32 columns. The representative
+long-text workload had no widow restarts.
+
+Simplifying selector matching reduced style CPU from 8.50 to 3.19 ms
+natively and from 65.98 to 26.19 ms under emulation on the same synthetic
+DOM. Removing inline wrappers with the simpler stylesheet reduced
+layout CPU and held the column extent fixed. Both column count and
+layout CPU grew as text length increased, so the length sweep alone
+cannot separate those two effects. Embedded font files were fetched on
+initial open and reused during equivalent navigation in the retained
+process. The embedded-font case still performed more shaping on every
+load. Fresh profiles did not reset the operating system page cache.
+
+After settling, a real column scroll produced one intermediate paint
+and zero layouts. A no-op scroll produced neither. Font-size and
+viewport changes each produced one layout and one paint. Holding an
+embedded font response shifted paint timing on both runtimes while
+the total paint count stayed fixed. Holding a PNG response increased
+the native paint count from three to five and left the emulated
+median at three. No production rendering or readiness behavior
+changed. Physical Forma validation is a separate measurement.
+
 ## Reproduce
 
 Build the pinned renderer and generate the fixtures using the
