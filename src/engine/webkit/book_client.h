@@ -2,7 +2,7 @@
 
 #include <QtGlobal>
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
 
 #  include "engine/query.h"
 #  include "engine/links.h"
@@ -81,6 +81,8 @@ public:
     // Close detaches completions immediately. The object deletes itself after
     // the process and the outstanding worker resource request have drained.
     void close();
+    // An opening that never starts a renderer still owes its source to the drain.
+    static void releaseSource(std::shared_ptr<WebResources>);
     static void drain(Post);
 
 private:

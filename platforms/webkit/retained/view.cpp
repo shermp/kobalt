@@ -579,7 +579,7 @@ void View::rangeRects(const Location &start, const Location &end,
                 RangeGeometry geometry;
                 const auto edge = [value](unsigned index) {
                     g_autoptr(JSCValue) row = jsc_value_object_get_property_at_index(value, index);
-                    int fixed, first, last, direction;
+                    int fixed = 0, first = 0, last = 0, direction = 0;
                     if (!row || !jsc_value_is_array(row) || !integer(row, 0, 0, 2048, fixed)
                         || !integer(row, 1, 0, 2048, first)
                         || !integer(row, 2, first + 1, 2048, last)

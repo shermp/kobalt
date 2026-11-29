@@ -35,7 +35,7 @@
 #include <QFile>
 #include <QUrl>
 #include <functional>
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
 #  include <signal.h>
 #endif
 
@@ -2699,7 +2699,7 @@ static int webKitReader(int argc, char **argv)
     const auto identity = QUrl::fromLocalFile(path).toString();
     QTimer::singleShot(0, &app, [&] {
         const auto launcher = qgetenv("KOBALT_WPE_RENDERER");
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
         QTemporaryDir child;
         QFile recorder(child.filePath("run"));
         require(child.isValid() && recorder.open(QIODevice::WriteOnly),
@@ -2730,17 +2730,84 @@ static int webKitReader(int argc, char **argv)
         QEventLoop finished;
         OpeningResult outcome;
         const QSize firstSize(320, 260);
+        {
+            ReaderSession interrupted(test::readerFonts(), test::readerPlaceholder());
+            const auto source = std::make_shared<SourceLease>();
+            auto owner = std::make_shared<int>(0);
+            const std::weak_ptr<int> lifetime = owner;
+            auto resources = trackedResourceFactory(path, source, owner);
+            owner.reset();
+            bool cancelled = false;
+            interrupted.open({ identity, path, firstSize, {}, {}, source, std::move(resources) },
+                             [&](OpeningResult result) {
+                                 cancelled = result.failure()
+                                         && result.failure()->kind == OpeningFailureKind::Cancelled;
+                             });
+            // Let admission finish while its GUI delivery is still queued.
+            QSemaphore admitted;
+            qt::invoke(engineWorker(), [&] { admitted.release(); }, Qt::QueuedConnection);
+            require(admitted.tryAcquire(1, 5000) && !lifetime.expired(),
+                    "The pending WebKit opening did not retain its admitted source");
+            interrupted.cancelSource();
+            ReaderSession::drain([&] { finished.quit(); });
+            finished.exec();
+            require(cancelled && lifetime.expired() && !interrupted.busy(),
+                    "The cancelled WebKit admission outlived the reader drain");
+        }
+        for (const auto kind : { OpeningFailureKind::Cancelled, OpeningFailureKind::Revoked }) {
+            ReaderSession interrupted(test::readerFonts(), test::readerPlaceholder());
+            const auto source = std::make_shared<SourceLease>();
+            int completions = 0;
+            interrupted.open(
+                    { identity,
+                      path,
+                      firstSize,
+                      {},
+                      {},
+                      source,
+                      localResourceFactory(path, source) },
+                    [&](OpeningResult result) {
+                        ++completions;
+                        require(result.failure() && result.failure()->kind == kind
+                                        && !interrupted.busy() && interrupted.image().isNull(),
+                                "Interrupted first WebKit render published a frame or wrong outcome");
+                        finished.quit();
+                    },
+                    [&](OpeningStage stage, int percent) {
+                        if (stage != OpeningStage::Ready || percent != 0)
+                            return;
+                        if (kind == OpeningFailureKind::Revoked)
+                            interrupted.revokeSource();
+                        else
+                            interrupted.cancelSource();
+                    });
+            finished.exec();
+            ReaderSession::drain([&] { finished.quit(); });
+            finished.exec();
+            require(completions == 1, "Interrupted WebKit opening completed more than once");
+        }
+        QVector<int> readyProgress;
         reader->open(
                 { identity, path, firstSize, {}, {}, lease, localResourceFactory(path, lease) },
                 [&](OpeningResult result) {
                     outcome = result;
                     finished.quit();
+                },
+                [&](OpeningStage stage, int percent) {
+                    if (stage == OpeningStage::Ready)
+                        readyProgress.append(percent);
                 });
         finished.exec();
         require(outcome.ready(), qPrintable(openingMessage(outcome)));
+        require(readyProgress == QVector<int>({ 0, 100 }), "Missing WebKit first-frame progress");
         require(reader->usesWebKit() && reader->image().size() == firstSize && reader->pages() > 0
-                        && reader->bookPages() == 0,
+                        && reader->bookPages() == 0 && !reader->bookPagesEstimated(),
                 "WPE did not publish a first frame or reported an unknown total as a number");
+        const auto spineCount = reader->chapterPageCount();
+        require(spineCount.paging == ChapterProgress::Paging::SpineItem
+                        && spineCount.page == reader->page() + 1
+                        && spineCount.pages == reader->pages(),
+                "WebKit chapter progress did not describe the measured spine item");
         const auto first = reader->image().copy();
         const auto layout = reader->layoutRevision();
         reader->setPublisherPageNumbers(true);
@@ -2832,7 +2899,7 @@ static int webKitReader(int argc, char **argv)
                 "WPE published a cancelled preview or discarded the queued turn");
         require(reader->turn(-1), "WPE rejected a reverse turn after a cancelled preview");
         wait();
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
         const auto originalPosition = reader->state().value("position");
         const auto retained = reader->image();
         const auto pid = rendererPid();
@@ -3293,6 +3360,11 @@ static int webKitReader(int argc, char **argv)
                 "WPE could not open the search result");
         require(links->bookPages() > links->pages() && links->bookPage() >= links->page(),
                 "WPE did not publish the exact total after observing the complete spine");
+        require(!links->bookPagesEstimated() && links->mainPages() == links->bookPages()
+                        && links->mainPercent()
+                                == pageProgressPercent(links->bookPage(), links->bookPages())
+                        && !links->state().value("whole_book_ready").toBool(),
+                "WebKit confused measured book progress with a whole-book layout");
         QVector<QRect> match;
         links->rangeRects(hit.start, hit.end, [&](QVector<QRect> rects) {
             match = std::move(rects);
@@ -3340,12 +3412,13 @@ static int webKitReader(int argc, char **argv)
                 "WPE search scopes did not partition the long chapter at the displayed page");
         links->resize(QSize(540, 700));
         finished.exec();
-        require(links->error().isEmpty() && links->bookPages() == 0,
+        require(links->error().isEmpty() && links->bookPages() == 0 && !links->bookPagesEstimated()
+                        && links->displayBookPosition({}).isEmpty(),
                 "WPE kept exact totals from an earlier viewport");
         links.reset();
         ReaderSession::drain([&] { finished.quit(); });
         finished.exec();
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
         qputenv("KOBALT_WPE_RENDERER", QFile::encodeName(recorder.fileName()));
         const auto descriptors = [] {
             return QDir("/proc/self/fd")

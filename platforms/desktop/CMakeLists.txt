@@ -123,6 +123,7 @@ target_include_directories(kobalt-core SYSTEM PUBLIC
     "${KOBALT_TEST_PNG_INCLUDE}")
 target_compile_definitions(kobalt-core PUBLIC ${kobalt_shared_definitions})
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(kobalt-core PUBLIC KOBALT_WITH_WEBKIT)
     target_sources(kobalt-core PRIVATE "${KOBALT_ROOT}/platforms/webkit/socket-spike/frame-pool.cpp")
     target_link_libraries(kobalt-core PUBLIC rt)
 endif()
@@ -428,7 +429,8 @@ if(BUILD_TESTING)
     target_link_libraries(kobalt-regression-runtime PUBLIC kobalt-core)
     add_executable(kobalt-webkit-export-fixture "${KOBALT_ROOT}/platforms/webkit/retained/export-fixture.cpp")
     target_link_libraries(kobalt-webkit-export-fixture PRIVATE kobalt-regression-runtime)
-    add_custom_target(kobalt-tests DEPENDS kobalt-desktop-tests kobalt-eval-compare)
+    add_custom_target(kobalt-tests DEPENDS kobalt-desktop-tests kobalt-eval-compare
+        kobalt-webkit-export-fixture)
     add_executable(kobalt-startup-recovery-tests "${KOBALT_ROOT}/tests/startup_recovery.c"
         "${KOBALT_ROOT}/platforms/kobo/common/startup_recovery.c")
     set_target_properties(kobalt-startup-recovery-tests PROPERTIES AUTOMOC OFF)

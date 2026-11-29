@@ -2417,6 +2417,10 @@ void Reader::dispatchLightGesture()
 void Reader::connectPageInput()
 {
     page->annotationDragStarted = [this](QPoint point, int boundary) {
+        if (session->usesWebKit() && boundary < 0 && !annotationMode && !quickAnnotations()) {
+            lookupWebKitWord(point);
+            return false;
+        }
         return beginAnnotationDrag(point, boundary);
     };
     page->annotationDragMoved = [this](QPoint point) { moveAnnotationDrag(point); };

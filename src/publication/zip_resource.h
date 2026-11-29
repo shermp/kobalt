@@ -21,6 +21,8 @@ public:
     // file invalidates the scope instead of rebuilding its index.
     bool pin(QIODevice &source);
     bool stillPinned(QIODevice &source) const;
+    // For a resource provider that opens the inspected archive by pathname.
+    bool stillPinnedPath(const QByteArray &path) const;
 
 private:
     friend class ZipResource;

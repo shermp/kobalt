@@ -20,6 +20,8 @@ void perfTrace(int fd, const char *format, Args... args)
 {
     char line[512];
     const int size = std::snprintf(line, sizeof line, format, args...);
-    if (size > 0 && size < int(sizeof line))
-        (void)write(fd, line, size);
+    if (size > 0 && size < int(sizeof line)) {
+        // A full nonblocking pipe may drop this diagnostic record.
+        [[maybe_unused]] const auto written = write(fd, line, size);
+    }
 }

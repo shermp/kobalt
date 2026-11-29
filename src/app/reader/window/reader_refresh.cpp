@@ -566,14 +566,16 @@ void Reader::paintTurn()
             pageTurnRefreshStrength(preferences.value(pageTurnRefreshStrengthKey).toString()),
             einkPreview, einkPreview && hasColorDisplay());
     if (turnStarted.isValid() && kobalt::diagnosticsActive())
-        kobalt::diagnostic("page-turn-painted",
-                           { { "render_id", double(session->renderId()) },
-                             { "page", session->page() },
-                             { "elapsed_ms", turnStarted.nsecsElapsed() / 1e6 },
-                             { "render_ms", rendered },
-                             { "paint_ms", painting.nsecsElapsed() / 1e6 },
-                             { "whole_book", !session->state().contains("book_fraction") } },
-                           false);
+        kobalt::diagnostic(
+                "page-turn-painted",
+                { { "render_id", double(session->renderId()) },
+                  { "page", session->page() },
+                  { "elapsed_ms", turnStarted.nsecsElapsed() / 1e6 },
+                  { "render_ms", rendered },
+                  { "paint_ms", painting.nsecsElapsed() / 1e6 },
+                  { "whole_book",
+                    !session->usesWebKit() && !session->state().contains("book_fraction") } },
+                false);
     turnStarted.invalidate();
     // The screen composes the flushed page from the event loop. Return
     // to it now; the second pass finds the page unchanged and does the rest.
@@ -744,8 +746,8 @@ void Reader::syncReadingControls()
             chapterPages.append(chapter.first);
         pageScrubber->setChapterPosition(
                 session->contentsSelection().current, chapters.size(), session->chapterTitle(),
-                session->usesWebKit() && session->bookPages() == 0 ? -1 : session->mainPercent(),
-                session->bookPage(), session->bookPages(), chapterPages, currentPrintedPage());
+                session->hasBookProgress() ? session->mainPercent() : -1, session->bookPage(),
+                session->bookPages(), chapterPages, currentPrintedPage());
     } else {
         pageScrubber->setBook(session->page(), session->pages(), chapters, session->image().size(),
                               session->firstMainPage(), session->lastMainPage(),
@@ -787,7 +789,7 @@ void Reader::syncReadingControls()
         if (action)
             action->setVisible(!settingsOpen
                                && (standardActions || action == toolbarComposition.exitAction));
-    toolbarComposition.search->setVisible(!settingsOpen && (!zen || !standardActions));
+    toolbarComposition.search->setVisible(!settingsOpen && !zen);
     const bool bookmarksShown = features::enabled(preferences, features::Bookmarks);
     const bool annotationsShown = features::enabled(preferences, features::Annotations);
     const bool wordsShown = savedWords && features::enabled(preferences, features::Words);
@@ -806,9 +808,8 @@ void Reader::syncReadingControls()
                     { bookmarksShown ? ui::ControlIcon::Bookmark : ui::ControlIcon::Note,
                       ui::IconRendition::Action });
     }
-    toolbarComposition.annotate->setVisible(!settingsOpen && (!zen || !standardActions)
-                                            && usesAnnotationToggle());
-    toolbarComposition.bookmarks->setVisible(!settingsOpen && (!zen || !standardActions)
+    toolbarComposition.annotate->setVisible(!settingsOpen && !zen && usesAnnotationToggle());
+    toolbarComposition.bookmarks->setVisible(!settingsOpen && !zen
                                              && (bookmarksShown || annotationsShown || wordsShown));
     toolbarComposition.formattingWarning->setVisible(standardActions && !settingsOpen && !zen
                                                      && session->formattingWarning());

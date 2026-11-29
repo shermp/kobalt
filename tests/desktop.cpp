@@ -9759,6 +9759,7 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
     // Nested definition lookup keeps the book selection and restores the exact previous definition page.
     void dictionaryNestedLookup()
     {
+        const bool webKit = !qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER");
         class NestedDictionary final : public DictionaryService
         {
         public:
@@ -9799,18 +9800,41 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
                         });
         QVERIFY(fixture.prepared);
         QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
-        fixture.window.openBook(book);
+        if (webKit) {
+            QVERIFY(test::writeBook(fixture.directory.path(), "lookup.epub", test::lookupBook()));
+            fixture.window.openBook(fixture.directory.filePath("lookup.epub"));
+        } else {
+            fixture.window.openBook(book);
+        }
         QTRY_COMPARE(opened.count(), 1);
         QTRY_VERIFY(!fixture.state().value("busy").toBool());
-        openPrologueBody(fixture);
+        if (!webKit)
+            openPrologueBody(fixture);
         auto *page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
         auto *canvas = fixture.window.findChild<QGraphicsView *>();
         auto *reader = fixture.window.readerWindow();
         const auto position = fixture.state().value("position");
-        QVERIFY(fixture.selectWord(page, fixture.wordPoint()));
+        if (webKit) {
+            QPoint text;
+            for (int y = 0; y < page->image.height() && text.isNull(); ++y) {
+                for (int x = 0; x < page->image.width(); ++x) {
+                    if (qGray(page->image.pixel(x, y)) < 100) {
+                        text = QPoint(x + 2, y + page->topHeight() + 2);
+                        break;
+                    }
+                }
+            }
+            QVERIFY(!text.isNull());
+            QVERIFY(fixture.holdDrag(page, text, text, [&] {
+                return QTest::qWaitFor([&] { return fixture.visible("dictionary"); });
+            }));
+        } else {
+            QVERIFY(fixture.selectWord(page, fixture.wordPoint()));
+        }
         QTRY_VERIFY(fixture.visible("dictionary"));
-        QTRY_VERIFY(!page->annotationHandleRect(true).isEmpty()
-                    && !page->annotationHandleRect(false).isEmpty());
+        if (!webKit)
+            QTRY_VERIFY(!page->annotationHandleRect(true).isEmpty()
+                        && !page->annotationHandleRect(false).isEmpty());
         const auto leading = page->annotationHandleRect(true);
         const auto trailing = page->annotationHandleRect(false);
         auto *definition = static_cast<ui::PagedText *>(fixture.widget("dictionaryDefinition"));
@@ -21409,6 +21433,74 @@ class ScreenshotTests final : public QObject
 {
     Q_OBJECT
 private slots:
+
+    void webKitReaderMenu_data()
+    {
+        QTest::addColumn<bool>("zen");
+        QTest::newRow("standard") << false;
+        QTest::newRow("zen") << true;
+    }
+
+    void webKitReaderMenu()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+
+        QFETCH(bool, zen);
+        Fixture fixture;
+        QVERIFY(fixture.prepared);
+        auto preferences = storage::readJson(fixture.paths.preferences());
+        preferences["zen_mode"] = zen;
+        preferences["default_menu_view"] = "none";
+        QVERIFY(storage::writeJson(fixture.paths.preferences(), preferences));
+        QVERIFY(test::writeBook(fixture.directory.path(), "webkit.epub", test::lookupBook()));
+        selectPreview(fixture, 1);
+        QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
+        fixture.window.openBook(fixture.directory.filePath("webkit.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        auto *page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
+        QVERIFY(page);
+        const auto first = page->image.copy();
+        test::skipPageTurnWindow();
+        fixture.window.readerWindow()->pageButton(1);
+        QTRY_VERIFY(page->image != first);
+        test::skipPageTurnWindow();
+        fixture.window.readerWindow()->pageButton(-1);
+        QTRY_COMPARE(page->image, first);
+        QVERIFY(fixture.click(page, page->bookmarkCorner().center()));
+        QTRY_VERIFY(fixture.state().value("bookmarked").toBool());
+        QVERIFY(fixture.press("readingPage"));
+        QTRY_VERIFY(fixture.visible("readingMenuControlsTop"));
+        const auto shot = screenshotVariant(1, false) + (zen ? "-zen-menu" : "-menu");
+        QVERIFY(capture(fixture, shot));
+        QVERIFY(fixture.visible("rrWpeFontLarger"));
+        QCOMPARE(fixture.widget("rrWpeFontLarger")->size(),
+                 fixture.widget("readingMenuSearchOpen")->size());
+        QVERIFY(fixture.visible("navigationChapters"));
+        QVERIFY(!fixture.visible("navigationText") && !fixture.visible("navigationLayout")
+                && !fixture.visible("navigationStats") && !fixture.visible("readingMenuSettings"));
+        QVERIFY(!fixture.visible("readingMenuProgress"));
+        const auto *search = zen ? "navigationSearch" : "readingMenuSearchOpen";
+        QVERIFY(fixture.visible(search));
+        QVERIFY(!zen || !fixture.visible("readingMenuSearchOpen"));
+        QVERIFY(fixture.press(search));
+        QTRY_VERIFY(fixture.visible("searchQuery"));
+        auto *query = qobject_cast<QLineEdit *>(fixture.widget("searchQuery"));
+        QVERIFY(query);
+        query->setText("boundary");
+        QVERIFY(fixture.press("searchSubmit"));
+        QVERIFY(fixture.pressSearchResult());
+        QTRY_VERIFY(page->image != first && !fixture.visible("searchQuery"));
+        QVERIFY(fixture.press("readingPage"));
+        if (!zen)
+            QTRY_VERIFY(fixture.visible("readingMenuProgress"));
+        QVERIFY(fixture.press(zen ? "navigationBookmarks" : "readingMenuBookmarks"));
+        QTRY_VERIFY(fixture.visible("bookmark0"));
+        QVERIFY(fixture.press("annotationsTab"));
+        QTRY_VERIFY(fixture.visible("bookmarkListEmpty"));
+        fixture.window.readerWindow()->close();
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
+    }
 
     void androidBrightness_data() { screenshotVariants(); }
 

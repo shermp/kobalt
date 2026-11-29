@@ -4,7 +4,6 @@
 #include <QFileInfo>
 #include "engine/webkit/book_client.h"
 #include <QElapsedTimer>
-#include <QFile>
 
 // Internal to ReaderSession::open. The session fills an OpeningJob on the GUI
 // thread and runs it on the engine worker. Nothing here touches the session.
@@ -63,7 +62,7 @@ struct OpeningOutput
     OpeningResult outcome;
     QByteArray digest, syncDigest;
     bool savedMatches = false;
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     webkit::Source webSource;
     Location webStart;
 #endif
@@ -75,8 +74,8 @@ struct OpeningState
     QElapsedTimer timer;
     OpeningResult outcome;
     ReaderFrame frame;
-    QFile file;
     Publication publication;
+    qint64 sourceSize = 0;
     QByteArray digest, syncDigest;
     bool savedMatches = false;
     // Set by mergeSavedState. `initial` is the host position to open at, if any.
@@ -95,9 +94,6 @@ struct OpeningState
 // The stages, in the order runOpening calls them. Each one leaves a failure in
 // `state.outcome`; the caller checks it before the next stage.
 
-// Opens the archive, reads its directory and fingerprints, and decides
-// whether the saved state belongs to this version of the book.
-void inspectSource(OpeningJob &job, OpeningState &state);
 // Reduces `job.saved` to what this opening may use: the whole state when it
 // matches the book, otherwise only the settings that do not depend on the
 // book. Then applies the line spacing migration, the book defaults and the
@@ -111,7 +107,7 @@ void logOpeningPhases(const OpeningJob &job, const OpeningState &state);
 
 // Runs on the engine worker, inside an EngineJob.
 OpeningOutput runOpening(OpeningJob &job);
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
 OpeningOutput runWebKitOpening(OpeningJob &job);
 #endif
 

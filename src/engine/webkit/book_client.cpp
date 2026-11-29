@@ -2,7 +2,7 @@
 #include "publication/source_position.h"
 #include <QUrl>
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
 #  include "engine/engine_worker.h"
 #  include "publication/source_lease.h"
 #  include "support/diagnostics.h"
@@ -34,6 +34,28 @@ CloseQueue &closingBooks()
 {
     static CloseQueue queue;
     return queue;
+}
+
+void releaseClosingSource(std::shared_ptr<WebResources> scope, BookClient::Post finished = {})
+{
+    qt::invoke(
+            engineWorker(),
+            [scope = std::move(scope), finished]() mutable {
+                scope.reset();
+                qt::invoke(
+                        qApp,
+                        [finished] {
+                            if (finished)
+                                finished();
+                            auto &queue = closingBooks();
+                            if (--queue.active == 0) {
+                                for (const auto &callback : std::exchange(queue.waiters, {}))
+                                    callback();
+                            }
+                        },
+                        Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
 }
 
 Page errorPage(const QString &error)
@@ -857,25 +879,16 @@ void BookClient::settled()
     // WebResources and its cache were used on the worker. Drop our copy there
     // before publishing the end of the drain.
     QPointer<BookClient> guard(this);
-    qt::invoke(
-            engineWorker(),
-            [guard, scope = std::move(source_.resources)]() mutable {
-                scope.reset();
-                qt::invoke(
-                        qApp,
-                        [guard] {
-                            if (!guard)
-                                return;
-                            guard->deleteLater();
-                            auto &queue = closingBooks();
-                            if (--queue.active == 0) {
-                                for (const auto &callback : std::exchange(queue.waiters, {}))
-                                    callback();
-                            }
-                        },
-                        Qt::QueuedConnection);
-            },
-            Qt::QueuedConnection);
+    releaseClosingSource(std::move(source_.resources), [guard] {
+        if (guard)
+            guard->deleteLater();
+    });
+}
+
+void BookClient::releaseSource(std::shared_ptr<WebResources> scope)
+{
+    ++closingBooks().active;
+    releaseClosingSource(std::move(scope));
 }
 
 void BookClient::drain(Post callback)

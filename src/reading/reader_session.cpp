@@ -934,9 +934,8 @@ void ReaderSession::cancelSource()
     cancelPendingTurn();
     if (lease_)
         lease_->cancel();
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-    if (auto *client = std::exchange(webKitClient_, nullptr))
-        client->close();
+#ifdef KOBALT_WITH_WEBKIT
+    closeWebKit();
 #endif
     clearRenderProgress();
 }
@@ -950,9 +949,8 @@ void ReaderSession::revokeSource()
     cancelPendingTurn();
     if (lease_)
         lease_->revoke();
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-    if (auto *client = std::exchange(webKitClient_, nullptr))
-        client->close();
+#ifdef KOBALT_WITH_WEBKIT
+    closeWebKit();
 #endif
     clearRenderProgress();
 }
@@ -965,7 +963,7 @@ void ReaderSession::drain(std::function<void()> finished)
                 kobalt::qt::invoke(
                         qApp,
                         [finished] {
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
                             webkit::BookClient::drain(finished);
 #else
                             finished();
@@ -1041,9 +1039,10 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     auto engine = engine_;
     // A failed open may still have inspected this archive and recorded its
     // fingerprint. It is not a retained readable document, even on this facade.
-    const auto retainedHash =
-            openingResult_.ready() && frame.error.isEmpty() && identity_ == identity ? fingerprint
-                                                                                     : QByteArray();
+    const auto retainedHash = !usesWebKit() && openingResult_.ready() && frame.error.isEmpty()
+                    && identity_ == identity
+            ? fingerprint
+            : QByteArray();
     const auto retainedSettings = frame.state;
     frame.formattingWarning = false;
     const auto systemFont = placeholderFamily_;
@@ -1111,7 +1110,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
         };
     opening.current = current;
     webKitPositionChanged_ = false;
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     auto renderer = QFile::decodeName(qgetenv("KOBALT_WPE_RENDERER"));
     if (renderer.isEmpty())
         renderer = std::move(request.webKitRenderer);
@@ -1122,13 +1121,13 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     kobalt::qt::invoke(
             engineWorker(),
             [guard, opening = std::move(opening), identity, finished, lease, job
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
              ,
-             renderer
+             renderer, progress
 #endif
     ]() mutable {
                 EngineJob activity;
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
                 auto output = renderer.isEmpty() ? runOpening(opening) : runWebKitOpening(opening);
 #else
                 auto output = runOpening(opening);
@@ -1136,21 +1135,24 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
                 kobalt::qt::invoke(
                         qApp,
                         [guard, output = std::move(output), identity, finished, lease, job
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
                          ,
-                         renderer
+                         renderer, progress
 #endif
                 ]() mutable {
-                            if (!guard)
-                                return;
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
-                            if (!renderer.isEmpty() && output.outcome.ready() && lease
-                                && !lease->revoked() && guard->revision == job
-                                && guard->lease_ == lease) {
-                                guard->openWebKit(renderer, std::move(output), identity, finished);
+#ifdef KOBALT_WITH_WEBKIT
+                            if (output.webSource.resources && guard && lease && !lease->revoked()
+                                && guard->revision == job && guard->lease_ == lease) {
+                                guard->openWebKit(renderer, std::move(output), identity, finished,
+                                                  progress);
                                 return;
                             }
+                            if (output.webSource.resources)
+                                webkit::BookClient::releaseSource(
+                                        std::move(output.webSource.resources));
 #endif
+                            if (!guard)
+                                return;
                             guard->completeOpening(std::move(output), identity, finished, lease,
                                                    job);
                         },
@@ -1216,7 +1218,7 @@ void ReaderSession::completeOpening(OpeningOutput output, const QString &identit
             });
 }
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
 namespace {
 void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, int fontPixels,
                      int delta, const QByteArray &fingerprint)
@@ -1253,9 +1255,12 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
             break;
         }
     }
-    frame.state["chapter_title"] = frame.contentsSelection.current < 0
+    const auto title = frame.contentsSelection.current < 0
             ? QString()
             : frame.chapters[frame.contentsSelection.current].title;
+    frame.state["chapter_title"] = title;
+    // A measured spine item can contain several table-of-contents entries.
+    frame.chapterPageCount = { title, column + 1, columns };
     frame.state["continues_before"] = page.before;
     frame.state["continues_after"] = page.after;
     frame.state["next_page"] = column + 1 < columns ? column + 1 : column;
@@ -1277,7 +1282,8 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
 } // namespace
 
 void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
-                               const QString &identity, std::function<void(OpeningResult)> finished)
+                               const QString &identity, std::function<void(OpeningResult)> finished,
+                               OpeningProgress progress)
 {
     const auto size = desiredSize;
     QSize capacity = size;
@@ -1293,22 +1299,51 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
     webKitClient_ = new webkit::BookClient(renderer, std::move(output.webSource), capacity);
     const auto anchor = webKitClient_->contains(output.webStart) ? output.webStart : Location{};
     QPointer<ReaderSession> guard(this);
+    pendingWebKitOpen_ = [guard, lease, job, pixels, identity, finished, progress,
+                          output = std::move(output)](webkit::Page page) mutable {
+        if (!guard || guard->revision != job || guard->lease_ != lease)
+            return;
+        if (lease->revoked() || !page.error.isEmpty() || page.image.isNull()) {
+            output.outcome =
+                    OpeningResult::failed(OpeningFailureKind::Io, "opening.wpe-render", page.error);
+            output.frame = {};
+            guard->closeWebKit();
+        } else {
+            guard->webKitClient_->accept(page);
+            applyWebKitPage(output.frame, page, job, pixels, 0, output.digest);
+            if (progress)
+                progress(OpeningStage::Ready, 100);
+        }
+        if (guard && guard->revision == job && guard->lease_ == lease)
+            guard->completeOpening(std::move(output), identity, finished, lease, job);
+    };
     webKitClient_->render(
             size, pixels, 0, newestLayout->load(),
-            [guard, lease, job, pixels, identity, finished,
-             output = std::move(output)](webkit::Page page) mutable {
+            [guard, lease, job](webkit::Page page) {
                 if (!guard || guard->revision != job || guard->lease_ != lease)
                     return;
-                if (!page.error.isEmpty() || page.image.isNull()) {
-                    output.outcome = OpeningResult::failed(OpeningFailureKind::Io,
-                                                           "opening.wpe-render", page.error);
-                } else {
-                    guard->webKitClient_->accept(page);
-                    applyWebKitPage(output.frame, page, job, pixels, 0, output.digest);
-                }
-                guard->completeOpening(std::move(output), identity, finished, lease, job);
+                if (auto finish = std::exchange(guard->pendingWebKitOpen_, {}))
+                    finish(std::move(page));
             },
             anchor);
+    if (progress && guard && guard->revision == job && guard->lease_ == lease
+        && guard->pendingWebKitOpen_)
+        progress(OpeningStage::Ready, 0);
+}
+
+void ReaderSession::closeWebKit()
+{
+    if (auto *client = std::exchange(webKitClient_, nullptr)) {
+        client->close();
+        turning = false;
+        if (auto finish = std::exchange(pendingWebKitOpen_, {})) {
+            // Match the worker opening path when a live session loses its source.
+            // A destroyed session or a newer request drops this completion.
+            qt::invoke(qApp, [finish] { finish({}); }, Qt::QueuedConnection);
+        } else {
+            running = false;
+        }
+    }
 }
 
 void ReaderSession::dispatchWebKit()
@@ -1380,7 +1415,7 @@ bool ReaderSession::adjustWebKitFont(int delta)
     if (!usesWebKit() || !openingResult_.ready() || frame.image.isNull() || !lease_
         || lease_->revoked() || temporaryTypography())
         return false;
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     const auto old = desired.value("font_pixels").toInt(18);
     return setWebKitFontPixels(qBound(8, old + delta, 96));
 #else
@@ -1389,7 +1424,7 @@ bool ReaderSession::adjustWebKitFont(int delta)
 #endif
 }
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
 bool ReaderSession::setWebKitFontPixels(int pixels)
 {
     if (pixels == desired.value("font_pixels").toInt(18))
@@ -1614,7 +1649,7 @@ void ReaderSession::printedPageLabels(QStringList positions,
 void ReaderSession::requestAppearance(const appearance::Requested &settings, QSize size,
                                       int chapterMode)
 {
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
         if (!webKitClient_ || !lease_ || lease_->revoked() || frame.image.isNull())
             return;
@@ -1897,7 +1932,7 @@ bool ReaderSession::canNavigateSourcePosition(const QString &position) const
 {
     if (!usesWebKit())
         return sourcePositionFromToken(position, fingerprint).valid();
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     return webKitClient_ && lease_ && !lease_->revoked()
             && webKitClient_->destination(position, fingerprint).valid();
 #else
@@ -2452,13 +2487,13 @@ void ReaderSession::pageSummary(int page, std::function<void(PageSummary)> finis
 void ReaderSession::cancelPagePreview()
 {
     newestPreview->fetch_add(1);
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (webKitClient_)
         webKitClient_->cancelPreview();
 #endif
 }
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
 void ReaderSession::scaleWebKitPreview(QImage image, QSize bounds, quint64 request, quint64 job,
                                        std::function<void(QImage)> finished)
 {
@@ -2493,7 +2528,7 @@ void ReaderSession::previewPage(int page, QSize bounds, std::function<void(QImag
     if (running || retiring || !lease_ || lease_->revoked() || page < 0 || page >= pages()
         || bounds.isEmpty() || qint64(bounds.width()) * bounds.height() > 1024 * 1024)
         return;
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
         if (page == this->page())
             scaleWebKitPreview(frame.image, bounds, newestPreview->load(), revision, finished);
@@ -2566,7 +2601,7 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
     if (running || retiring || !lease_ || lease_->revoked() || (direction != -1 && direction != 1)
         || bounds.isEmpty() || qint64(bounds.width()) * bounds.height() > 1024 * 1024)
         return;
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit() && webKitClient_) {
         const auto job = revision;
         const auto request = newestPreview->load();
@@ -2784,7 +2819,7 @@ void ReaderSession::nativePosition(std::function<void(QString, QString)> finishe
 
 std::shared_ptr<WebResources> ReaderSession::webResources() const
 {
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (webKitClient_)
         return webKitClient_->resources();
 #endif
@@ -2990,7 +3025,7 @@ void ReaderSession::textRange(const QString &start, const QString &end,
 
 void ReaderSession::wordAt(QPoint point, std::function<void(WordSelection)> finished)
 {
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
         if (busy() || !webKitClient_) {
             finished({});
@@ -3057,7 +3092,7 @@ void ReaderSession::linkDetails(const QString &source, std::function<void(LinkDe
 {
     if (!lease_ || lease_->revoked())
         return;
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
         const auto link =
                 std::find_if(frame.links.cbegin(), frame.links.cend(),
@@ -3214,7 +3249,7 @@ void ReaderSession::prepareSearch()
 
 bool ReaderSession::hasPageSearchBoundary() const
 {
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit())
         return webKitClient_ && webKitClient_->hasPageSearchBoundary();
 #endif
@@ -3284,7 +3319,7 @@ void ReaderSession::searchNext(QString query, SearchCursor cursor, int count, qu
             guard->searchNext(query, result.cursor, count + result.hits.size(), job, cancelled,
                               finished, false);
     };
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit() && webKitClient_) {
         webKitClient_->searchText(query, cursor, scope, reset, cancelled, publish);
         return;
@@ -3493,7 +3528,7 @@ void ReaderSession::captureMarkup(std::function<void(bool)> finished)
 void ReaderSession::annotationGeometry(const QString &start, const QString &end,
                                        std::function<void(AnnotationGeometry)> finished)
 {
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
         if (busy() || !webKitClient_) {
             finished({});
@@ -3536,7 +3571,7 @@ void ReaderSession::annotationGeometry(const QString &start, const QString &end,
 void ReaderSession::rangeRects(const QString &start, const QString &end,
                                std::function<void(QVector<QRect>)> finished)
 {
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
         if (busy() || !webKitClient_) {
             finished({});
@@ -3800,7 +3835,7 @@ QString ReaderSession::displayPageLabel(int absolute, const QString &style) cons
 
 QString ReaderSession::displayBookPosition(const QString &style) const
 {
-    if (usesWebKit() && !frame.pageInfo.bookProgress.ready())
+    if (!hasBookProgress())
         return {};
     if (bookPages() <= 0)
         return strings::percentage(mainPercent());
@@ -4212,7 +4247,7 @@ void ReaderSession::request(bool appearanceChange, RenderReason reason)
 
 void ReaderSession::dispatch(bool pageTurn, std::function<void()> afterFrame)
 {
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit())
         return dispatchWebKit();
 #endif

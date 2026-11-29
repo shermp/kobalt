@@ -65,6 +65,7 @@ else()
     set(kobo_system_font_directory "/usr/share/fonts")
 endif()
 set(kobo_definitions ${kobalt_shared_definitions} NH_VERSION="${KOBALT_VERSION}"
+    KOBALT_WITH_WEBKIT
     KOBALT_CONFIG_DIR="/mnt/onboard/.adds/kobalt"
     KOBALT_SYSTEM_FONT_DIRECTORY="${kobo_system_font_directory}")
 # Set while the KOBALT_PAGE_ANIMATIONS option is on, which is its default.

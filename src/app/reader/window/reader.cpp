@@ -2286,7 +2286,7 @@ void Reader::lookupSelection()
 
 void Reader::lookupWebKitWord(QPoint point)
 {
-    if (session->busy() || closing || lifecycleHidden || services.suspended()
+    if (session->busy() || closing || exitPending || lifecycleHidden || services.suspended()
         || topControls->isVisible() || readingToolOpen())
         return;
     if (openLink(point, false))
@@ -2294,19 +2294,28 @@ void Reader::lookupWebKitWord(QPoint point)
     const auto epoch = ++lookupEpoch;
     lookupPending = true;
     updateOrientationBlock();
+    updateLinkReturn();
     QPointer<Reader> guard(this);
     session->wordAt(point, [guard, epoch](WordSelection word) {
         if (!guard || guard->lookupEpoch != epoch)
             return;
         guard->lookupPending = false;
         if (!word.text.isEmpty() && !word.rectangles.isEmpty() && !guard->closing
-            && !guard->lifecycleHidden && !guard->services.suspended()) {
+            && !guard->exitPending && !guard->lifecycleHidden && !guard->services.suspended()) {
+            const auto result = guard->dictionary->lookup(guard->book->identity(), word.text);
+            if (!guard || guard->lookupEpoch != epoch || guard->lifecycleHidden)
+                return;
             guard->page->mark(word.rectangles);
-            guard->lookupBounds = word.rectangles.first().translated(
+            QRect bounds;
+            for (const auto &rect : word.rectangles)
+                bounds = bounds.united(rect);
+            guard->lookupBounds = bounds.translated(
                     guard->page->mapTo(guard, QPoint(0, guard->page->topHeight())));
+            guard->dictionaryHistory.clear();
+            guard->dictionaryVisit = { word.text, result };
             guard->lookupPosition = word.start;
             guard->lookupContext.clear();
-            guard->dictionaryPanel->requested(word.text);
+            guard->showDictionaryVisit();
         }
         guard->updateOrientationBlock();
         guard->updateLinkReturn();
@@ -2429,7 +2438,8 @@ void Reader::activateNavigation(kobalt::NavigationDestination destination)
 {
     using Nav = kobalt::NavigationDestination;
     if (session->usesWebKit() && destination != Nav::Chapters && destination != Nav::Bookmarks
-        && destination != Nav::Light && destination != Nav::Seek && destination != Nav::Annotate)
+        && destination != Nav::Light && destination != Nav::Seek && destination != Nav::Annotate
+        && destination != Nav::Search)
         return;
     session->cancelPendingTurn();
     if (destination == Nav::Bookmarks) {
@@ -2664,6 +2674,9 @@ void Reader::syncNavigation()
     using Nav = kobalt::NavigationDestination;
     const bool zen = zenMode();
     const auto menuStyle = pageNavigation::menuView(preferences);
+    const bool appearanceAvailable = !session->usesWebKit();
+    const bool statsAvailable =
+            appearanceAvailable && features::enabled(preferences, features::Stats);
     // Only Zen mode's reading stats use the estimates here.
     const bool zenStats = zen && preferences.value("zen_stats").toBool(false);
     const auto estimates = zenStats ? book->estimates() : decltype(book->estimates()){};
@@ -2724,7 +2737,9 @@ void Reader::syncNavigation()
                 : strings::get("reader.jumped_from_chapter").arg(linkHistory.last().chapter);
         pageScrubber->setReturnAction(returnText, returnNote, compactReturnText);
         const bool showProgress = topControls->isVisible() && active < 0 && !zen
-                && menuStyle == pageNavigation::MenuView::Standard
+                && (menuStyle == pageNavigation::MenuView::Standard
+                    || (!appearanceAvailable && menuStyle == pageNavigation::MenuView::Stats))
+                && session->hasBookProgress()
                 && features::enabled(preferences, features::MenuBookProgress) && !sheetOpen()
                 && !readingToolOpen() && !bookmarkList->isVisible() && !positionPromptOpen();
         const bool havePage =
@@ -2763,11 +2778,13 @@ void Reader::syncNavigation()
                   (isNarrowWidth(width(), ui::density())
                    || preferences.value("hide_tab_labels").toBool(false)),
                   navigateAvailable(),
-                  features::enabled(preferences, features::Stats),
+                  statsAvailable,
                   zen,
                   usesAnnotationToggle(),
                   features::enabled(preferences, features::Bookmarks)
-                          || features::enabled(preferences, features::Annotations),
+                          || features::enabled(preferences, features::Annotations)
+                          || (!appearanceAvailable && savedWords
+                              && features::enabled(preferences, features::Words)),
                   annotationMode,
                   bookmarkList->isVisible(),
                   zenStats,
@@ -2782,7 +2799,8 @@ void Reader::syncNavigation()
                   showProgress ? session->mainPercent() : -1,
                   progressCaption.toUpper(),
                   showProgress ? session->mainProgress() : 0,
-                  showProgress ? session->chapterTicks() : QVector<double>{} });
+                  showProgress ? session->chapterTicks() : QVector<double>{},
+                  appearanceAvailable });
         // The Zen menu leaves the page visible beside its groups, so the
         // header and footer hide while it is open. The page does not reflow.
         page->setStripsHidden(zen && topControls->isVisible());

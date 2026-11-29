@@ -1,5 +1,6 @@
 #include "opening_job.h"
 #include "publication/source_position.h"
+#include "publication/zip_resource.h"
 #include "dictionaries/stardict.h"
 #include "appearance_settings.h"
 #include "engine/engine_activity.h"
@@ -9,6 +10,7 @@
 #include "support/strings.h"
 #include "sync/kosync.h"
 #include <QCryptographicHash>
+#include <QFile>
 #include <QFileInfo>
 
 namespace kobalt {
@@ -143,9 +145,10 @@ OpeningResult OpeningJob::interrupted() const
                                  strings::key("error.opening_interrupted"));
 }
 
-void inspectSource(OpeningJob &job, OpeningState &state)
+// A WebKit opening pins the same file it uses to read the directory and fingerprints.
+static void inspectSource(OpeningJob &job, OpeningState &state, QFile &file,
+                          ZipResourceIndex *pin = nullptr)
 {
-    auto &file = state.file;
     file.setFileName(job.path);
     if (job.cancelled())
         state.outcome = job.interrupted();
@@ -155,14 +158,15 @@ void inspectSource(OpeningJob &job, OpeningState &state)
     else if (!file.open(QIODevice::ReadOnly))
         state.outcome = OpeningResult::failed(OpeningFailureKind::Io,
                                               strings::key("error.cannot_read_the_publication"));
-    else if (!state.publication.inspect(
-                     file, nullptr,
-                     &state.outcome)) { /* The inspector supplies the typed failure. */
-    } else if (!file.seek(0))
+    else if (const bool pinned = !pin || pin->pin(file);
+             !state.publication.inspect(file, nullptr, &state.outcome)) {
+        // The inspector supplies the typed failure.
+    } else if (!pinned || (pin && !pin->stillPinned(file)) || !file.seek(0))
         state.outcome = OpeningResult::failed(OpeningFailureKind::Io,
                                               strings::key("error.cannot_read_the_publication"));
     else {
         state.directoryMs = state.timer.elapsed();
+        state.sourceSize = file.size();
         state.digest = state.publication.fingerprint();
         state.syncDigest = kosync::documentDigest(file);
         state.savedMatches = job.saved.value("fingerprint").toString().toLatin1() == state.digest;
@@ -306,7 +310,7 @@ void openCold(OpeningJob &job, OpeningState &state)
                         [&job] { return job.cancelled(); }));
     engine->setDocumentCache(cached ? job.documentCachePath : QString(),
                              cached ? state.digest : QByteArray(), KOBALT_LAYOUT_POLICY,
-                             state.file.size());
+                             state.sourceSize);
     const auto modelStart = state.timer.elapsed();
     job.report(OpeningStage::Text, 0);
     if (outcome.ready()
@@ -357,7 +361,8 @@ OpeningOutput runOpening(OpeningJob &job)
         publishCover(job, state);
     state.timer.start();
     diagnostic("open-start");
-    inspectSource(job, state);
+    QFile file;
+    inspectSource(job, state, file);
     if (outcome.ready()) {
         // Source positions belong to one publication fingerprint. A replacement
         // can supply a current native position, otherwise it opens at the start.
@@ -412,17 +417,29 @@ OpeningOutput runOpening(OpeningJob &job)
     return output;
 }
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
 OpeningOutput runWebKitOpening(OpeningJob &job)
 {
+    struct PinnedSource
+    {
+        QFile file;
+        ZipResourceIndex index;
+    };
+
+    const auto pinned = std::make_shared<PinnedSource>();
     OpeningState state;
     state.timer.start();
-    inspectSource(job, state);
+    inspectSource(job, state, pinned->file, &pinned->index);
     OpeningOutput output;
     if (state.outcome.ready()) {
         const auto sourceStart = savedSourcePosition(job.saved, state.digest);
         mergeSavedState(job, state);
         auto cache = job.factory(state.publication.sizes(), job.systemFont, state.contentRejected);
+        if (cache) {
+            cache->addCancellationCheck([pinned, path = QFile::encodeName(job.path)] {
+                return !pinned->index.stillPinnedPath(path);
+            });
+        }
         QString error;
         auto scope = WebResources::open(state.publication, std::move(cache), job.lease, &error);
         if (scope) {

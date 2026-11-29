@@ -34,6 +34,8 @@ public:
     };
 
     ResourceCache(QStringList names, Access access);
+    // Bind an additional worker-owned source check before the first read.
+    void addCancellationCheck(std::function<bool()> check);
     // Worker-only, after the previous opening has drained. Existing streams
     // retain this cache object; all access callbacks must change together.
     bool rebind(const ResourceCache &fresh);

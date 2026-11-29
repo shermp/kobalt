@@ -19,6 +19,7 @@ class WebResources;
 
 namespace webkit {
 class BookClient;
+struct Page;
 }
 
 struct PageSummary
@@ -455,9 +456,13 @@ public:
     // True while the pages of the book are an estimate.
     bool bookPagesEstimated() const
     {
+        if (webKit_)
+            return frame.pageInfo.bookPages.state() == QueryState::ReadyEstimated;
         return frame.state.contains("book_fraction")
                 && frame.state.value("rough_pages_estimated").toBool();
     }
+
+    bool hasBookProgress() const { return !webKit_ || frame.pageInfo.bookProgress.ready(); }
 
     // The engine has more of the book after its last page: that page is not
     // the end of the book.
@@ -478,8 +483,11 @@ public:
 
     int progressPercent() const
     {
-        if (webKit_)
+        if (webKit_) {
+            if (frame.pageInfo.bookPage.exact() && frame.pageInfo.bookPages.exact())
+                return pageProgressPercent(bookPage(), bookPages());
             return int(progressFraction() * 100);
+        }
         const auto fraction = frame.state.value("book_fraction");
         if (fraction.isDouble()) {
             // When the estimate has page counts, keep exact percentages such as 29/50.
@@ -653,10 +661,12 @@ private:
     Location deferredOpeningSource_;
     bool webKit_ = false;
     bool webKitPositionChanged_ = false;
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef KOBALT_WITH_WEBKIT
     webkit::BookClient *webKitClient_ = nullptr;
+    std::function<void(webkit::Page)> pendingWebKitOpen_;
     void openWebKit(const QString &, OpeningOutput, const QString &,
-                    std::function<void(OpeningResult)>);
+                    std::function<void(OpeningResult)>, OpeningProgress);
+    void closeWebKit();
     void dispatchWebKit();
     bool setWebKitFontPixels(int pixels);
     void scaleWebKitPreview(QImage, QSize, quint64 request, quint64 job,

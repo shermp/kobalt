@@ -46,6 +46,15 @@ struct FileIdentity
     }
 };
 
+FileIdentity fileIdentity(const struct stat &info)
+{
+#if defined(__APPLE__)
+    return { info.st_dev, info.st_ino, info.st_size, info.st_mtimespec, info.st_ctimespec };
+#else
+    return { info.st_dev, info.st_ino, info.st_size, info.st_mtim, info.st_ctim };
+#endif
+}
+
 bool identity(QIODevice &source, FileIdentity &result)
 {
     auto *file = qobject_cast<QFile *>(&source);
@@ -54,11 +63,7 @@ bool identity(QIODevice &source, FileIdentity &result)
         || !S_ISREG(info.st_mode)) {
         return false;
     }
-#if defined(__APPLE__)
-    result = { info.st_dev, info.st_ino, info.st_size, info.st_mtimespec, info.st_ctimespec };
-#else
-    result = { info.st_dev, info.st_ino, info.st_size, info.st_mtim, info.st_ctim };
-#endif
+    result = fileIdentity(info);
     return true;
 }
 } // namespace
@@ -81,6 +86,7 @@ bool ZipResourceIndex::pin(QIODevice &source)
 {
     if (!prepare(source) || !data_->hasIdentity)
         return false;
+    data_->source = &source;
     pinned_ = true;
     return true;
 }
@@ -90,6 +96,13 @@ bool ZipResourceIndex::stillPinned(QIODevice &source) const
     FileIdentity current{};
     return pinned_ && data_->source == &source && identity(source, current)
             && data_->file == current;
+}
+
+bool ZipResourceIndex::stillPinnedPath(const QByteArray &path) const
+{
+    struct stat info{};
+    return pinned_ && stat(path.constData(), &info) == 0 && S_ISREG(info.st_mode)
+            && data_->file == fileIdentity(info);
 }
 
 bool ZipResourceIndex::prepare(QIODevice &source)

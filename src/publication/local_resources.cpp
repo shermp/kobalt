@@ -223,6 +223,11 @@ std::unique_ptr<WebResources> openLocalWebResources(const QString &path,
     }
     if (!publication.inspect(*access->pinnedFile, error))
         return {};
+    if (access->cancelled()) {
+        if (error)
+            *error = strings::get("error.reading_session_closed");
+        return {};
+    }
     access->sizes = publication.sizes();
     return WebResources::open(publication, makeLocalCache(access), std::move(lease), error);
 }

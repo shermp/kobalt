@@ -82,6 +82,7 @@ struct NavigationState
     QString bookPageLabel;
     double bookFraction = 0;
     QVector<double> chapterTicks;
+    bool appearanceAvailable = true;
 };
 } // namespace kobalt
 
@@ -104,7 +105,8 @@ public:
     void setDefaultView(int destination, bool navigateEnabled = true, bool statsEnabled = true);
     void setLabelsHidden(bool hidden);
     void setZen(bool zen, bool annotations, bool bookmarks, bool annotating, bool bookmarksOpen,
-                bool annotateAvailable, bool bookmarksAvailable, bool annotationsOnly);
+                bool annotateAvailable, bool bookmarksAvailable, bool annotationsOnly,
+                bool appearanceAvailable);
 
     bool zenMode() const { return zen; }
 

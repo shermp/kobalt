@@ -756,7 +756,7 @@ void BottomNavigation::select(int destination, bool enabled, bool lightAvailable
 
 void BottomNavigation::setZen(bool value, bool annotations, bool bookmarks, bool annotating,
                               bool bookmarksOpen, bool annotateAvailable, bool bookmarksAvailable,
-                              bool annotationsOnly)
+                              bool annotationsOnly, bool appearanceAvailable)
 {
     zenAnnotating = annotating;
     zenBookmarksOpen = bookmarksOpen;
@@ -768,8 +768,8 @@ void BottomNavigation::setZen(bool value, bool annotations, bool bookmarks, bool
                                                           : "navigation.bookmarks"),
                              annotationsOnly ? ui::ControlIcon::Note : ui::ControlIcon::Bookmark);
     using Nav = NavigationDestination;
-    tabs[int(Nav::Text)]->setVisible(!value);
-    tabs[int(Nav::Layout)]->setVisible(!value);
+    tabs[int(Nav::Text)]->setVisible(!value && appearanceAvailable);
+    tabs[int(Nav::Layout)]->setVisible(!value && appearanceAvailable);
     tabs[int(Nav::Search)]->setVisible(value);
     tabs[int(Nav::Annotate)]->setVisible(value && annotations);
     tabs[int(Nav::Bookmarks)]->setVisible(value && bookmarks);
@@ -1000,6 +1000,11 @@ Navigation::Navigation(QWidget *parent, const ToolbarComposition &controls)
             formattingWarningPaint = button->paintMode();
             button->setPaintMode(ui::ButtonPaintMode::ToolbarCell);
         }
+    }
+    for (auto *action : readingActions) {
+        action->setFixedSize(chrome::cellWidth, chrome::actionHeight);
+        if (auto *button = dynamic_cast<ui::Button *>(action))
+            button->setPaintMode(ui::ButtonPaintMode::ToolbarCell);
     }
     bar->activated = [this](NavigationDestination destination) {
         if (activated)
@@ -1318,7 +1323,8 @@ void Navigation::update(QSize size, const NavigationState &state)
     bar->setReturnLabel(scrubber ? QString() : state.returnLabel, state.returnNote);
     bar->setZen(state.zen, state.showAnnotate, state.bookmarksEnabled, state.annotating,
                 state.bookmarksOpen, annotate && annotate->isEnabled(),
-                bookmarks && bookmarks->isEnabled(), state.annotationsOnly);
+                bookmarks && bookmarks->isEnabled(), state.annotationsOnly,
+                state.appearanceAvailable);
     // Under Chapters and Bookmarks the Zen tabs attach to the view.
     const bool zenView = state.zen && state.chaptersOpen && !settingsOpen;
     bar->setZenAttached(zenView);

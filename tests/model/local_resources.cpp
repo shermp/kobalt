@@ -2,6 +2,9 @@
 #include "publication/local_resources.h"
 #include "publication/publication.h"
 #include "publication/web_resources.h"
+#ifdef KOBALT_WITH_WEBKIT
+#  include "reading/opening_job.h"
+#endif
 #include "support/strings.h"
 
 #include <QCoreApplication>
@@ -196,6 +199,26 @@ void checkWebResources(const QString &fixture, const QString &scratch)
     auto rewritten = opf;
     require(bool(openSynthetic(rewritten)), "Replacement fixture did not open");
     require(scoped->read(pinnedChapter).bytes.isNull(), "Changed EPUB served cached resource bytes");
+#ifdef KOBALT_WITH_WEBKIT
+    const auto readerPath = scratch + ".link";
+    const auto replacementPath = scratch + ".replacement";
+    require(QFile::link(scratch, readerPath) && QFile::copy(scratch, replacementPath),
+            "Could not prepare reader archive replacement");
+    OpeningJob opening;
+    opening.path = readerPath;
+    opening.lease = std::make_shared<SourceLease>();
+    opening.factory = localResourceFactory(readerPath, opening.lease);
+    auto output = runWebKitOpening(opening);
+    auto &resources = output.webSource.resources;
+    require(output.outcome.ready() && resources, "Reader could not admit the EPUB");
+    const auto readerChapter = resources->url("OPS/ch ap.xhtml");
+    require(!resources->read(readerChapter).bytes.isEmpty(),
+            "Reader could not load the admitted chapter");
+    require(QFile::remove(readerPath) && QFile::link(replacementPath, readerPath),
+            "Could not replace the reader archive path");
+    require(resources->read(readerChapter).bytes.isNull(),
+            "Reader opening served cached bytes after the admitted archive changed");
+#endif
     files["OPS/legacy.png"] = other->read(other->url("OEBPS/cover.png")).bytes;
     auto legacyOpf = opf;
     legacyOpf.replace("<manifest>",

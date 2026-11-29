@@ -28,6 +28,13 @@ ResourceCache::ResourceCache(QStringList names, Access access)
 {
 }
 
+void ResourceCache::addCancellationCheck(std::function<bool()> check)
+{
+    cancelled_ = [previous = std::move(cancelled_), check = std::move(check)] {
+        return (previous && previous()) || check();
+    };
+}
+
 bool ResourceCache::contains(const QString &name) const
 {
     // File and device providers supply sorted map keys. Archive-order callers
