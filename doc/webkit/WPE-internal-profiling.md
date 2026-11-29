@@ -99,6 +99,38 @@ Use elapsed and thread CPU phase markers where sampling cannot resolve
 work or waiting. Validate host-side ARM unwinding before relying on
 its call paths.
 
+## Phase measurements
+
+The opt-in WebProcess trace counts actual render-root layout passes and
+records monotonic wall and thread CPU times. It correlates WebKit
+events with the renderer's existing scheme, load, bridge and snapshot
+events. Inline and font detail is aggregated per layout pass.
+
+On the long-text fixture, each forward crossing executed one full
+layout and one multicolumn flow. Median layout thread CPU was 9.31 ms
+native and 158.02 ms under Cortex-A9 emulation. The surrounding
+post-response wall interval was 18.86 ms native and 228.28 ms emulated.
+Style resolution, render-tree commit and parsing also contributed.
+No balancing relayout or widow restart occurred in this workload.
+The flow scope includes block and inline layout, so it cannot isolate
+the incremental cost of fragmentation. Detailed tracing counted
+15,372 inline width measurements and 12 HarfBuzz calls per crossing.
+
+Long same-spine turns executed no layout passes. Each had one actual
+noncomposited surface paint and one snapshot paint. The two native
+median thread CPU intervals were 3.15 ms and 8.35 ms. The equivalent
+emulated intervals were 5.92 ms and 12.69 ms. Rendering updates also
+included work outside the surface paint.
+
+The experimental patch applied directly to the pinned WebKit archive
+and built with the unchanged release flags on both architectures.
+Matched controls preserved pixel fingerprints and serialized page
+metadata on all seven workloads. Coarse tracing kept forward timing
+medians within 2.4 ms of control on both architectures in this sample.
+Detailed tracing had a higher emulated forward p95. Use coarse mode
+for timing and detail mode for text call counts. Physical timing
+and overhead remain unmeasured.
+
 ## Reproduce
 
 Build the pinned renderer and generate the fixtures using the
@@ -130,7 +162,6 @@ DWARF 4 emission with the FW4 release flags. The function-symbol pair
 matched fingerprints and serialized page metadata under emulation.
 Full DWARF runtime performance parity and physical validation remain open.
 
-The next measurement should count top-level and fragmentation layout
-passes, time nested text and layout work, and distinguish intermediate
-rendering updates from snapshot painting. The baseline preserves the
-existing resource and snapshot barriers.
+Compare body columns with continuous layout to isolate incremental
+fragmentation costs. Keep the instrumentation and diagnostic layout
+changes in separate experimental builds.
