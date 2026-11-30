@@ -13,6 +13,7 @@ const run = (op, ...args) => execFileSync(worker, [op, root, ...args], { encodin
 const database = join(root, 'userdata/kobalt.sqlite');
 const sql = statement => execFileSync('sqlite3', [database, statement], { encoding: 'utf8' }).trim();
 const library = 'package/libraries/reader';
+const renderer = 'wpe/run';
 const stage = async version => {
     await dir('releases/incoming/package/libraries');
     await put('releases/incoming/' + library, version);
@@ -20,6 +21,8 @@ const stage = async version => {
 try {
     await dir('releases/current');
     await dir('cache');
+    await dir('wpe');
+    await put(renderer, 'optional WebKit launcher');
     await put('cache/obsolete', 'cached data');
     await put('reader-settings.json', '{"fontSize":22}');
     await put('last-boot.json', '{"book":"first"}');
@@ -31,6 +34,8 @@ try {
     assert.equal(run('start'), 'current');
     assert.equal(await read('userdata/settings.json'), await read('reader-settings.json'));
     assert.equal(await read('userdata/last-boot.json'), await read('last-boot.json'));
+    assert.equal(await read(renderer), 'optional WebKit launcher');
+    await assert.rejects(read('userdata/' + renderer), { code: 'ENOENT' });
     await assert.rejects(read('userdata/cache/obsolete'), { code: 'ENOENT' });
     await put('userdata/settings.json', '{"fontSize":24}');
     assert.equal(run('start'), 'current');
@@ -64,6 +69,7 @@ try {
     assert.equal(await read('userdata/.settings'), 'original');
     assert.equal(sql('SELECT page FROM progress'), '14');
     assert.equal(sql('PRAGMA user_version'), '0');
+    assert.equal(await read(renderer), 'optional WebKit launcher');
     await stage('new');
     run('prepare');
     assert.throws(() => run('accept', failedAttempt));
@@ -75,6 +81,7 @@ try {
     run('recover');
     assert.equal(await read('releases/current/' + library), 'new');
     assert.equal(sql('SELECT page FROM progress'), '23');
+    assert.equal(await read(renderer), 'optional WebKit launcher');
 
     // Reconstruct each on-disk boundary between renames, then launch a fresh
     // recovery process. This also covers a restart during recovery itself.

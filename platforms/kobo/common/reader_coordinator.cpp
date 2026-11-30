@@ -1203,6 +1203,9 @@ void ReaderCoordinator::load(const QJsonObject &globalPreferences)
                 run.loading->setCover(std::move(cover));
         };
     }
+    // The optional renderer stays with the installation across profile changes
+    // and reader package activation or rollback.
+    const auto renderer = QStringLiteral(KOBALT_CONFIG_DIR "/wpe/run");
     run.session->open(
             { run.identity,
               run.filePath,
@@ -1223,9 +1226,7 @@ void ReaderCoordinator::load(const QJsonObject &globalPreferences)
               environment_.paths.customPins(),
               QStringLiteral(KOBALT_CONFIG_DIR "/dictionaries"),
               true,
-              QFileInfo(environment_.paths.directory + "/wpe/run").isExecutable()
-                      ? environment_.paths.directory + "/wpe/run"
-                      : QString() },
+              QFileInfo(renderer).isExecutable() ? renderer : QString() },
             [this](const kobalt::OpeningResult &outcome) {
                 run.openingTimings["load_and_layout_ms"] =
                         run.openingTimer.elapsed() - run.layoutStarted;
