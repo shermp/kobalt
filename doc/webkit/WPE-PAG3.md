@@ -4,10 +4,11 @@
 
 PAG3.0 uses rebased `feature/webkit-snapshot-engine` commit `649a2d1b`
 in experimental branch `feature/webkit-pag3`. PAG3.0 was approved and
-committed as `e4523b13`. PAG3.1 changes remain unstaged for review.
-PAG3.2 through PAG3.7 await subsequent milestone reviews. The user has
-already authorized physical Forma testing; no device deployment has
-been needed for this baseline milestone.
+committed as `e4523b13`. PAG3.1 was approved and committed as `e388b398`.
+PAG3.2 changes remain unstaged for review. PAG3.3 through PAG3.7 await
+subsequent milestone reviews. The user has already authorized physical Forma
+testing; these host-side milestones have
+not required deployment to the device.
 
 The control retains body multicolumn pagination. The opt-in
 `KOBALT_WPE_NATIVE_PAGINATION_EXPERIMENT` build uses viewport pagination
@@ -302,9 +303,9 @@ This is a feasibility demonstration, not a reliable margin implementation:
 
 Existing page-style resolution can therefore be reused for screen margins
 without print mode. A single root-padding shortcut is insufficient for live
-appearance settings or general CSS Paged Media. PAG3.2 should compare this
-limited native path with viewport-managed margins and assess the needed
-invalidation/fragment-geometry work before preferring it.
+appearance settings or general CSS Paged Media. PAG3.2 compares this
+limited native path with viewport-managed margins below; the additional
+invalidation/fragment-geometry work prevents preferring it at this point.
 
 ### PAG3.1 evidence and reproduction
 
@@ -350,6 +351,139 @@ and set it to `1` for `margins-enabled`. For `margins-static`, additionally set
 `PAG3_MEDIA_STATIC_MARGINS=1` and `PAG3_MEDIA_VARIANTS=c`. Run
 `node platforms/webkit/pagination/verify-media.mjs build/pag3/pag31` after all
 cohorts complete. Existing output directories are refused.
+
+## PAG3.2 page-margin comparison
+
+Viewport-managed outer margins are the simplest reliable single-page option
+in this experiment. They work with body multicolumn, native page semantics and
+native column semantics. No further WebCore modification was needed.
+
+| Strategy | Body multicolumn | Native pagination | Assessment |
+| --- | --- | --- | --- |
+| Smaller WebKit viewport, offset snapshot | Passes live reflow, queries, preview/rollback and alignment | Passes with both break semantics | Preferred single-page candidate |
+| Body CSS padding and adjusted column gap | Repeats all margins correctly | Later fragments enter the requested margins | Tied to the body-column implementation |
+| CSS padding with `box-decoration-break: clone` | Same result as ordinary padding | Same margin failures as ordinary padding | Accepted CSS does not fix block fragmentation here |
+| Experimental page-style margins | Not applicable to body columns | Static proof works; live margin changes remain stale | Not reliable enough to prefer over viewport insets |
+
+The geometry matrix changes independent horizontal/top/bottom margins, swaps
+asymmetric margins, changes font size, restores the original geometry, resizes
+portrait/landscape, enables a dark paper color, and adds positioned overflow.
+It uses the production DOM source, word and range helpers. Source restoration
+and requested final-page scroll positions pass for viewport margins, including
+the fixture with positioned content. Treating visual overflow as reading pages
+remains the known PAG3.0 counting issue for PAG3.4; this margin work does not
+resolve it. Trailing padding is retained in every applicable comparison.
+
+### Boundary and compositor prototype
+
+`webkit::Viewport` keeps the reader body size separate from the actual WebKit
+content rectangle. The optional final `QMargins` argument to `BookClient::render`
+reduces only the renderer viewport. It returns the smaller leased pool image
+with its placement in `Page::viewport`. Existing callers use zero margins and
+retain their current image dimensions and behavior. Invalid insets are rejected
+before changing the candidate viewport.
+
+Links, word hits, selection rectangles and visible selection endpoints are
+translated centrally in `BookClient`, after wire geometry is validated.
+The confirmed page placement is retained separately from a preview candidate;
+query bounds and reply translation use the confirmed/request-specific viewport,
+including after a differently sized preview rolls back. Input in an outer
+margin returns no word. No resource or frame-pool protocol changed.
+
+`wpe-pag3-margin-host` exercises the real client, resource service, single
+WebView, snapshot and leased shared-memory pool. Its headless compositor draws
+the borrowed image directly at the content origin without an intermediate
+image. It verifies synthetic header/footer strips, page backgrounds, light
+and dark paint, links, word/selection/highlight geometry, source reflow,
+preview rollback, final-page alignment and the old/new content damage union.
+Placement-only changes use that union; changing the paper color requires the
+whole body to repaint. Normal and ASan builds pass for all three pagination arms. Zero-margin
+rendering and query behavior are checked explicitly.
+
+This is a backend and compositor experiment, not a completed reader settings
+feature. The production reader still requests zero margins. Reflows must advance the
+existing layout generation so measured chapter totals are invalidated.
+Adoption must
+carry placement/body dimensions through `ReaderFrame`, reader painting,
+damage/refresh regions and thumbnail scaling; existing places that infer the
+body size from `frame.image.size()` need to use body geometry instead. This
+prototype does not establish physical display refresh behavior or full GUI
+integration. RTL/vertical writing remain later correctness work.
+
+### Geometry, appearance and cost
+
+A 480 × 640 body with top/right/bottom/left margins of 17/29/31/43 px uses a
+408 × 592 WebKit viewport and paints at body position (43,17). Swapping both
+margin pairs while retaining the same content dimensions preserves the raw
+snapshot and source identity; only placement changes. Insets are distinct
+from the unchanged publisher body-margin normalization.
+
+The smaller snapshot contains 966,144 pixel bytes instead of 1,228,800,
+a 21.4% reduction for this example. It adds no rendering image copy. The pool
+keeps its original maximum capacity, so this is a reduction in snapshot/copy
+work, not a demonstrated reduction in reserved memory. Latency, CPU and PSS
+comparisons remain PAG3.5/PAG3.6 work.
+
+Viewport-relative units follow the actual WebKit viewport. The fixture's
+`10vw × 10vh` box becomes approximately 40.8 × 59.2 px with viewport insets;
+it stays 48 × 64 px with CSS margins in the full viewport. Publisher media
+queries may consequently change when user margins change. This behavior is
+part of the strategy choice, not a source-position failure.
+
+Native pagination needs its base canvas color synchronized with the CSS/host
+paper color. CSS black alone left a white native snapshot canvas and hid white
+text. The existing `webkit_web_view_set_background_color` API resolves this,
+without a WebCore patch; `PAG3_VIEW_BACKGROUND=1` enables it in the diagnostic.
+The themed viewport cohort matches the control's snapshots except for a compact
+landscape fragmentation case. That case uses a 418 × 270 content viewport:
+source restoration and content bounds pass, but native page semantics produce
+different fragment geometry from body columns. Its cause is not established
+here and remains a focused PAG3.4 fixture. The verifier records these differences
+rather than declaring universal rendering equivalence.
+
+Viewport insets currently describe the outer rectangle of the displayed
+viewport. Mirrored placement with equal content dimensions is straightforward,
+but independently asymmetric margins on each logical page of a spread require
+PAG3.3 page/spread geometry. The single-page result must not be extrapolated to
+per-leaf spread margins or used to infer chapter/global page parity.
+
+### PAG3.2 evidence and reproduction
+
+`margins-fixture.xhtml`, `margins-probe.js` and the extended media probe implement
+the strategy matrix. `verify-margins.mjs` checks the preferred path and the
+observed limitations. `margin-host.cpp` exercises the real Qt client and paints
+the captured evidence. The probe can save a focused dark-page PNG using
+`PAG3_PROBE_PNG`; the API-background captures demonstrate the canvas fix.
+
+Raw records, normal/sanitizer client logs, light/dark/highlight PNGs, source
+checks and the scoped Qt 5 syntax result are under `build/pag3/pag32/`.
+The existing renderer geometry/transport and PAG3.1 results are reused;
+the expanded probe's default behavior is also checked against PAG3.1.
+WebKit and Qt runtime libraries are not sanitizer-instrumented; the host/client
+integration and pool ownership use the repository's sanitizer preset.
+
+From this checkout, prepare the existing desktop target and stage the prepared
+Qt SDK runtime into this worktree. No Qt build or SDK installation is performed:
+
+```sh
+KOBALT_DEPENDENCY_CACHE=/home/sherman/kobo-dev/kobalt/build/dependency-cache \
+  bash platforms/webkit/pagination/prepare-margin-host.sh
+bash platforms/webkit/pagination/run-margin-host.sh
+# Repeat preparation with PAG3_HOST_PRESET=linux-sanitize, then:
+PAG3_HOST_BUILD=desktop-linux-sanitize PAG3_HOST_TAG=asan \
+  bash platforms/webkit/pagination/run-margin-host.sh
+```
+
+Inside the WPE tools image, with the same private runtime/helper-prefix mounts
+as PAG3.1, build `wpe-pag3-media` and run `run-margins.sh`. Defaults compare
+`viewport css clone` with body (`a`) and native (`c`) variants. Repeat viewport
+with `PAG3_VIEW_BACKGROUND=1`, `PAG3_MARGIN_STRATEGIES=viewport` and
+`PAG3_MARGIN_LABEL_SUFFIX=-themed`. The page-style comparison sets
+`PAG3_MARGIN_STRATEGIES=page`, `PAG3_MARGIN_VARIANTS=c`,
+`PAG3_MARGIN_PREFIX=/work/build/pag3/pag31/margins-runtime`,
+`KOBALT_WPE_SCREEN_PAGE_MARGINS=1` and `PAG3_VIEW_BACKGROUND=1`.
+Existing matrix outputs are refused. Verify saved results with
+`node platforms/webkit/pagination/verify-margins.mjs build/pag3/pag32`.
 
 ## Reproduction
 
@@ -421,11 +555,11 @@ VirtualNickel and device runs were not part of this milestone.
 
 ## Review boundary
 
-PAG3.0 established comparable controls and reproduced the earlier findings.
-PAG3.1 verifies screen media behavior, separates parsed page rules from actual
-support, and demonstrates static screen margins with a deliberately limited
-patch. Neither milestone decides which pagination architecture to adopt.
-PAG3.2 must evaluate reliable user-margin strategies, including the native
-invalidation limitation. Spreads, extended correctness, profiling, VirtualNickel,
-physical Forma comparisons and the architectural recommendation remain later
-milestones. Stop for review before starting PAG3.2.
+PAG3.0 established comparable controls. PAG3.1 verified screen media behavior
+and separated parsed page rules from working screen support. PAG3.2 identifies
+viewport-managed outer margins as the simplest reliable single-page candidate
+and supplies a real-client/compositor prototype. These findings do not choose
+the final pagination architecture or complete appearance GUI integration.
+PAG3.3 must evaluate page/spread geometry next. Extended correctness, profiling,
+VirtualNickel, Forma measurements and the architectural recommendation remain
+later milestones. Stop for review before starting PAG3.3.

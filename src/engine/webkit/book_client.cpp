@@ -253,10 +253,11 @@ void BookClient::linkDetails(const PageLink &link, std::function<void(LinkDetail
 
 void BookClient::wordAt(QPoint point, std::function<void(WordSelection)> finished)
 {
-    if (!QRect(QPoint(), size_).contains(point)) {
+    if (!displayed_.viewport.content.contains(point)) {
         finished({});
         return;
     }
+    point = displayed_.viewport.toContent(point);
     std::string data;
     spike::put(data, unsigned(point.x()), 2);
     spike::put(data, unsigned(point.y()), 2);
@@ -321,13 +322,26 @@ void BookClient::startQuery(spike::Type type, std::string payload,
     queryId_ = next_ + 1;
     queryReply_ = type == spike::BookWordAt ? spike::BookWordReply : spike::BookRangeReply;
     queryRevision_ = displayed_.revision;
-    querySize_ = size_;
+    queryViewport_ = displayed_.viewport;
+    querySize_ = queryViewport_.content.size();
     transport_->queryDeadline.start(3000);
     send(type, queryRevision_.encode() + payload);
 }
 
 void BookClient::finishQuery(QueryReply reply)
 {
+    // Validate the wire reply in WebKit coordinates, then translate exactly once.
+    // Capture this request's placement before starting any queued query.
+    for (auto &rect : reply.word.rectangles)
+        rect = queryViewport_.toBody(rect);
+    for (auto &rect : reply.range.rectangles)
+        rect = queryViewport_.toBody(rect);
+    for (auto *edge : { &reply.range.start, &reply.range.end }) {
+        if (edge->visible) {
+            edge->first = queryViewport_.toBody(edge->first);
+            edge->last = queryViewport_.toBody(edge->last);
+        }
+    }
     transport_->queryDeadline.stop();
     auto finished = std::move(query_);
     query_ = {};
@@ -370,15 +384,18 @@ void BookClient::searchText(const QString &query, SearchCursor cursor, SearchSco
 }
 
 void BookClient::render(QSize size, int fontPixels, int direction, quint64 layout, Completion done,
-                        const Location &target, const QString &fragment, bool preview)
+                        const Location &target, const QString &fragment, bool preview,
+                        QMargins margins)
 {
     if (!failed_ && !closing_ && complete_ && candidate_.preview) {
         if (!preview)
             cancelPreview();
         if (!preview || !queuedRender_) {
             auto &queued = preview ? queuedPreview_ : queuedRender_;
-            queued = [this, size, fontPixels, direction, layout, done, target, fragment, preview] {
-                render(size, fontPixels, direction, layout, done, target, fragment, preview);
+            queued = [this, size, fontPixels, direction, layout, done, target, fragment, preview,
+                      margins] {
+                render(size, fontPixels, direction, layout, done, target, fragment, preview,
+                       margins);
             };
         }
         return;
@@ -387,7 +404,13 @@ void BookClient::render(QSize size, int fontPixels, int direction, quint64 layou
         done(errorPage(QStringLiteral("WebKit renderer is unavailable")));
         return;
     }
-    size_ = size;
+    const auto viewport = Viewport::inset(size, margins);
+    if (!viewport.valid()) {
+        done(errorPage(QStringLiteral("Invalid WebKit content margins")));
+        return;
+    }
+    candidateViewport_ = viewport;
+    size_ = viewport.content.size();
     fontPixels_ = fontPixels;
     layout_ = layout;
     index_ = displayed_.spineIndex;
@@ -609,6 +632,7 @@ bool BookClient::handle(const spike::Message &message)
         || !(packet.revision == candidate_.revision))
         return false;
     Page page;
+    page.viewport = candidateViewport_;
     page.revision = packet.revision;
     page.image = pool_->publish(candidate_.frame, message.payload.substr(0, 36));
     if (page.image.isNull())
@@ -643,7 +667,7 @@ bool BookClient::handle(const spike::Message &message)
             || link.x + link.width > candidate_.frame.width
             || link.y + link.height > candidate_.frame.height)
             continue;
-        const QRect rect(link.x, link.y, link.width, link.height);
+        const QRect rect = page.viewport.toBody(QRect(link.x, link.y, link.width, link.height));
         const auto kind = link.note && !fragment.isEmpty() ? LinkKind::Footnote : LinkKind::Passage;
         const auto existing =
                 std::find_if(page.links.begin(), page.links.end(),

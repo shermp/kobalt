@@ -4,6 +4,7 @@
 
 #ifdef KOBALT_WITH_WEBKIT
 
+#  include "viewport.h"
 #  include "engine/query.h"
 #  include "engine/links.h"
 #  include "engine/types.h"
@@ -34,6 +35,7 @@ struct Source
 struct Page
 {
     QImage image;
+    Viewport viewport;
     PageInfo pages;
     Location anchor;
     Location pageEnd;
@@ -56,7 +58,8 @@ public:
     BookClient(QString executable, Source source, QSize capacity);
     ~BookClient() override;
     void render(QSize size, int fontPixels, int direction, quint64 layout, Completion,
-                const Location &target = {}, const QString &fragment = {}, bool preview = false);
+                const Location &target = {}, const QString &fragment = {}, bool preview = false,
+                QMargins margins = {});
 
     void cancelPreview() { queuedPreview_ = {}; }
 
@@ -127,6 +130,7 @@ private:
     quint64 queryId_ = 0;
     spike::Type queryReply_ = spike::BookWordReply;
     spike::Revision queryRevision_{};
+    Viewport candidateViewport_, queryViewport_;
     QSize querySize_;
     unsigned resourceOffset_ = 0;
     QSize size_;

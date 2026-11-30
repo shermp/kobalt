@@ -984,3 +984,13 @@ if(BUILD_TESTING)
         math(EXPR addon_index "${addon_index} + 1")
     endforeach()
 endif()
+
+if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(wpe-pag3-margin-host EXCLUDE_FROM_ALL
+        "${KOBALT_ROOT}/platforms/webkit/pagination/margin-host.cpp")
+    set_target_properties(wpe-pag3-margin-host PROPERTIES AUTOMOC OFF)
+    target_include_directories(wpe-pag3-margin-host PRIVATE "${KOBALT_ROOT}/tests/support")
+    target_compile_definitions(wpe-pag3-margin-host PRIVATE KOBALT_TEST_ZIP="${KOBALT_TEST_ZIP}")
+    target_compile_options(wpe-pag3-margin-host PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(wpe-pag3-margin-host PRIVATE kobalt-regression-runtime)
+endif()
