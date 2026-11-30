@@ -8,11 +8,17 @@ inline constexpr char readerStyle[] = R"CSS(
         box-sizing: border-box !important;
         margin: 0 !important;
         padding: 0 !important;
+)CSS"
+#ifndef KOBALT_WPE_NATIVE_PAGINATION
+                                      R"CSS(
         height: 100vh !important;
         width: 100vw !important;
         column-width: 100vw !important;
         column-gap: 0 !important;
         column-fill: auto !important;
+)CSS"
+#endif
+                                      R"CSS(
         font-size: var(--reader-font-size, 18px) !important;
     }
     img, svg { max-width: 100% !important; max-height: calc(100vh - 1em) !important; }

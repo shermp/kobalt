@@ -97,6 +97,17 @@ private:
     bool preparing = false;
     std::function<void(const char *)> probeStage;
 #endif
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+    void configurePagination();
+    void tracePagination(const char *stage, JSCValue *geometry = nullptr) const;
+    const bool automaticPageLength =
+            g_strcmp0(g_getenv("KOBALT_WPE_PAGINATION_LENGTH"), "auto") == 0;
+    const bool columnBreaks = g_strcmp0(g_getenv("KOBALT_WPE_PAGINATION_COLUMNS"), "1") == 0;
+    const bool padOverflow = g_strcmp0(g_getenv("KOBALT_WPE_PAGINATION_PAD"), "0") != 0;
+    const bool paginationTrace = g_strcmp0(g_getenv("KOBALT_WPE_PAGINATION_TRACE"), "1") == 0;
+    bool paginationRTL = false, retriedDirection = false, paginationFreshDocument = false;
+    unsigned paginationPreviewColumns = 0;
+#endif
     void installAppearance(unsigned fontSize);
     void apply(unsigned previewColumns = 0);
     void layout(unsigned previewColumns, bool freshDocument = false);

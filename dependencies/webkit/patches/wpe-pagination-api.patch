@@ -1,0 +1,111 @@
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.h.in
+@@ -629,6 +629,26 @@
+ WEBKIT_API WebKitWindowProperties *
+ webkit_web_view_get_window_properties                (WebKitWebView             *web_view);
+ 
++#if PLATFORM(WPE)
++typedef enum {
++    WEBKIT_PAGINATION_UNPAGINATED,
++    WEBKIT_PAGINATION_LEFT_TO_RIGHT,
++    WEBKIT_PAGINATION_RIGHT_TO_LEFT,
++    WEBKIT_PAGINATION_TOP_TO_BOTTOM,
++    WEBKIT_PAGINATION_BOTTOM_TO_TOP
++} WebKitPaginationMode;
++
++WEBKIT_API void
++webkit_web_view_set_pagination                       (WebKitWebView             *web_view,
++                                                      WebKitPaginationMode      mode,
++                                                      guint                     page_length,
++                                                      guint                     page_gap,
++                                                      gboolean                  behaves_like_columns);
++
++WEBKIT_API guint
++webkit_web_view_get_pagination_page_count            (WebKitWebView             *web_view);
++#endif
++
+ WEBKIT_API void
+ webkit_web_view_set_zoom_level                       (WebKitWebView             *web_view,
+                                                       gdouble                    zoom_level);
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebView.cpp
+@@ -78,6 +78,9 @@
+ #include "WebPageMessages.h"
+ #include <JavaScriptCore/APICast.h>
+ #include <JavaScriptCore/JSRetainPtr.h>
++#if PLATFORM(WPE)
++#include <WebCore/Pagination.h>
++#endif
+ #include <WebCore/CertificateInfo.h>
+ #include <WebCore/FloatPoint.h>
+ #include <WebCore/FloatSize.h>
+@@ -4166,6 +4169,69 @@
+     return webView->priv->windowProperties.get();
+ }
+ 
++#if PLATFORM(WPE)
++/**
++ * webkit_web_view_set_pagination:
++ * @web_view: a #WebKitWebView
++ * @mode: physical direction of viewport pagination
++ * @page_length: page length in CSS pixels, or zero for the viewport dimension
++ * @page_gap: gap between pages in CSS pixels
++ * @behaves_like_columns: whether the outer fragments honor column breaks
++ *
++ * Configures page-level viewport pagination. CSS paged overflow can override
++ * these settings for a frame.
++ */
++void webkit_web_view_set_pagination(WebKitWebView* webView, WebKitPaginationMode mode, guint pageLength, guint pageGap, gboolean behavesLikeColumns)
++{
++    g_return_if_fail(WEBKIT_IS_WEB_VIEW(webView));
++
++    WebCore::Pagination::Mode paginationMode;
++    switch (mode) {
++    case WEBKIT_PAGINATION_UNPAGINATED:
++        paginationMode = WebCore::Pagination::Mode::Unpaginated;
++        break;
++    case WEBKIT_PAGINATION_LEFT_TO_RIGHT:
++        paginationMode = WebCore::Pagination::Mode::LeftToRightPaginated;
++        break;
++    case WEBKIT_PAGINATION_RIGHT_TO_LEFT:
++        paginationMode = WebCore::Pagination::Mode::RightToLeftPaginated;
++        break;
++    case WEBKIT_PAGINATION_TOP_TO_BOTTOM:
++        paginationMode = WebCore::Pagination::Mode::TopToBottomPaginated;
++        break;
++    case WEBKIT_PAGINATION_BOTTOM_TO_TOP:
++        paginationMode = WebCore::Pagination::Mode::BottomToTopPaginated;
++        break;
++    default:
++        g_return_if_reached();
++    }
++
++    auto& page = webkitWebViewGetPage(webView);
++    page.setPageLength(pageLength);
++    page.setGapBetweenPages(pageGap);
++    page.setPaginationBehavesLikeColumns(behavesLikeColumns);
++    page.setPaginationMode(paginationMode);
++}
++
++/**
++ * webkit_web_view_get_pagination_page_count:
++ * @web_view: a #WebKitWebView
++ *
++ * Reads the last layout count reported by the Web process. This call does not
++ * flush layout. The count has no document or layout identifier and may still
++ * reflect an earlier layout. A new layout with the same count need not send a
++ * notification.
++ *
++ * Returns: the cached count, or zero if no count has been reported
++ */
++guint webkit_web_view_get_pagination_page_count(WebKitWebView* webView)
++{
++    g_return_val_if_fail(WEBKIT_IS_WEB_VIEW(webView), 0);
++
++    return webkitWebViewGetPage(webView).pageCount();
++}
++#endif
++
+ /**
+  * webkit_web_view_set_zoom_level:
+  * @web_view: a #WebKitWebView

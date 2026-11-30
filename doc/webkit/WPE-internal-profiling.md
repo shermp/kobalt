@@ -373,6 +373,9 @@ changes in separate experimental builds.
 
 ### Evidence and matched comparisons
 
+The [PAG3 pagination investigation](WPE-PAG3.md) reestablishes matched body-column
+and native-pagination controls on the rebased reader.
+
 The investigation bundle contains the frozen revision and build
 provenance, the per-session traces and frame records, and the native
 flame graphs. Start with its README. The measurement recipe uses the

@@ -54,8 +54,22 @@ constexpr char layoutScript[] = R"JS(
             return requireFixtureFont ? Promise.all(decodes) : Promise.allSettled(decodes);
         };
         let rtl, columns, visibleDecode;
+)JS"
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                                R"JS(
+        let extent;
+)JS"
+#endif
+                                R"JS(
         if (reuse) {
             ({rtl, columns, visibleDecode} = retained);
+)JS"
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                                R"JS(
+            extent = retained.extent;
+)JS"
+#endif
+                                R"JS(
             mark();
             if (measure) marks.push(marks[0], marks[0], marks[0], marks[0]);
         } else {
@@ -75,8 +89,20 @@ constexpr char layoutScript[] = R"JS(
                                 R"JS(
             root.style.setProperty('--reader-font-size', fontSize + 'px');
             document.body.getBoundingClientRect();
+)JS"
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                                R"JS(
+            const style = getComputedStyle(root);
+            rtl = style.writingMode === 'horizontal-tb' ? style.direction === 'rtl'
+                : style.writingMode === 'vertical-rl' || style.writingMode === 'sideways-rl';
+            if (rtl !== Boolean(nativeRTL))
+                return rtl;
+)JS"
+#else
+                                R"JS(
             rtl = getComputedStyle(root).direction === 'rtl';
 )JS"
+#endif
 #ifdef KOBALT_RELATED_VIEW_PROBE
                                 R"JS(
             globalThis.webkit?.messageHandlers?.rv0Phase?.postMessage('style-done');
@@ -101,9 +127,21 @@ constexpr char layoutScript[] = R"JS(
             // Extend the final column to its viewport-aligned scroll position.
             if (globalThis.retainedTail)
                 globalThis.retainedTail.remove();
+)JS"
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                                R"JS(
+            extent = root.scrollWidth;
+            columns = Math.max(1, Math.ceil(extent / width));
+            if (padOverflow && columns * width > extent && columns > 1) {
+)JS"
+#else
+                                R"JS(
             const extent = root.scrollWidth;
             columns = Math.max(1, Math.ceil(extent / width));
             if (columns * width > extent && columns > 1) {
+)JS"
+#endif
+                                R"JS(
                 const tail = document.createElement('div');
                 const style = {
                     position: 'absolute', display: 'block', visibility: 'hidden', pointerEvents: 'none',
@@ -120,6 +158,13 @@ constexpr char layoutScript[] = R"JS(
                     rtl, columns, visibleDecode, fonts: document.fonts.ready,
                     scrollWidth: root.scrollWidth, scrollHeight: root.scrollHeight
                 };
+)JS"
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                                R"JS(
+                globalThis.retainedLayout.extent = extent;
+)JS"
+#endif
+                                R"JS(
             }
             mark();
         }
@@ -166,6 +211,16 @@ constexpr char layoutScript[] = R"JS(
             return render(false);
         if (window.scrollX !== scroll || (requireFixtureFont && document.documentElement.hasAttribute('data-book-script')))
             throw new Error('Scroll position or script policy mismatch: expected ' + scroll + ' got ' + window.scrollX + ' extent ' + document.documentElement.scrollWidth);
+)JS"
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                                R"JS(
+        const recordPagination = result => {
+            if (tracePagination)
+                result[13] = [extent, root.scrollWidth, scroll, window.scrollX];
+        };
+)JS"
+#endif
+                                R"JS(
         mark();
         // A successful same-layout preview already has its image and page info.
         // Its rollback only needs to confirm the restored scroll after both ticks.
@@ -178,6 +233,13 @@ constexpr char layoutScript[] = R"JS(
                 result[11] = Array(9).fill(0);
                 result[12] = visibleDecodeUs;
             }
+)JS"
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                                R"JS(
+            recordPagination(result);
+)JS"
+#endif
+                                R"JS(
             return result;
         }
         const firstWork = measure ? [0, 0, 0] : null;
@@ -206,6 +268,13 @@ constexpr char layoutScript[] = R"JS(
         const result = [actual, columns, quality, ...anchor, links, pageEnd];
         if (measure)
             result.push(marks, reuse, [...firstWork, ...lastWork, ...linkWork, links.length], visibleDecodeUs);
+)JS"
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                                R"JS(
+        recordPagination(result);
+)JS"
+#endif
+                                R"JS(
         return result;
     }
     return render(reuseLayout);
@@ -440,6 +509,9 @@ View::View(WebKitWebContext *context, const char *style, bool fixtureFont,
                              if (self.timing)
                                  self.layoutTiming().loadFinishUs = g_get_monotonic_time();
                              self.loading = false;
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                             self.tracePagination("load-finished");
+#endif
                              self.layout(0, true);
                          }
                      }),
@@ -709,6 +781,36 @@ void View::installAppearance(unsigned fontSize)
     appearanceFontSize = fontSize;
 }
 
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+void View::configurePagination()
+{
+    const auto mode =
+            paginationRTL ? WEBKIT_PAGINATION_RIGHT_TO_LEFT : WEBKIT_PAGINATION_LEFT_TO_RIGHT;
+    webkit_web_view_set_pagination(view, mode, automaticPageLength ? 0 : candidate.width, 0,
+                                   columnBreaks);
+}
+
+void View::tracePagination(const char *stage, JSCValue *geometry) const
+{
+    if (!paginationTrace)
+        return;
+    std::array<int, 4> measured{};
+    if (geometry && jsc_value_is_array(geometry)) {
+        for (unsigned i = 0; i < measured.size(); ++i)
+            integer(geometry, i, -100000000, 100000000, measured[i]);
+    }
+    g_printerr("wpe-pag3 stage=%s phase=%s uri=%s viewport=%ux%u font=%u rtl=%d native_count=%u "
+               "extent_before_padding=%d extent=%d requested_x=%d actual_x=%d\n",
+               stage,
+               restoring            ? "rollback"
+                       : previewing ? "preview"
+                                    : "foreground",
+               candidate.uri.c_str(), candidate.width, candidate.height, candidate.fontSize,
+               paginationRTL, webkit_web_view_get_pagination_page_count(view), measured[0],
+               measured[1], measured[2], measured[3]);
+}
+#endif
+
 void View::apply(unsigned previewColumns)
 {
     if (timing)
@@ -718,6 +820,11 @@ void View::apply(unsigned previewColumns)
     wpe_toplevel_get_size(toplevel, &width, &height);
     if (width != int(candidate.width) || height != int(candidate.height))
         wpe_toplevel_resize(toplevel, candidate.width, candidate.height);
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+    retriedDirection = false;
+    configurePagination();
+    tracePagination("request");
+#endif
     const auto *uri = webkit_web_view_get_uri(view);
     if (!uri || candidate.uri != uri) {
         if (earlyAppearance || textOnlyAppearance)
@@ -774,11 +881,22 @@ void View::layout(unsigned previewColumns, bool freshDocument)
     g_variant_builder_add(&args, "{sv}", "offset", g_variant_new_int32(location.offset));
     g_variant_builder_add(&args, "{sv}", "after", g_variant_new_uint32(location.after));
     g_variant_builder_add(&args, "{sv}", "measure", g_variant_new_uint32(timing != nullptr));
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+    paginationPreviewColumns = previewColumns;
+    paginationFreshDocument = freshDocument;
+    g_variant_builder_add(&args, "{sv}", "nativeRTL", g_variant_new_uint32(paginationRTL));
+    g_variant_builder_add(&args, "{sv}", "padOverflow", g_variant_new_uint32(padOverflow));
+    g_variant_builder_add(&args, "{sv}", "tracePagination", g_variant_new_uint32(paginationTrace));
+#endif
     g_autoptr(GVariant) parameters = g_variant_ref_sink(g_variant_builder_end(&args));
     // Drain DOM mutations before rollback. Cancelling the client-side GLib
     // task alone would not prove the page-side script has stopped.
     static const std::string script = std::string(sourceLocationScript) + layoutScript;
-    if (timing)
+    if (timing
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+        && !retriedDirection
+#endif
+    )
         layoutTiming().domStartUs = g_get_monotonic_time();
     webkit_web_view_call_async_javascript_function(
             view, script.c_str(), script.size(), parameters, world, nullptr, nullptr,
@@ -787,6 +905,25 @@ void View::layout(unsigned previewColumns, bool freshDocument)
                 g_autoptr(GError) error = nullptr;
                 g_autoptr(JSCValue) value = webkit_web_view_call_async_javascript_function_finish(
                         WEBKIT_WEB_VIEW(source), result, &error);
+#ifdef KOBALT_WPE_NATIVE_PAGINATION
+                if (value && jsc_value_is_boolean(value)) {
+                    if (self.retriedDirection)
+                        return self.failed("Native pagination direction did not settle");
+                    self.retriedDirection = true;
+                    self.paginationRTL = jsc_value_to_boolean(value);
+                    self.configurePagination();
+                    self.tracePagination("direction");
+                    return self.layout(self.paginationPreviewColumns, self.paginationFreshDocument);
+                }
+                if (self.paginationTrace) {
+                    if (error)
+                        g_printerr("wpe-pag3 error=%s\n", error->message);
+                    g_autoptr(JSCValue) geometry = value && jsc_value_is_array(value)
+                            ? jsc_value_object_get_property_at_index(value, 13)
+                            : nullptr;
+                    self.tracePagination(error ? "bridge-error" : "bridge-ready", geometry);
+                }
+#endif
                 if (self.timing) {
                     auto &timing = self.layoutTiming();
                     timing.domEndUs = g_get_monotonic_time();
