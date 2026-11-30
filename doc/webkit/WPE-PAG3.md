@@ -5,8 +5,8 @@
 PAG3.0 uses rebased `feature/webkit-snapshot-engine` commit `649a2d1b`
 in experimental branch `feature/webkit-pag3`. PAG3.0 was approved and
 committed as `e4523b13`. PAG3.1 was approved and committed as `e388b398`.
-PAG3.2 changes remain unstaged for review. PAG3.3 through PAG3.7 await
-subsequent milestone reviews. The user has already authorized physical Forma
+PAG3.2 was approved and committed as `64e8016d`. PAG3.3 changes remain
+unstaged for review. PAG3.4 through PAG3.7 await subsequent milestone reviews. The user has already authorized physical Forma
 testing; these host-side milestones have
 not required deployment to the device.
 
@@ -485,6 +485,127 @@ with `PAG3_VIEW_BACKGROUND=1`, `PAG3_MARGIN_STRATEGIES=viewport` and
 Existing matrix outputs are refused. Verify saved results with
 `node platforms/webkit/pagination/verify-margins.mjs build/pag3/pag32`.
 
+## PAG3.3 multiple-page spreads
+
+Native pagination can show two logical leaves in a single snapshot, but it
+does not supply spread navigation or reliable layout transitions automatically.
+The experimental probe compares the existing body control with native page
+and column semantics in the same software-rendered, single-WebView setup.
+It does not add a permanent renderer, change the frame transport, or expose
+unfinished spread settings in the reader GUI.
+
+For viewport width `W`, interleaf gap `G`, and two leaves, the prototype uses
+integer `L = floor((W - G) / 2)`. A logical leaf advances by `L + G`; a spread
+advances by `2 * (L + G)`, including the gap after its second leaf. Thus an
+800-pixel viewport with a 24-pixel gap uses 388-pixel leaves, a 412-pixel leaf
+stride and an 824-pixel spread stride. Scrolling by the viewport width would
+drift. Both implementations need these same calculations. Automatic native
+page length (`0`) uses the full viewport dimension; it does not choose two
+leaves in landscape. The caller must choose one or two leaves and supply an
+explicit length for two. Portrait/landscape transitions exercise that policy.
+
+The fixed fixture supplies an odd number of full-height logical leaves;
+a second fixture supplies natural flowing text. The probe changes gaps,
+viewport dimensions and one/two-leaf layouts in the same document, walks every
+estimated spread forward and backward, resolves the previous source anchor
+after reflow, and queries links, words and selection endpoints on both leaves.
+A source range spanning the leaves supplies annotation/highlight rectangles.
+The verifier checks backward/forward content identity, scroll alignment,
+source restoration and live geometry. These geometry checks do not establish
+that an estimated page count is correct; fixed-fixture leaf coverage and
+expected occupancy are checked separately where layout is reliable. DOM range
+rectangles include element boxes as well as text; flowing-content counts are
+estimates pending PAG3.4's fragment/overflow investigation. A spread without a
+link is not necessarily empty: flowing paragraphs span multiple leaves.
+
+| Case | Finding |
+| --- | --- |
+| Horizontal body columns | Explicit lengths and gaps work; one/two-leaf transitions retain sources and complete leaf coverage. |
+| Horizontal native pages/columns | Both leaves render and live geometry works, but changing page length/gap can leave previous layout geometry in use. Both break semantics exhibit this. |
+| Final odd spread | Both need additional scroll extent to align its first leaf and leave the unused final leaf blank. |
+| RTL | Whole spreads use negative horizontal offsets; native single/two-leaf transitions also exhibit stale geometry. |
+| `vertical-rl` | Fixed-leaf native horizontal progression works. The body control needs a physical column axis and a page-width body; its inherited inline-axis columns otherwise run vertically. |
+| `vertical-lr` | Fragment placement is irregular in both native and the adjusted body control. Scroll alignment and successful queries alone do not establish correct leaves. |
+| Chapter starts | Each chapter starts at local spread zero. The reload cohort replaces the document in the same WebView and verifies its shorter, incomplete final spread independently. |
+
+For example, the body fixture has nine leaves at both 800-pixel and 400-pixel
+lengths. After the native transition to 400, the first geometry observation
+still has a 7200-pixel extent. Interpreting those old coordinates with the new
+stride estimates seventeen leaves and permits blank navigation targets.
+Later transitions can undercount instead. The native cached count remains
+nine in this example, but provides neither the current fragment positions nor
+a layout generation proving which geometry it describes. It cannot safely
+replace the bridge's layout validation. Exact examples and both successful
+and failing cohorts are retained rather than forcing agreement.
+
+Extra animation frames and a completed snapshot before the geometry query
+do not repair this transition. A diagnostic that detaches and reattaches the
+body's children does: horizontal native page/column outputs then match the
+body control's geometry and snapshot hashes throughout the fixed-fixture
+transitions. This is evidence of a layout invalidation problem, not a proposed
+application-side SDK workaround. Rebuilding publisher renderers would add
+ownership, latency and state risks. PAG3.4 should trace and, if feasible, fix
+the WebCore cause before adoption. No such workaround was added to BookClient
+or the retained reader.
+
+The source supports this investigation: `Page::setPagination` requests style
+recalculation; `RenderView::computeColumnCountAndWidth` reads the page length
+during layout. The document pagination style explicitly carries the gap and
+column progression, whereas length is read separately. This identifies an
+invalidation path to investigate; it is not yet a proved root cause or a
+justification for a speculative WebCore patch.
+
+Uniform outer viewport insets still surround the entire spread. They cannot
+express independent inner/outer margins for each leaf. Stock screen `@page`
+styles remain ineffective, and the PAG3.1 margin proof deliberately supports
+only uniform automatic LTR pages. Extending it to asymmetric spread leaves
+would require new per-fragment geometry; neither `:left`/`:right` rules nor
+mirrored margins were established by that proof. No further page-style patch
+was justified in this milestone.
+
+Native pagination therefore does not yet demonstrate reliable spreads with
+less implementation complexity. It removes the body's column declarations,
+but retains logical-page versus spread mapping, signed strides, final-extent
+padding, chapter alignment, source restoration and geometry queries, and adds
+an unresolved transition issue. The minimal body comparison needs just its
+column width/gap overrides, plus a physical-axis adjustment for vertical
+writing. General vertical correctness and authoritative fragment/count APIs
+remain PAG3.4 work; performance and device measurements remain PAG3.5/PAG3.6.
+
+### PAG3.3 evidence and reproduction
+
+Build `wpe-pag3-spreads` in `build/pag3/native-native` using the existing WPE
+tools SDK and private runtime. Run `platforms/webkit/pagination/run-spreads.sh`
+inside that SDK with the private install mounted at its original compiled
+helper prefix, as in PAG3.1. The runner refuses an existing result directory.
+It writes JSON, diagnostic traces and representative two-leaf PNGs under
+`build/pag3/pag33/<label>/`.
+
+- `matrix`: unchanged native behavior and the body control, fixed and flowing
+  fixtures, LTR/RTL and both vertical writing modes.
+- `initial-spread`: fresh two-leaf body/native geometry and pixel parity,
+  without renderer reconstruction, followed by a real chapter reload.
+- `reattach-ltr`: diagnostic renderer reconstruction; fixed-fixture body/native
+  geometry and pixel parity. `PAG3_SPREAD_REATTACH=1` selects this diagnostic.
+- `vertical-axis-final`: `PAG3_SPREAD_BODY_AXIS=1` adjusts only the body control;
+  `PAG3_SPREAD_RELOAD=1` loads the next chapter through WebKit in the same view.
+- `initial-ltr`, `settled-ltr`, `snapshot-barrier`, `vertical-axis` and
+  `diagnostics/`: exploratory controls. `vertical-axis` also applied the CSS
+  override to native bodies and is excluded from the equivalent comparison.
+- `asan.jsonl`, `asan.trace`, `asan.png`: ASan/UBSan and fatal-GLib run of
+  snapshot ownership, source queries, transitions and a real chapter reload.
+
+`PAG3_SPREAD_DIRECTIONS` and `PAG3_SPREAD_FIXTURES` narrow the runner.
+`PAG3_SPREAD_START` starts at a selected configuration for an isolated initial
+layout. Run `node platforms/webkit/pagination/verify-spreads.mjs
+build/pag3/pag33` after the cohorts complete. Verification preserves known
+pagination failures as explicit findings rather than accepting them as
+successful fixed-leaf layouts. Snapshot drawing was inspected for horizontal
+and vertical spreads. The probe builds with warnings as errors; source checks, formatting and shell
+syntax pass. Existing PAG3.2 real-client and Qt 5 checks remain applicable
+because this milestone changes only the standalone investigation target.
+No full application rebuild, visible GUI or physical Forma testing was needed.
+
 ## Reproduction
 
 Use the cached WPE tools SDK image `662599b1c68c` with no network pulls.
@@ -560,6 +681,7 @@ and separated parsed page rules from working screen support. PAG3.2 identifies
 viewport-managed outer margins as the simplest reliable single-page candidate
 and supplies a real-client/compositor prototype. These findings do not choose
 the final pagination architecture or complete appearance GUI integration.
-PAG3.3 must evaluate page/spread geometry next. Extended correctness, profiling,
-VirtualNickel, Forma measurements and the architectural recommendation remain
-later milestones. Stop for review before starting PAG3.3.
+PAG3.3 demonstrates spread geometry and exposes native transition and vertical
+correctness limits. Extended correctness, profiling, VirtualNickel, Forma
+measurements and the architectural recommendation remain later milestones.
+Stop for review before starting PAG3.4.
