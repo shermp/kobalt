@@ -30,7 +30,17 @@ These checks cover empty-library startup, opening books, rendered pages, page tu
 
 `model.resource-cache` checks compacted resource tails with different transfer chunk sizes, reads across block boundaries, empty resources, many small chapters, mixed-size eviction and failed-load accounting. Near the budget, it checks that compaction keeps the original block instead of exceeding the limit.
 
-`model.local-resources` also opens Type Tester through the WebKit publication scope and checks manifest authorization, cache reuse, URI and media limits, revocation and protected-book rejection.
+`model.local-resources` also opens Type Tester through the WebKit publication scope and checks manifest authorization, cache reuse, URI and media limits, revocation, protected-book rejection and changes to the admitted EPUB.
+
+With a native WPE renderer, run the WebKit reader-session checks from the repository root:
+
+```sh
+KOBALT_WPE_RENDERER=/path/to/wpe-book-renderer \
+  build/desktop-linux/kobalt-reader-session-tests --webkit \
+  tests/fixtures/trevelyans-type-tester.kepub.epub
+```
+
+This exercises the shared position across Blaze and WebKit, first-render cancellation, renderer recovery and the release of publication resources. [WebKit build and device validation](../webkit/WPE-M7-validation.md)
 
 `ui.openingCoverLayout` checks cover placement, the centred group with a cover of any shape and with the logo, the text's distance from the cover's bottom edge, immediate branding, first-frame tile covers, native handoff and missing-cover fallback. `ui.openingHandoffLayout` checks that protected and remembered native routes keep the normal cover, bar and status positions, complete the bar, and show the destination and redirect icon in both themes, including missing covers and small screens. `ui.openingCoverUpgrade` checks sharper cover selection and asynchronous replacement of a displayed thumbnail. `ui.openingCoverDamage` checks that identical displayed pixels do not repaint, changed covers damage only their own surface, and progress leaves the cover untouched. `ui.openingMessages` checks both initial messages, the shared delayed message and the centered, fixed status area. `engine.local-reader` checks that reuse notifications agree with retained and parsed-book cache hits, including cache invalidation and cancelled opening. The loading gallery includes preparing, reopening, delayed status, missing cover and native handoff. These checks do not measure physical Kobo flashes or cover-loading latency.
 

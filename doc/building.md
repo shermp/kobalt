@@ -174,6 +174,8 @@ Direct Kobo builds enable verbose diagnostics and produce `Kobalt-qtN-diagnostic
 
 The build container has a CPU limit, so other work on the machine keeps its speed. The default is half of the host's CPUs, at least two and at most the CPUs of the container engine. Set `KOBALT_DOCKER_CPUS` to use a positive number of CPUs, for example `4` or `1.5`. A Kobo build also registers with the evaluation lock. While a performance evaluation runs in any worktree, a new Kobo build prints a message and waits for it. The `mac-kobo-checks` target uses the same script, so the same limit and lock apply. See [Machine load](release-evaluation.md#machine-load).
 
+The experimental FW4 WebKit runtime is a separate bundle for controlled tests. Install its `wpe/` directory under `/mnt/onboard/.adds/kobalt/`. Kobalt selects WebKit when `wpe/run` there is executable. Updates and rollback manage `releases/` and the reader profile in `userdata/`. The optional launcher stays at the installation root across those operations. [FW4 WebKit bundle procedure](webkit/WPE-M8-validation.md#build-and-staging)
+
 `bash platforms/kobo/build.sh qt5-eval` and `qt6-eval` build evaluation packages in `build/kobo-qt5-eval/` and `build/kobo-qt6-eval/`. They add the scenario player, the scenario file, the benchmark book and the diagnostics switch; see [Release evaluation](release-evaluation.md#device-scenarios).
 
 ### Kobo update verification
