@@ -1,0 +1,37 @@
+--- a/Source/WebCore/style/StyleResolveForDocument.cpp
++++ b/Source/WebCore/style/StyleResolveForDocument.cpp
+@@ -46,6 +46,9 @@
+ #include "StyleComputedStyle+SettersInlines.h"
+ #include "StyleFontSizeFunctions.h"
+ #include "StyleResolver.h"
++#include "StyleScope.h"
++#include "StyleDocumentScope.h"
++#include <cstdlib>
+ 
+ namespace WebCore {
+ 
+@@ -82,6 +85,24 @@
+         documentStyle.setColumnGap(GapGutter::Fixed { static_cast<float>(pagination.gap) });
+         if (renderView->multiColumnFlow())
+             renderView->updateColumnProgressionFromStyle(documentStyle);
++        // PAG3.1 proof only: uniform fixed margins, automatic LTR page length.
++        // Reuse page-style resolution without changing media type or print state.
++        if (!document.printing() && pagination.mode == Pagination::Mode::LeftToRightPaginated
++            && !pagination.pageLength && std::getenv("KOBALT_WPE_SCREEN_PAGE_MARGINS")) {
++            auto pageStyle = renderView->document().styleScope().resolver().styleForPage(0);
++            auto margin = [&](const auto& edge) {
++                auto fixed = edge.tryFixed();
++                return fixed ? std::max(0.0f, fixed->resolveZoom(pageStyle->usedZoomForLength())) : 0.0f;
++            };
++            float top = margin(pageStyle->marginTop());
++            float right = margin(pageStyle->marginRight());
++            float bottom = margin(pageStyle->marginBottom());
++            float left = margin(pageStyle->marginLeft());
++            auto edge = [](float value) { return PaddingEdge { Length<CSS::NonnegativeUnzoomed> { value } }; };
++            documentStyle.setPaddingBox(PaddingBox { edge(top), edge(right), edge(bottom), edge(left) });
++            documentStyle.setColumnGap(GapGutter::Fixed { static_cast<float>(pagination.gap) + left + right });
++        }
++
+     }
+ 
+     auto fontDescription = [&]() {

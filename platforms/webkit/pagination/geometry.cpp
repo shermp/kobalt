@@ -8,6 +8,8 @@
 #include <wpe/webkit.h>
 #include <wpe/headless/wpe-headless.h>
 
+#include "probe-view.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -45,23 +47,6 @@ constexpr char probe[] = R"JS(
         root: css(root), body: css(body), metrics: metrics(), samples});
 )JS";
 
-bool software(WebKitSettings *settings)
-{
-    unsigned disabled = 0;
-    auto *features = webkit_settings_get_all_features();
-    for (gsize i = 0; i < webkit_feature_list_get_length(features); ++i) {
-        auto *feature = webkit_feature_list_get(features, i);
-        const auto *id = webkit_feature_get_identifier(feature);
-        if (g_str_equal(id, "HardwareAcceleration") || g_str_equal(id, "AcceleratedCompositing")
-            || g_str_equal(id, "ForceCompositingMode")) {
-            webkit_settings_set_feature_enabled(settings, feature, FALSE);
-            disabled += !webkit_settings_get_feature_enabled(settings, feature);
-        }
-    }
-    webkit_feature_list_unref(features);
-    return disabled == 3;
-}
-
 struct Run
 {
     GMainLoop *loop;
@@ -80,22 +65,9 @@ int main(int argc, char **argv)
     if (!file)
         return 2;
     g_autoptr(GBytes) bytes = g_mapped_file_get_bytes(file);
-    g_autoptr(WebKitSettings) settings = webkit_settings_new();
-    if (!software(settings))
+    g_autoptr(WebKitWebView) view = pag3::createView(cssText, world, retained::policy);
+    if (!view)
         return 2;
-    webkit_settings_set_enable_javascript_markup(settings, FALSE);
-    g_autoptr(WebKitUserContentManager) content = webkit_user_content_manager_new();
-    auto *sheet = webkit_user_style_sheet_new_for_world(
-            cssText, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_STYLE_LEVEL_USER, world,
-            nullptr, nullptr);
-    webkit_user_content_manager_add_style_sheet(content, sheet);
-    webkit_user_style_sheet_unref(sheet);
-    g_autoptr(WPEDisplay) display = wpe_display_headless_new();
-    g_autoptr(WebKitNetworkSession) session = webkit_network_session_new_ephemeral();
-    g_autoptr(WebKitWebView) view = WEBKIT_WEB_VIEW(
-            g_object_new(WEBKIT_TYPE_WEB_VIEW, "display", display, "settings", settings,
-                         "user-content-manager", content, "network-session", session,
-                         "default-content-security-policy", retained::policy, nullptr));
     wpe_toplevel_resize(wpe_view_get_toplevel(webkit_web_view_get_wpe_view(view)),
                         std::atoi(argv[3]), std::atoi(argv[4]));
     g_autoptr(GMainLoop) loop = g_main_loop_new(nullptr, FALSE);

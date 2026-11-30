@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>PAG3.1 media and page rules</title>
+<style>
+html { --paged: no; --scroll: no; --screen: no; --print: no; --narrow: no; }
+@media (overflow-block: paged) { html { --paged: yes; } }
+@media (overflow-block: scroll) { html { --scroll: yes; } }
+@media screen { html { --screen: yes; } }
+@media print { html { --print: yes; } }
+@media (max-width: 500px) { html { --narrow: yes; } }
+section { height: 600px; margin: 0; }
+#first { background: #4488aa; }
+#named { background: #bb8844; break-before: page; }
+#last { height: 80px; background: #669955; break-before: right; }
+#counter::before { content: counter(page) "/" counter(pages); }
+</style></head><body><section id="first"><span id="counter"> PAG3</span></section><section id="named"></section><section id="last"></section></body></html>

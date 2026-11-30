@@ -3,8 +3,9 @@
 ## Scope and status
 
 PAG3.0 uses rebased `feature/webkit-snapshot-engine` commit `649a2d1b`
-in experimental branch `feature/webkit-pag3`. Changes remain unstaged.
-PAG3.1 through PAG3.7 await the plan's milestone reviews. The user has
+in experimental branch `feature/webkit-pag3`. PAG3.0 was approved and
+committed as `e4523b13`. PAG3.1 changes remain unstaged for review.
+PAG3.2 through PAG3.7 await subsequent milestone reviews. The user has
 already authorized physical Forma testing; no device deployment has
 been needed for this baseline milestone.
 
@@ -189,6 +190,167 @@ Paths below are relative to the pinned WebKit source, recovered locally at
 | Count notification | `Source/WebKit/WebProcess/WebPage/WebPage.cpp`, `mainFrameDidLayout`: sends `DidChangePageCount` only when the number changes. `WebPageProxy::didChangePageCount` stores the cached number. No document/layout identity accompanies it. |
 | Print separation | `Source/WebCore/rendering/RenderView.cpp`, `shouldUsePrintingLayout`: gated by `document().printing()`. Existing print page geometry cannot be assumed to apply to native screen pagination. PAG3.1 must trace page-style resolution and test it. |
 
+## PAG3.1 screen media and page rules
+
+The support matrix below is verified on the pinned native Linux WPE runtime.
+It tests body multicolumn control, native page semantics and native column
+semantics, including same-document pagination disable/enable transitions
+and a 480 × 640 → 520 × 360 → 480 × 640 viewport change. Both semantics
+values are also sent to the unpaginated body-column control. The test checks
+new and retained `MediaQueryList` objects, `change` events, actual `@media`
+stylesheet effects, fragment rectangles and snapshots at successive logical
+pages. It observes reevaluation before making any stylesheet mutation.
+
+| Query | Body columns | Native pages | Native columns |
+| --- | --- | --- | --- |
+| `(overflow-block: paged)` | False | True | True |
+| `(overflow-block: scroll)` | True | False | False |
+| `screen` | True | True | True |
+| `print` | False | False | False |
+| Mode-change reevaluation | Unchanged; correct | Correct, including change events | Correct, including change events |
+| Viewport-change reevaluation | Correct | Correct | Correct |
+
+The native API exposes a real publisher-visible media difference from the
+control. Switching break semantics does not switch screen/print media.
+The existing forced-break fixture establishes the distinction between page
+and column breaks; it does not establish full CSS Fragmentation conformance.
+
+| CSS Paged Media feature | Parser/CSSOM | Effect on stock screen layout or paint |
+| --- | --- | --- |
+| `@page` margins, explicit size, background | Retained | None in either pagination mechanism |
+| `@page :first` | Retained | None |
+| `@page :left`, `:right` | Retained | None |
+| `@page :blank` | Rule discarded | None |
+| Named `@page chapter` and element `page: chapter` | Retained | None; the computed `page` query is empty |
+| Page counter reset/increment declarations | Retained | No page-counter effect in the snapshots |
+| `@top-center` page-margin box | Nested rule discarded; enclosing margin retained | No generated margin content |
+
+For each viewport/mode, adding these page rules leaves the stock fragment
+geometry, extent and captured pixels identical to the no-rule control.
+The snapshots cover multiple logical page positions, including both page
+parities. The counters test also places `counter(page)` and `counter(pages)`
+in ordinary generated content; page-rule counter declarations do not change
+its rendering. These are screen results, not assertions about print output.
+The FW4 binary has not yet run this matrix; target validation remains PAG3.6.
+
+### What printing actually shares
+
+`Style::Resolver::styleForPage` and `PageRuleCollector` are reusable outside
+print mode. They resolve styles against the current document's rule sets;
+calling them does not require `setPrinting` or print media. The stock screen
+fragmentation path does not call them to determine its page boxes.
+
+`Document::pageSizeAndMarginsInPixels` evaluates page descriptors, including
+percentage margins, and `PrintContext` consumes page styles and constructs
+print page rectangles. `RenderView::shouldUsePrintingLayout` gates print
+geometry on document printing state. Native screen pagination instead
+constructs a RenderView-owned multicolumn flow. Both paths reach ordinary
+block/inline fragmentation and break handling, but they have different page
+geometry and painting lifecycles. Activating print rendering to obtain margins
+would change publisher media styles and is not an appropriate screen fix.
+
+There are limits in the reusable machinery itself. `PageRuleCollector`
+implements first/left/right matching, but its `pageName` returns an empty
+string with an unimplemented mapping comment. The `PagePseudoClass` enum
+contains first/left/right only. The parser consumes page declarations without
+building margin-box child rules. Enabling a screen caller cannot supply these
+missing features. Moreover, the collector appends user and author page rules
+into `authorDeclarations`; correct user-origin override precedence must not
+be assumed without dedicated cascade tests.
+
+### Minimal screen-margin proof
+
+`dependencies/webkit/patches/wpe-screen-page-margins-experiment.patch` changes
+only `StyleResolveForDocument.cpp`. When
+`KOBALT_WPE_SCREEN_PAGE_MARGINS` is present, with automatic LTR pagination,
+it resolves page zero's style, maps nonnegative fixed margins to native
+render-root padding, and adds the horizontal margins to the inter-column gap.
+The latter preserves the full physical page stride while reducing content
+width. It never sets print media, enters `PrintContext` or adds DOM padding.
+The patch is separate from the pagination API patch. The optional FW4 configure
+switch `KOBALT_WEBKIT_SCREEN_PAGE_MARGINS_EXPERIMENT` includes it in the build
+identity; it is off by default and has only been built/tested natively.
+
+With a page rule already present before pagination starts, 17/29/31/43 px
+(top/right/bottom/left) produces fragments at X = 43 + n × 480, Y = 17,
+with 408 px width and 592 px available height in a 480 × 640 viewport.
+A 600 px section fragments as 592 + 8 px. Both native break semantics,
+unpaginate/repaginate, and the resize round trip retain the correct margins
+and stride. Screen and paged queries remain true; print stays false. The
+patched runtime with the environment switch absent exactly matches stock
+geometry and snapshots.
+
+This is a feasibility demonstration, not a reliable margin implementation:
+
+- Changing `@page` during pagination leaves render-root padding stale while
+  other geometry, including gaps, can change. An additional full-style refresh
+  hook was tested and did not repair that behavior; it is excluded from the
+  retained patch. Both failed attempts remain in the raw evidence.
+- Page zero's style applies uniformly. A `:first` rule would repeat; left/right
+  asymmetry and varying per-page sizes require fragment-specific geometry.
+  Size descriptors, named pages, counters, backgrounds and margin boxes are
+  not implemented by this proof.
+- Only fixed nonnegative margins, automatic page length and horizontal LTR
+  have been demonstrated. Percentage/auto margins, explicit lengths, RTL,
+  vertical writing and appearance-source restoration remain unvalidated.
+- The static fixture's DOM extent is 2371 px for five 480 px pages. Final-page
+  scroll alignment and the trailing-padding interaction remain work for
+  PAG3.2/PAG3.4; the proof does not establish an authoritative native extent.
+- The existing reader resets body margins; resolved page margins would be a
+  separate publisher input. A user-margin policy needs tested override
+  precedence and explicit handling of unsupported publisher page descriptors.
+
+Existing page-style resolution can therefore be reused for screen margins
+without print mode. A single root-padding shortcut is insufficient for live
+appearance settings or general CSS Paged Media. PAG3.2 should compare this
+limited native path with viewport-managed margins and assess the needed
+invalidation/fragment-geometry work before preferring it.
+
+### PAG3.1 evidence and reproduction
+
+`platforms/webkit/pagination/media.cpp`, `media-probe.js` and
+`media-fixture.xhtml` form the diagnostic. `probe-view.h` shares the original
+geometry probe's software-rendering settings. `run-media.sh` runs the matrix;
+`verify-media.mjs` verifies query changes, parser output, pixel/geometry parity,
+the static-margin proof, and the known dynamic-margin failure.
+Raw JSONL and traces live under `build/pag3/pag31/`:
+
+| Directory/file | Evidence |
+| --- | --- |
+| `stock-pages/` | Unmodified pinned runtime, body and native matrix |
+| `margins-disabled/` | One-source patched runtime, switch absent, stock-equivalent output |
+| `margins-enabled/` | One-source patched runtime, dynamic stylesheet limitation |
+| `margins-static/` | Correct static margins with native mode and viewport transitions |
+| `margins-refresh-attempt/` | Unsuccessful extra style-refresh hook, not retained |
+| `asan-final.jsonl`, `asan-final.trace` | Final diagnostic under ASan/UBSan; runtime libraries themselves are not instrumented |
+| `verification.txt` | Machine-checked matrix result |
+
+Build `wpe-pag3-media` using the existing `build/pag3/native-native` CMake
+configuration. The native runtime's release helper prefix is compiled in;
+mount the private install there read-only when running these diagnostics:
+
+```sh
+podman run --rm --pull=never --network=none --userns=keep-id \
+  -v "$PWD:/work:rw" \
+  -v "$PWD/build/pag3/runtime/native/install:/dependency-cache/webkit-m0-native-b0ff50682b8215ee178a74943bdaf2648bdd9bd85d646406ee712343fb6b83ec/install:ro" \
+  -w /work 662599b1c68c bash -c '
+    cmake --build build/pag3/native-native --target wpe-pag3-media &&
+    G_DEBUG=fatal-criticals bash platforms/webkit/pagination/run-media.sh stock-pages'
+```
+
+On a fresh recovered private native build tree, use
+`build-screen-margins.sh` inside the same tools SDK, mounting the entire
+`build/pag3/runtime/native` at its original `/dependency-cache/webkit-m0-native-…`
+path read/write and the checkout at `/work`. This applies only the proof patch,
+reuses the recovered incremental build and stages a separate library under
+`build/pag3/pag31/margins-runtime`. It never modifies published cache entries.
+Set `PAG3_MEDIA_PREFIX=/work/build/pag3/pag31/margins-runtime` for the patched
+runs. Leave `KOBALT_WPE_SCREEN_PAGE_MARGINS` absent for `margins-disabled`,
+and set it to `1` for `margins-enabled`. For `margins-static`, additionally set
+`PAG3_MEDIA_STATIC_MARGINS=1` and `PAG3_MEDIA_VARIANTS=c`. Run
+`node platforms/webkit/pagination/verify-media.mjs build/pag3/pag31` after all
+cohorts complete. Existing output directories are refused.
+
 ## Reproduction
 
 Use the cached WPE tools SDK image `662599b1c68c` with no network pulls.
@@ -259,9 +421,11 @@ VirtualNickel and device runs were not part of this milestone.
 
 ## Review boundary
 
-PAG3.0 establishes comparable implementations and reproduces representative
-prior findings. It does not decide which architecture to adopt. PAG3.1
-must verify media reevaluation and actual `@page` layout/rendering support
-before proposing page-style patches. Margins, spreads, extended correctness,
-internal profiling, VirtualNickel and physical Forma comparisons, and the
-final architectural recommendation remain subsequent milestones.
+PAG3.0 established comparable controls and reproduced the earlier findings.
+PAG3.1 verifies screen media behavior, separates parsed page rules from actual
+support, and demonstrates static screen margins with a deliberately limited
+patch. Neither milestone decides which pagination architecture to adopt.
+PAG3.2 must evaluate reliable user-margin strategies, including the native
+invalidation limitation. Spreads, extended correctness, profiling, VirtualNickel,
+physical Forma comparisons and the architectural recommendation remain later
+milestones. Stop for review before starting PAG3.2.
