@@ -151,10 +151,21 @@ int main(int argc, char **argv)
         css += "body { width:100vw !important; height:100vh !important; column-width:var(--length) !important; column-gap:var(--gap) !important; }";
     if (!g_strcmp0(argv[1], "a") && g_getenv("PAG3_SPREAD_BODY_AXIS"))
         css += "html[style*=vertical] body { width:var(--length) !important; column-width:100vh !important; -webkit-column-axis:horizontal !important; }";
-    css += "html { writing-mode:var(--writing) !important; direction:var(--direction) !important; } body {font-size:20px !important;line-height:24px} section {margin:0;padding:0;box-sizing:border-box;break-inside:avoid} a {color:black} p {margin:0}";
+    css += "html { writing-mode:var(--writing) !important; direction:var(--direction) !important; } body {font-size:var(--pag3-font,20px) !important;line-height:24px} section {margin:0;padding:0;box-sizing:border-box;break-inside:avoid} a {color:black} p {margin:0}";
     g_autoptr(WebKitWebView) view = pag3::createView(css.c_str(), world, retained::policy);
     if (!view)
         return 2;
+    // Synthetic publication resource, using the same admitted URI scheme as the reader.
+    webkit_web_context_register_uri_scheme(
+            webkit_web_view_get_context(view), "kobalt-epub",
+            +[](WebKitURISchemeRequest *request, gpointer) {
+                static constexpr char svg[] =
+                        "<svg xmlns='http://www.w3.org/2000/svg' width='1600' height='1600'><rect width='1600' height='1600' fill='gray'/><path d='M0 0L1600 1600' stroke='black' stroke-width='30'/></svg>";
+                g_autoptr(GInputStream) stream =
+                        g_memory_input_stream_new_from_data(svg, sizeof(svg) - 1, nullptr);
+                webkit_uri_scheme_request_finish(request, stream, sizeof(svg) - 1, "image/svg+xml");
+            },
+            nullptr, nullptr);
     g_autoptr(GMainLoop) loop = g_main_loop_new(nullptr, FALSE);
     Run state{ loop,
                view,

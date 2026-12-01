@@ -5,8 +5,9 @@
 PAG3.0 uses rebased `feature/webkit-snapshot-engine` commit `649a2d1b`
 in experimental branch `feature/webkit-pag3`. PAG3.0 was approved and
 committed as `e4523b13`. PAG3.1 was approved and committed as `e388b398`.
-PAG3.2 was approved and committed as `64e8016d`. PAG3.3 changes remain
-unstaged for review. PAG3.4 through PAG3.7 await subsequent milestone reviews. The user has already authorized physical Forma
+PAG3.2 was approved and committed as `64e8016d`; PAG3.3 as `391460a7`.
+PAG3.4 changes remain unstaged for review. PAG3.5 through PAG3.7 await
+subsequent milestone reviews. The user has already authorized physical Forma
 testing; these host-side milestones have
 not required deployment to the device.
 
@@ -111,7 +112,7 @@ A genuine partial-page fixture reaches its final page without padding.
 
 These results preserve the existing workaround and DOM-derived navigation.
 They do not prove that visual overflow should be counted as reading pages;
-PAG3.4 must distinguish overflow from actual fragmented content.
+PAG3.4 below distinguishes overflow from actual fragmented content.
 
 ## Baseline performance
 
@@ -340,7 +341,7 @@ podman run --rm --pull=never --network=none --userns=keep-id \
 ```
 
 On a fresh recovered private native build tree, use
-`build-screen-margins.sh` inside the same tools SDK, mounting the entire
+`build-webcore-experiment.sh screen-margins` inside the same tools SDK, mounting the entire
 `build/pag3/runtime/native` at its original `/dependency-cache/webkit-m0-native-…`
 path read/write and the checkout at `/work`. This applies only the proof patch,
 reuses the recovered incremental build and stages a separate library under
@@ -544,8 +545,8 @@ body's children does: horizontal native page/column outputs then match the
 body control's geometry and snapshot hashes throughout the fixed-fixture
 transitions. This is evidence of a layout invalidation problem, not a proposed
 application-side SDK workaround. Rebuilding publisher renderers would add
-ownership, latency and state risks. PAG3.4 should trace and, if feasible, fix
-the WebCore cause before adoption. No such workaround was added to BookClient
+ownership, latency and state risks. PAG3.4 below supplies a targeted WebCore
+fragment-invalidation proof instead. No such workaround was added to BookClient
 or the retained reader.
 
 The source supports this investigation: `Page::setPagination` requests style
@@ -605,6 +606,144 @@ and vertical spreads. The probe builds with warnings as errors; source checks, f
 syntax pass. Existing PAG3.2 real-client and Qt 5 checks remain applicable
 because this milestone changes only the standalone investigation target.
 No full application rebuild, visible GUI or physical Forma testing was needed.
+
+## PAG3.4 pagination correctness
+
+A small WebCore patch repairs the stale native spread geometry. It does not
+make native page counts authoritative or remove the need to align incomplete
+spreads. The expanded fixtures retain body columns as the control, and compare
+unmodified native behavior with the patched library under both break semantics.
+
+### Fragment invalidation
+
+`Page::setPagination` invalidates styles, but page length is consumed directly
+by `RenderView::computeColumnCountAndWidth`. Merely dirtying the RenderView's
+layout and intrinsic widths does not repair the failure. Invalidating its
+`RenderMultiColumnFlow` fragment map as well does: the map's invalidation flag
+sets `pageLogicalSizeChanged` during layout, which forces descendant layout
+through the fragment-width checking path. The two experiments isolate the
+missing fragment invalidation from a generic timing or repaint problem.
+
+`wpe-pagination-invalidation-experiment.patch` adds that invalidation after an
+actual pagination-setting change. Unchanged settings still return immediately.
+It does not detach publisher nodes, enter print mode, change DOM content, or
+add work to scrolling with unchanged settings. The complete spread matrix
+repeats fixed and flowing fixtures, both semantics, direction changes, gaps,
+viewport changes, source restoration and chapter reloads. Fixed LTR, RTL and
+`vertical-rl` leaves retain their expected coverage without blank targets.
+`vertical-lr` placement remains a separate limitation shared with body columns.
+
+The FW4 recipe enables the patch only with
+`KOBALT_WEBKIT_PAGINATION_INVALIDATION_EXPERIMENT=ON`; its contents participate
+in dependency-cache identity. The native proof was built against the recovered
+2.54.2 sources. ARM compile/link and device cost are still later-milestone
+validation. `rendering_version` advances for this layout change; parser formats
+and saved reading data do not change. The patch is an experimental candidate,
+not a production adoption decision or a measured performance optimization.
+
+### Correctness differences
+
+| Fixture | Observed behavior at the initial common viewport |
+| --- | --- |
+| `break-before` / `break-after: page`, legacy `page-break-before` / `page-break-after: always` | Native page semantics force a new page. Body and native column semantics ignore these page-specific breaks. |
+| `break-before` / `break-after: column` | Body and native column semantics force a new leaf; native page semantics ignore the column-specific break. |
+| `break-inside: avoid`, legacy `page-break-inside: avoid` | All avoid splitting the tested group. The legacy inside property maps to general avoidance, unlike explicit `avoid-page`. |
+| `break-inside: avoid-page` | Native page semantics move the tested group; column semantics permit its split. Text geometry and native fragment count can consequently differ. |
+| Forced left/right breaks | Native page semantics place the left and right markers on successive correctly alternating leaves; column semantics do not. |
+| Widows/orphans | Both compute the requested values as three. The widow fixture splits its seven lines four/three as requested; the orphan fixture splits two/five despite requesting three orphans. This limit is shared by both mechanisms. |
+| Nested columns | Readable nested-column overflow extends horizontally beyond the outer fragment; native outer `pageCount` stays one while DOM text occupies further reading positions. The diagnostic source-to-spread restoration also fails in some nested reflows in both mechanisms. |
+| Large image, inline SVG, table | The real synthetic publication image decodes, replaced content follows the common reader limits, and the fixtures paginate under both mechanisms. Native column initial geometry and snapshot pixels match the body control; later table reflows show unresolved geometry/paint differences. |
+| Fixed content | The fixed marker stays at its viewport position while turning pages. |
+| Partial final page | The short final leaf is real content; it must not be discarded merely because its text occupies only a small part of the leaf. |
+| Screen `@page` rules | The stock size, margin and alternating-margin declarations remain ineffective; the PAG3.1 support limits still apply. |
+
+The other horizontal column-semantics fixtures match body geometry and snapshot
+pixels through the tested reflows. The table exception is retained explicitly;
+the fragment invalidation proof does not establish universal reflow parity.
+
+Typography changes use a user-style variable so the requested font size is
+verified from computed style. Source restoration, images, margins, live hit
+testing, appearance preview, rollback and snapshot composition also run through
+the existing real BookClient host with the patched library, including its
+sanitizer build. The extended direction cohort records the precise nested and
+vertical failures instead of treating a completed render as general support.
+
+### Counts, overflow and final alignment
+
+The positioned-only fixture has normal text on one leaf and a 2637-pixel DOM
+scroll extent at an 800-pixel viewport. Native count one is correct for its
+normal fragmented content; dividing the scroll extent invents four pages.
+The mixed fixture has three genuine text leaves and the same positioned
+extent. Native count three again describes those fragments correctly. These
+results qualify the earlier PAG3.0 count disagreement: visual overflow is not
+by itself evidence of a faulty native count.
+
+The opposite problem occurs with nested columns: their text is readable
+outside the first outer fragment, so using native count one would lose content
+that the current DOM navigation can reach. Text-only counting is not a general
+replacement either: nontext content, blank block fragments, forced blanks,
+positioned reading content and nested overflow require an explicit policy.
+No replacement count algorithm was installed in the reader.
+
+`RenderMultiColumnSet::addOverflowFromInFlowChildren` adds the final logical
+column rectangle to layout overflow. Ordinary partial final leaves therefore
+have sufficient scroll extent in the tested single-page layouts. Two-leaf
+spreads are different: the final logical rectangle ends at the real last leaf,
+without a missing partner leaf. With three 400-pixel leaves in an 800-pixel
+viewport, scrolling clamps to 400 instead of the required final-spread origin
+800. The application knows the spread grouping; the pagination API does not.
+The probe's trailing extent aligns that incomplete spread. Removing it globally
+would regress valid spread navigation, while padding to visual-overflow-derived
+counts can create blank reading targets. No speculative scroll-extent patch
+was retained.
+
+The count notification comes from `WebPage::mainFrameDidLayout` only when its
+numeric value changes. It carries no document or layout generation. The thin
+cached GLib getter therefore cannot identify the layout behind its value.
+`RenderView::pageCount` reads only the first outer multicolumn set. Although
+`RenderMultiColumnSet::columnRectAt` could support a richer asynchronous geometry
+API, it would need document/layout identity, all relevant fragment sets and a
+policy for readable overflow. Exposing one rectangle list alone would not make
+reading counts authoritative. The bridge retains its DOM navigation and source
+queries until those requirements are demonstrated.
+
+### PAG3.4 evidence and reproduction
+
+`correctness-probe.js` reuses `wpe-pag3-spreads` rather than adding another
+WebView harness. `run-correctness.sh <label>` writes JSON, traces and snapshots
+to `build/pag3/pag34/<label>`. The synthetic image is served through the
+admitted publication URI scheme, with a successful decode checked explicitly.
+Run it inside the same prepared SDK and helper-prefix mounts as PAG3.3.
+
+- `stock` / `fixed`: matched correctness fixtures before/after the patch.
+  The patched run sets `PAG3_CORRECTNESS_PREFIX` to the staged `fragments-runtime`.
+- `spreads-fixed`: the complete PAG3.3 spread matrix with the patched library,
+  using `PAG3_SPREAD_PREFIX`, `PAG3_SPREAD_OUTPUT`, physical body-axis control
+  and actual chapter reloads. `spreads-invalidation` and `spreads-fragments`
+  preserve the unsuccessful root-only experiment and the focused successful fix.
+  The long exploratory root-only runner ended with a shell parse error after
+  being edited while active; it is excluded from final verification. The
+  completed `initial-fix` cohort independently records the root-only failure.
+- `directions-fixed`: focused RTL and vertical correctness cases, preserving
+  unresolved nested/vertical geometry and source failures.
+- `widows-computed`: computed widow/orphan values and actual line distribution,
+  separating cascade support from the observed orphan limit.
+- `probe-asan.*` and `build/pag3/pag32/pag34-{fix,asan}-*`: standalone probe and
+  real-client sanitizer/preview/rollback evidence. External WebKit/Qt libraries
+  remain uninstrumented and leak detection is disabled.
+- `alignment-probe-*`, `alignment-probe.js`, `initial-fix`: exploratory results,
+  excluded from the final verification. The initial alignment probe incorrectly
+  requested a single leaf inside a spread; the final probe navigates whole spreads.
+
+`build-webcore-experiment.sh pagination-invalidation` applies and stages the
+private proof using the existing build runner. It refuses a source tree carrying
+the other WebCore experiment, keeping the margin and invalidation cohorts
+independent. Published dependency-cache entries remain read-only. Run
+`node platforms/webkit/pagination/verify-correctness.mjs build/pag3/pag34` to
+check the completed cohorts. Source checks, formatting, shell syntax and the
+native warnings-as-errors build accompany this verification. Application
+Qt 5 checks are reused because no shared application C++ changed. Physical
+Forma testing and performance measurements have not started in this milestone.
 
 ## Reproduction
 
@@ -681,7 +820,8 @@ and separated parsed page rules from working screen support. PAG3.2 identifies
 viewport-managed outer margins as the simplest reliable single-page candidate
 and supplies a real-client/compositor prototype. These findings do not choose
 the final pagination architecture or complete appearance GUI integration.
-PAG3.3 demonstrates spread geometry and exposes native transition and vertical
-correctness limits. Extended correctness, profiling, VirtualNickel, Forma
-measurements and the architectural recommendation remain later milestones.
-Stop for review before starting PAG3.4.
+PAG3.3 demonstrated spread geometry. PAG3.4 repairs native fragment invalidation
+and distinguishes fragment counts from readable overflow, while retaining the
+remaining correctness limits. Profiling, VirtualNickel, Forma measurements and
+the architectural recommendation remain later milestones. Stop for review
+before starting PAG3.5.

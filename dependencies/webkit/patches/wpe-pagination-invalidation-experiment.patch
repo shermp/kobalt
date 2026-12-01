@@ -1,0 +1,26 @@
+--- a/Source/WebCore/page/Page.cpp
++++ b/Source/WebCore/page/Page.cpp
+@@ -163,6 +163,7 @@
+ #include "RenderImage.h"
+ #include "RenderLayerCompositor.h"
+ #include "RenderObjectInlines.h"
++#include "RenderMultiColumnFlow.h"
+ #include "RenderTheme.h"
+ #include "RenderView.h"
+ #include "RenderWidget.h"
+@@ -2066,6 +2067,15 @@
+ 
+     m_pagination = pagination;
+ 
++    // Page length is consumed by RenderView layout, not represented in its style.
++    // A style-only update may therefore leave the old fragment widths in place.
++    if (RefPtr frame = localMainFrame()) {
++        if (CheckedPtr renderer = frame->contentRenderer()) {
++            renderer->setNeedsLayoutAndInvalidateContentLogicalWidths();
++            if (CheckedPtr flow = renderer->multiColumnFlow())
++                flow->invalidateFragments();
++        }
++    }
+     setNeedsRecalcStyleInAllFrames();
+ }
+ 
