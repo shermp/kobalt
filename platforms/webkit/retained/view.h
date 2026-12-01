@@ -121,10 +121,15 @@ private:
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
     void configurePagination();
     void tracePagination(const char *stage, JSCValue *geometry = nullptr) const;
+#  ifdef KOBALT_WPE_PAGINATION_CONTROLS
     const bool automaticPageLength =
             g_strcmp0(g_getenv("KOBALT_WPE_PAGINATION_LENGTH"), "auto") == 0;
     const bool columnBreaks = g_strcmp0(g_getenv("KOBALT_WPE_PAGINATION_COLUMNS"), "1") == 0;
     const bool padOverflow = g_strcmp0(g_getenv("KOBALT_WPE_PAGINATION_PAD"), "0") != 0;
+#  else
+    // Production pagination follows page breaks and always retains final alignment.
+    static constexpr bool automaticPageLength = true, columnBreaks = false, padOverflow = true;
+#  endif
     const bool paginationTrace = g_strcmp0(g_getenv("KOBALT_WPE_PAGINATION_TRACE"), "1") == 0;
     bool paginationRTL = false, retriedDirection = false, paginationFreshDocument = false;
     unsigned paginationPreviewColumns = 0;

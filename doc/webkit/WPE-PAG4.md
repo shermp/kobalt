@@ -5,10 +5,10 @@
 PAG4 follows the approved [PAG3 recommendation](WPE-PAG3.md#pag37-architectural-recommendation)
 on `feature/webkit-pag3`, which descends from `feature/webkit-snapshot-engine`
 and contains the approved PAG3 commits through `0f9f5dbf`.
-PAG4.0 selects the dependency patches and validates their builds. It is complete
-as the first adoption increment. The user authorized
+PAG4.0 is committed as `34526901`. PAG4.1 promotes native pagination into the
+retained renderer and is complete as the next adoption increment. The user authorized
 continuing and committing validated milestones without further approval stops.
-The production retained renderer still uses its existing pagination default; promotion through the reader is PAG4.1.
+The production retained renderer now defaults to native page semantics.
 Blaze remains the default engine.
 
 The subsequent milestones integrate native reader pagination, viewport margins
@@ -145,6 +145,51 @@ paths. That print is absent from the production patch and normal binaries.
 Initial overrestrictive-guard runs and failed setup/configuration attempts remain
 excluded evidence, rather than being substituted for the final cohorts.
 
+## PAG4.1 production retained renderer
+
+The normal `wpe-book-renderer` now compiles native pagination by default.
+It uses automatic single-page length, page-break semantics
+(`setPaginationBehavesLikeColumns(false)`) and final-extent padding. DOM-derived
+geometry, source positions, query translation, retained layout, frame publication
+and rollback remain in place. WebPageProxy already suppresses unchanged setters
+before IPC; no duplicate application cache was introduced.
+
+`KOBALT_WPE_BODY_COLUMN_CONTROL=ON` builds the temporary comparison renderer.
+`KOBALT_WPE_PAGINATION_CONTROLS=ON` admits experimental page-length, break-semantics
+and padding overrides for diagnostic builds only. Normal builds ignore those
+old environment overrides. The old `KOBALT_WPE_NATIVE_PAGINATION_EXPERIMENT`
+cache option is rejected with a migration message; remove it with CMake `-U`.
+The PAG3 baseline builder uses the explicit comparison options. These controls
+remain temporary until PAG4.5, not a new user-facing engine setting.
+
+The retained fixture now follows the same native/control build selection.
+Its colored swatches require the matching paged/scroll media query, and its
+half-height blocks fit together unless the selected page/column break is
+honored. Existing assertions still cover source queries, delayed resources,
+publication isolation, cancellation, reflow, chapter restore and preview rollback.
+
+Validation logs are in `build/pag4/pag41/`:
+
+- Native and FW4 renderer/fixture builds pass at Release `-O2`.
+- Native production and explicit body-control fixtures pass. The production
+  run deliberately sets the old column/padding overrides to prove they cannot
+  switch its page semantics or disable alignment.
+- The FW4 production fixture passes under Cortex-A9 emulation and the copied
+  stock loader, including the same override-rejection check.
+- The promoted native fixture passes ASan/UBSan. The prepared WPE/Qt libraries
+  remain uninstrumented; leak detection is disabled for this scoped check.
+- The actual headless reader passes Standard and Zen opening, forward/back
+  return, bookmarks, search and shutdown under strict main-thread guards.
+  The first full-reader attempt lacked the Qt SQLite plugin in the smaller
+  local runtime closure; staging the existing prepared SDK plugin fixes the
+  test environment. No application or Qt source workaround was added.
+- Source checks, changed C++ formatting, shell syntax and whitespace checks pass.
+
+The current application test binary is reused because this milestone changes
+only the separate renderer and its fixtures. There is no new physical-device
+or performance claim. Full feature/device regression remains PAG4.4; the next
+increment integrates viewport-managed margins through the actual reader.
+
 ## Limits and next milestone
 
 These results establish dependency readiness, not reader feature completion.
@@ -162,8 +207,7 @@ or disposable cache is cleared.
 
 Full Blaze/application suites, Qt5/Qt6 integration, VirtualNickel and physical
 Forma acceptance belong to PAG4.4 after the actual reader path is integrated.
-PAG4.1 is next: select native page semantics through the real retained reader,
-preserve its navigation/geometry/rollback behavior, and retain body columns
-only as the temporary comparison control. Continue through the milestones under
+PAG4.2 is next: carry confirmed content placement through reader frames, painting,
+input, damage and previews, using the existing margin settings and density conversions. Continue through the milestones under
 the user’s unattended approval, recording validation and unresolved limits at
 each completed increment.

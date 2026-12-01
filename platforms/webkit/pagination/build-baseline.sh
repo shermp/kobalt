@@ -29,11 +29,11 @@ for pc in "$prefix"/lib/pkgconfig/*.pc; do
     sed -i "s|$old_prefix|$prefix|g" "$pc"
 done
 for variant in control native; do
-    enabled=OFF
-    if [[ $variant == native ]]; then enabled=ON; fi
+    control=ON
+    if [[ $variant == native ]]; then control=OFF; fi
     out="$root/$arch-$variant"
     cmake -G Ninja -S platforms/webkit -B "$out" "${options[@]}" \
-        -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG" -DKOBALT_WPE_NATIVE_PAGINATION_EXPERIMENT="$enabled" \
+        -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG" -UKOBALT_WPE_NATIVE_PAGINATION_EXPERIMENT -DKOBALT_WPE_BODY_COLUMN_CONTROL="$control" -DKOBALT_WPE_PAGINATION_CONTROLS=ON \
         >"$root/$arch-$variant-configure.log" 2>&1
     targets=(wpe-book-renderer wpe-footprint-probe)
     if [[ $arch == native && $variant == native ]]; then targets+=(wpe-pag3-summary wpe-pag3-geometry wpe-location-check wpe-renderer wpe-renderer-smoke wpe-retained-fixture); fi
