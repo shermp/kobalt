@@ -93,6 +93,27 @@ public:
     bool sawExternalResource() const { return externalResource; }
 
 private:
+    // PAG3-only layout selection. The wire column denotes a displayed spread.
+    const char *const spreadMode = g_getenv("KOBALT_WPE_SPREAD_PAGES");
+    const guint64 configuredGap = g_ascii_strtoull(
+            g_getenv("KOBALT_WPE_SPREAD_GAP") ? g_getenv("KOBALT_WPE_SPREAD_GAP") : "24", nullptr,
+            10);
+
+    bool spreadExperiment() const
+    {
+        return !g_strcmp0(spreadMode, "2") || !g_strcmp0(spreadMode, "auto");
+    }
+
+    unsigned spreadColumns() const
+    {
+        return !g_strcmp0(spreadMode, "auto") ? (candidate.width > candidate.height ? 2 : 1)
+                                              : (!g_strcmp0(spreadMode, "2") ? 2 : 1);
+    }
+
+    unsigned spreadGap() const
+    {
+        return spreadColumns() == 2 ? unsigned(configuredGap <= 512 ? configuredGap : 24) : 0;
+    }
 #ifdef KOBALT_RELATED_VIEW_PROBE
     bool preparing = false;
     std::function<void(const char *)> probeStage;

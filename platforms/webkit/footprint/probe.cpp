@@ -28,7 +28,10 @@
 
 namespace {
 using namespace spike;
-constexpr unsigned width = 1440, height = 1920, bytes = width * height * 4;
+constexpr unsigned bytes = 1440 * 1920 * 4;
+unsigned width = 1440, height = 1920;
+const bool transitionsOnly = std::getenv("KOBALT_WPE_PROBE_TRANSITIONS");
+const bool layoutSequence = std::getenv("KOBALT_WPE_PROBE_LAYOUT_SEQUENCE") || transitionsOnly;
 constexpr std::string_view origin = "kobalt-epub://book-forma/";
 constexpr std::array<std::string_view, 5> hrefs{ "fixture.xhtml", "next.xhtml", "styles.css",
                                                  "font.ttf", "ornament.png" };
@@ -228,12 +231,12 @@ public:
     }
 
     uint64_t render(unsigned slot, unsigned page, unsigned font = 24, bool preview = false,
-                    unsigned spine = 0)
+                    unsigned spine = 0, bool restoredColumn = false)
     {
         const auto start = Clock::now();
         BookPage request;
         request.frame = { 57, copyFrames ? 0u : slot, width, height, 0 };
-        request.revision = { 57, font, next + 1 };
+        request.revision = { 57, layoutSequence ? next + 1 : font, next + 1 };
         request.column = page;
         request.fontPixels = font;
         request.preview = preview;
@@ -251,20 +254,20 @@ public:
             const auto decoded = frame.decode(reply.payload);
             const bool expectedColumn =
                     frame.column == (page == lastColumn ? frame.columns - 1 : page);
-            if (!decoded || (font == 24 && !expectedColumn) || frame.columns < 2
+            if (!decoded || (font == 24 && !restoredColumn && !expectedColumn) || frame.columns < 2
                 || !(frame.revision == request.revision)
-                || reply.payload.substr(0, 36) != request.frame.reply(bytes))
+                || reply.payload.substr(0, 36) != request.frame.reply(width * height * 4))
                 std::fprintf(
                         stderr,
                         "reply type=%d id=%llu wanted=%llu bytes=%zu decode=%d column=%u columns=%u wantedColumn=%u frameMatch=%d revisionMatch=%d\n",
                         reply.type, (unsigned long long)reply.id, (unsigned long long)id,
                         reply.payload.size(), decoded, frame.column, frame.columns, page,
-                        reply.payload.substr(0, 36) == request.frame.reply(bytes),
+                        reply.payload.substr(0, 36) == request.frame.reply(width * height * 4),
                         frame.revision == request.revision);
             check(reply.type == BookFrameReady && reply.id == id && decoded
-                          && frame.revision == request.revision && (font != 24 || expectedColumn)
-                          && frame.columns >= 2
-                          && reply.payload.substr(0, 36) == request.frame.reply(bytes),
+                          && frame.revision == request.revision
+                          && (font != 24 || restoredColumn || expectedColumn) && frame.columns >= 2
+                          && reply.payload.substr(0, 36) == request.frame.reply(width * height * 4),
                   "invalid frame");
             if (copyFrames) {
                 auto previous = std::move(images[slot]);
@@ -283,6 +286,7 @@ public:
             if (baseline)
                 std::printf("wpe-perf-probe pid=%d request=%llu roundtrip_ms=%.3f\n", int(pid),
                             static_cast<unsigned long long>(id), lastMs);
+            imageBytes[slot] = width * height * 4;
             const auto fingerprint = hash(slot);
             lastColumns = frame.columns;
             if (cold) {
@@ -313,7 +317,7 @@ public:
     {
         uint64_t result = 1469598103934665603ull;
         const auto *image = copyFrames ? images[slot].get() : pixels[slot];
-        for (unsigned i = 0; i < bytes; ++i)
+        for (unsigned i = 0; i < imageBytes[slot]; ++i)
             result = (result ^ image[i]) * 1099511628211ull;
         return result;
     }
@@ -452,6 +456,7 @@ private:
     const bool copyFrames, baseline, cold, sourcePages;
     std::map<std::string, Resource, std::less<>> fixtureResources;
     std::array<std::unique_ptr<unsigned char[]>, 2> images;
+    std::array<unsigned, 2> imageBytes{ bytes, bytes };
     int channel = -1;
     pid_t pid = -1;
     uint64_t next = 0;
@@ -465,6 +470,10 @@ private:
 
 int main(int argc, char **argv)
 {
+    if (const auto *orientation = std::getenv("KOBALT_WPE_PROBE_LANDSCAPE")) {
+        if (std::string_view(orientation) == "1")
+            std::swap(width, height);
+    }
     const std::string_view workload = argc >= 3 ? argv[2] : "";
     const bool imagePages = argc == 5 && std::string_view(argv[4]) == "--image-pages";
     const bool sourcePages = argc == 5 && std::string_view(argv[4]) == "--source-pages";
@@ -479,7 +488,7 @@ int main(int argc, char **argv)
                         related_probe::checkpoint(monitor, Checkpoint::startup);
                         const auto cpu = childCpuMs();
                         unsigned slot = 0;
-                        for (unsigned visit = 0; visit < 8; ++visit) {
+                        for (unsigned visit = 0; visit < (transitionsOnly ? 0u : 8u); ++visit) {
                             const unsigned spine = visit % 4;
                             const auto initial = sourcePages && visit >= 4 ? lastColumn : 0u;
                             const auto first = renderer.render(slot, initial, 24, false, spine);
@@ -503,7 +512,40 @@ int main(int argc, char **argv)
                                   "revisiting the first column returned different pixels");
                             slot = 1 - slot;
                         }
+                        if (transitionsOnly)
+                            renderer.render(0, 0, 24, false, 3);
                         related_probe::checkpoint(monitor, Checkpoint::navigated);
+                        if (layoutSequence) {
+                            const unsigned fullWidth = width, fullHeight = height;
+                            auto action = [&](const char *name, unsigned page, unsigned font,
+                                              bool preview = false) {
+                                renderer.render(0, page, font, preview, 3, true);
+                                std::printf(
+                                        "layout-action name=%s roundtrip_ms=%.3f width=%u height=%u columns=%u\n",
+                                        name, renderer.lastMs, width, height, renderer.lastColumns);
+                            };
+                            // Each successful preview includes renderer rollback before its reply.
+                            action("preview-rollback", 1, 24, true);
+                            action("font", 0, 30);
+                            width -= 120;
+                            height -= 160;
+                            action("content-margins", 0, 30);
+                            if (transitionsOnly) {
+                                width = fullWidth;
+                                height = fullHeight;
+                                action("restore-content-margins", 0, 30);
+                            }
+                            width = fullHeight;
+                            height = fullWidth;
+                            action("orientation", 0, 30);
+                            width = fullWidth;
+                            height = fullHeight;
+                            action(transitionsOnly ? "restore-orientation" : "restore-layout", 0,
+                                   transitionsOnly ? 30 : 24);
+                            if (transitionsOnly)
+                                action("restore-font", 0, 24);
+                            related_probe::checkpoint(monitor, Checkpoint::reloaded);
+                        }
                         renderer.quit();
                         std::printf("cold-summary child_cpu_ms=%.2f\n", childCpuMs() - cpu);
                     },

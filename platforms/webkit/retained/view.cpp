@@ -37,6 +37,8 @@ constexpr char layoutScript[] = R"JS(
     const start = performance.now();
     const end = start + 3000;
     const root = document.documentElement;
+    const leafLength = Math.floor((width - pageGap) / pageColumns);
+    const pageStride = (leafLength + pageGap) * pageColumns;
     const layoutStable = layout => layout && layout === globalThis.retainedLayout
         && innerWidth === width && innerHeight === height
         && document.fonts.status === 'loaded' && document.fonts.ready === layout.fonts
@@ -88,6 +90,19 @@ constexpr char layoutScript[] = R"JS(
 #endif
                                 R"JS(
             root.style.setProperty('--reader-font-size', fontSize + 'px');
+)JS"
+#ifndef KOBALT_WPE_NATIVE_PAGINATION
+                                R"JS(
+            if (spreadExperiment) {
+                const vertical = getComputedStyle(root).writingMode.startsWith('vertical');
+                root.style.setProperty('--pag3-body-width', vertical ? leafLength + 'px' : '100vw');
+                root.style.setProperty('--pag3-column-width', vertical ? '100vh' : leafLength + 'px');
+                root.style.setProperty('--pag3-gap', pageGap + 'px');
+                root.style.setProperty('--pag3-axis', vertical ? 'horizontal' : 'auto');
+            }
+)JS"
+#endif
+                                R"JS(
             document.body.getBoundingClientRect();
 )JS"
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
@@ -100,7 +115,10 @@ constexpr char layoutScript[] = R"JS(
 )JS"
 #else
                                 R"JS(
-            rtl = getComputedStyle(root).direction === 'rtl';
+            const style = getComputedStyle(root);
+            rtl = spreadExperiment && style.writingMode !== 'horizontal-tb'
+                ? style.writingMode === 'vertical-rl' || style.writingMode === 'sideways-rl'
+                : style.direction === 'rtl';
 )JS"
 #endif
 #ifdef KOBALT_RELATED_VIEW_PROBE
@@ -131,21 +149,21 @@ constexpr char layoutScript[] = R"JS(
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
                                 R"JS(
             extent = root.scrollWidth;
-            columns = Math.max(1, Math.ceil(extent / width));
-            if (padOverflow && columns * width > extent && columns > 1) {
+            columns = Math.max(1, Math.ceil((extent + pageGap) / pageStride));
+            if (padOverflow && ((columns - 1) * pageStride + width) > extent && columns > 1) {
 )JS"
 #else
                                 R"JS(
             const extent = root.scrollWidth;
-            columns = Math.max(1, Math.ceil(extent / width));
-            if (columns * width > extent && columns > 1) {
+            columns = Math.max(1, Math.ceil((extent + pageGap) / pageStride));
+            if (((columns - 1) * pageStride + width) > extent && columns > 1) {
 )JS"
 #endif
                                 R"JS(
                 const tail = document.createElement('div');
                 const style = {
                     position: 'absolute', display: 'block', visibility: 'hidden', pointerEvents: 'none',
-                    width: '1px', height: '1px', top: '0', [rtl ? 'right' : 'left']: (columns * width - 1) + 'px'
+                    width: '1px', height: '1px', top: '0', [rtl ? 'right' : 'left']: ((columns - 1) * pageStride + width - 1) + 'px'
                 };
                 for (const [property, value] of Object.entries(style))
                     tail.style[property] = value;
@@ -182,7 +200,7 @@ constexpr char layoutScript[] = R"JS(
                 const rect = positionRect(resolved[0], resolved[1], after);
                 if (rect) {
                     const position = rtl ? width - rect.right - window.scrollX : rect.left + window.scrollX;
-                    actual = Math.max(0, Math.min(columns - 1, Math.floor(position / width)));
+                    actual = Math.max(0, Math.min(columns - 1, Math.floor(position / pageStride)));
                 } else {
                     quality = 1;
                 }
@@ -192,7 +210,7 @@ constexpr char layoutScript[] = R"JS(
         }
         if (actual >= columns)
             throw new Error('Column is out of range');
-        const scroll = actual * width * (rtl ? -1 : 1);
+        const scroll = actual * pageStride * (rtl ? -1 : 1);
         window.scrollTo(scroll, 0);
         let visibleDecodeUs = 0;
         if (visibleDecode) {
@@ -449,6 +467,18 @@ View::View(WebKitWebContext *context, const char *style, bool fixtureFont,
                                                         nullptr, nullptr);
     webkit_user_content_manager_add_style_sheet(content, sheet);
     webkit_user_style_sheet_unref(sheet);
+#ifndef KOBALT_WPE_NATIVE_PAGINATION
+    if (spreadExperiment()) {
+        constexpr char spreadStyle[] =
+                "body { width:var(--pag3-body-width,100vw) !important; column-width:var(--pag3-column-width,100vw) !important; column-gap:var(--pag3-gap,0px) !important; -webkit-column-axis:var(--pag3-axis,auto) !important; }";
+        auto *spreadSheet = webkit_user_style_sheet_new_for_world(
+                spreadStyle, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_STYLE_LEVEL_USER,
+                world, nullptr, nullptr);
+        webkit_user_content_manager_add_style_sheet(content, spreadSheet);
+        webkit_user_style_sheet_unref(spreadSheet);
+    }
+#endif
+
 #ifdef KOBALT_RELATED_VIEW_PROBE
     if (related) {
         view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "related-view", related->view,
@@ -786,8 +816,10 @@ void View::configurePagination()
 {
     const auto mode =
             paginationRTL ? WEBKIT_PAGINATION_RIGHT_TO_LEFT : WEBKIT_PAGINATION_LEFT_TO_RIGHT;
-    webkit_web_view_set_pagination(view, mode, automaticPageLength ? 0 : candidate.width, 0,
-                                   columnBreaks);
+    const unsigned count = spreadColumns(), gap = spreadGap();
+    webkit_web_view_set_pagination(
+            view, mode, count == 1 && automaticPageLength ? 0 : (candidate.width - gap) / count,
+            gap, columnBreaks);
 }
 
 void View::tracePagination(const char *stage, JSCValue *geometry) const
@@ -820,6 +852,9 @@ void View::apply(unsigned previewColumns)
     wpe_toplevel_get_size(toplevel, &width, &height);
     if (width != int(candidate.width) || height != int(candidate.height))
         wpe_toplevel_resize(toplevel, candidate.width, candidate.height);
+    const unsigned count = spreadColumns(), gap = spreadGap();
+    if (gap >= candidate.width || candidate.width - gap < count)
+        return failed("Invalid experimental spread gap");
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
     retriedDirection = false;
     configurePagination();
@@ -846,6 +881,10 @@ void View::layout(unsigned previewColumns, bool freshDocument)
     g_variant_builder_init(&args, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_add(&args, "{sv}", "width", g_variant_new_uint32(candidate.width));
     g_variant_builder_add(&args, "{sv}", "height", g_variant_new_uint32(candidate.height));
+    g_variant_builder_add(&args, "{sv}", "pageColumns", g_variant_new_uint32(spreadColumns()));
+    g_variant_builder_add(&args, "{sv}", "pageGap", g_variant_new_uint32(spreadGap()));
+    g_variant_builder_add(&args, "{sv}", "spreadExperiment",
+                          g_variant_new_uint32(spreadExperiment()));
     const bool reuse = previewColumns
             || (confirmed && !needsFullLayout && !restoring && !previewing
                 && sameLayout(current, candidate) && !candidate.location

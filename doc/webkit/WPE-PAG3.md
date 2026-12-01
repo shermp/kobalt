@@ -6,10 +6,10 @@ PAG3.0 uses rebased `feature/webkit-snapshot-engine` commit `649a2d1b`
 in experimental branch `feature/webkit-pag3`. PAG3.0 was approved and
 committed as `e4523b13`. PAG3.1 was approved and committed as `e388b398`.
 PAG3.2 was approved and committed as `64e8016d`; PAG3.3 as `391460a7`.
-PAG3.4 was approved and committed as `71d1ff80`. PAG3.5 changes remain
-unstaged for review. PAG3.6 and PAG3.7 await subsequent milestone reviews.
-The user has already authorized physical Forma testing; these host-side
-milestones have not required deployment to the device.
+PAG3.4 was approved and committed as `71d1ff80`; PAG3.5 as `69809669`.
+PAG3.6 is complete and its changes remain unstaged for review. PAG3.7 awaits
+the next milestone approval. The user authorized unattended Forma testing,
+including SSH and physical input injection.
 
 The control retains body multicolumn pagination. The opt-in
 `KOBALT_WPE_NATIVE_PAGINATION_EXPERIMENT` build uses viewport pagination
@@ -894,6 +894,271 @@ results remain under `build/pag3/pag35/`. Neither Forma nor VirtualNickel was
 used in this milestone; gapped-spread performance and physical input-to-paint
 validation remain PAG3.6 work.
 
+## PAG3.6 performance and device validation
+
+### Matched inputs and timing boundaries
+
+PAG3.6 removes the phase-profiling patch from the private SDK builds and
+applies the standalone zero-gap background experiment. The GLib pagination
+API and PAG3.4 fragment invalidation remain common to all treatments.
+No phase buffer, tracer scope or dormant profiling hook is used. The body
+control, native pages, native columns and optimized native pages load the
+same SDK on each platform. Only optimized pages set
+`KOBALT_WPE_SKIP_ZERO_GAP_FILL=1`. The static page-style proof is excluded from this performance matrix: it
+leaves render-root padding stale during live margin changes and only
+demonstrates automatic LTR page-zero geometry. Its static success and
+remaining limits are recorded in PAG3.1/PAG3.2.
+
+| Input | Single-page start | Two-page start |
+| --- | --- | --- |
+| Software content viewport | 1440 × 1920 px | 1920 × 1440 px |
+| Page geometry | One leaf, zero gap | Two 948 px leaves, 24 px gap |
+| Text | 24 px, then 30 px reflow | Same |
+| Content-margin reflow | Remove 120 px width and 160 px height | Same |
+| Orientation transition | Landscape, two leaves | Portrait, one leaf |
+| Restore | Original orientation and 24 px text | Same |
+| Fonts | Bundled Noto Serif regular, bold, italic and bold italic | Same |
+
+`KOBALT_WPE_SPREAD_PAGES=auto` enables the experimental retained-renderer
+geometry; `2` forces two leaves. `KOBALT_WPE_SPREAD_GAP` defaults to 24 px.
+The wire column counts displayed spreads. Single-page defaults remain
+unchanged when these flags are absent. Body and native treatments retain
+the same resource service, source algorithms, two snapshot barriers and
+frame pool. The zero-gap optimization deliberately does not remove the
+background fill from the 24 px gapped spread. These measurements use equal
+integer leaf lengths; fractional leaf geometry was not evaluated.
+
+The synthetic flowing-text fixture accompanies the checksum-pinned
+Gutenberg Alice and Moby Dick EPUBs in `tests/fixtures/screenshot-books.json`.
+`export-epub.mjs` exports four admitted spine items and their publisher
+resources for the existing flat resource transport. It changes local URLs
+only and records the original EPUB checksum and per-resource before/after
+hashes. It does not measure ZIP opening or whole-book import. The original
+EPUBs and exports live in this worktree; no runtime reads another checkout.
+
+Each fresh renderer traverses the four items twice. It enters the first
+column on the forward traversal and the final column on the second,
+with adjacent turns and returns at every stop. An adjacent preview includes
+its rollback before the response. Font reflow, a smaller content viewport,
+orientation and restoration follow. This measures the PAG3.2 content-viewport
+margin strategy, without claiming completed appearance controls or a
+comparison against unsupported page-box margins.
+
+First-frame and crossing times are request-to-frame round trips through the
+resource service and shared-frame publication. They exclude the EPUB host
+opening and Qt presentation. Preview timing includes rollback; ordinary
+turn timing excludes the external fingerprint calculation. The probe's
+parent samples renderer-tree PSS and memory headroom out of band, reports
+the active reading checkpoint and checks that every helper exits. CPU is
+child-process CPU across the session, excluding the external controller.
+Medians and empirical nearest-rank p95 are reported separately by fixture,
+layout and environment. A p95 over three opening samples is their maximum.
+
+Initial Linux cohorts used the container's serif fallback and are retained
+as diagnostics in `matrix-native-single` and `matrix-native-spread`.
+They are excluded from the matched cross-platform comparison. The matched
+Linux run explicitly selects the same Noto font files as ARM. The initial
+canaries and transfer failures are retained separately from final data.
+
+
+### Single-page retained turns
+
+Values are median / p95 milliseconds.
+
+| Environment | Publication | Body | Native pages | Native columns | Optimized pages |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Linux | long-flow | 23.4 / 25.0 | 23.7 / 35.7 | 23.7 / 30.7 | 23.6 / 24.9 |
+| Linux | alice | 23.5 / 34.9 | 23.5 / 31.3 | 24.1 / 33.2 | 23.9 / 30.8 |
+| Linux | moby-dick | 25.3 / 35.0 | 27.2 / 35.3 | 29.2 / 35.6 | 27.3 / 34.8 |
+| CortexA9 | long-flow | 102.9 / 148.2 | 116.2 / 171.7 | 116.3 / 167.4 | 101.4 / 142.5 |
+| CortexA9 | alice | 50.3 / 70.5 | 69.8 / 113.0 | 67.6 / 94.0 | 55.4 / 98.5 |
+| CortexA9 | moby-dick | 90.5 / 185.0 | 113.0 / 199.5 | 106.0 / 203.9 | 97.1 / 185.2 |
+| FW4 | long-flow | 113.8 / 172.0 | 127.6 / 182.4 | 128.7 / 182.9 | 111.7 / 168.7 |
+| FW4 | alice | 54.7 / 76.6 | 73.3 / 123.0 | 71.2 / 95.5 | 57.0 / 105.2 |
+| FW4 | moby-dick | 96.4 / 198.2 | 122.5 / 220.9 | 115.3 / 214.3 | 110.3 / 206.2 |
+| Forma | long-flow | 497.8 / 661.4 | 593.6 / 763.4 | 594.4 / 755.5 | 485.6 / 669.2 |
+| Forma | alice | 234.8 / 315.0 | 364.6 / 499.7 | 363.7 / 467.3 | 237.2 / 368.7 |
+| Forma | moby-dick | 416.9 / 705.2 | 558.8 / 797.2 | 556.1 / 849.9 | 427.2 / 663.4 |
+
+### Two-page retained turns
+
+Values are median / p95 milliseconds.
+
+| Environment | Publication | Body | Native pages | Native columns | Optimized pages |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Linux | long-flow | 22.8 / 34.7 | 23.6 / 35.5 | 23.5 / 35.6 | 23.7 / 36.7 |
+| Linux | alice | 24.9 / 34.7 | 25.5 / 31.7 | 25.5 / 33.5 | 25.9 / 31.6 |
+| Linux | moby-dick | 29.7 / 36.8 | 29.5 / 36.8 | 31.0 / 37.9 | 29.8 / 36.7 |
+| CortexA9 | long-flow | 104.1 / 158.0 | 124.4 / 170.6 | 122.2 / 179.4 | 122.7 / 176.4 |
+| CortexA9 | alice | 53.9 / 69.1 | 76.4 / 95.1 | 69.1 / 92.0 | 76.2 / 95.0 |
+| CortexA9 | moby-dick | 98.6 / 210.3 | 121.0 / 229.4 | 119.7 / 233.5 | 120.7 / 239.7 |
+| FW4 | long-flow | 113.8 / 171.7 | 134.1 / 192.7 | 136.3 / 189.1 | 133.8 / 192.1 |
+| FW4 | alice | 55.7 / 72.6 | 81.3 / 103.7 | 74.8 / 125.1 | 81.7 / 111.2 |
+| FW4 | moby-dick | 105.3 / 219.6 | 128.5 / 255.9 | 131.6 / 252.9 | 131.9 / 255.2 |
+| Forma | long-flow | 500.3 / 661.8 | 631.5 / 809.6 | 626.8 / 804.4 | 634.2 / 797.1 |
+| Forma | alice | 247.1 / 359.7 | 425.2 / 516.5 | 406.2 / 502.1 | 416.3 / 516.6 |
+| Forma | moby-dick | 438.2 / 721.9 | 615.9 / 842.7 | 597.1 / 909.8 | 620.4 / 842.9 |
+
+The flowing-text fixture isolates pagination overhead without publisher forced breaks. Real-book rows retain their authored rules, so page semantics can change source coverage. Optimized pages match unoptimized pages exactly in pixels and source metadata. All repeated trials are deterministic. Matched frame pixels and full source metadata agree across all four environments, for both long walks and isolated transitions.
+
+### Physical cold frames and previews
+
+Flowing-text protocol workload; median / p95 milliseconds. First-frame excludes host EPUB opening. Preview includes rollback. The separate rollback column is its DOM-bridge interval, not another snapshot.
+
+| Start | Configuration | First frame | First traversal crossing | Return traversal crossing | Preview and rollback | Rollback bridge |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| single | Body | 2097.7 / 2137.2 | 1683.4 / 1786.9 | 1758.3 / 1795.8 | 679.2 / 683.2 | 29.0 / 29.1 |
+| single | Native pages | 2211.1 / 2381.2 | 1694.7 / 1797.1 | 1828.8 / 1839.1 | 840.2 / 852.2 | 104.9 / 106.2 |
+| single | Native columns | 2192.8 / 2391.6 | 1687.4 / 1772.7 | 1835.1 / 1906.6 | 841.1 / 894.6 | 104.7 / 106.7 |
+| single | Optimized pages | 2000.7 / 2159.0 | 1593.2 / 1657.8 | 1655.8 / 1787.5 | 667.0 / 678.4 | 28.3 / 29.6 |
+| spread | Body | 2776.1 / 2778.2 | 2377.3 / 2480.8 | 2449.4 / 2459.8 | 711.7 / 720.8 | 40.3 / 40.9 |
+| spread | Native pages | 2294.7 / 2323.3 | 1786.7 / 1884.3 | 1957.5 / 2003.1 | 917.6 / 938.5 | 121.3 / 128.5 |
+| spread | Native columns | 2289.8 / 2297.2 | 1785.3 / 1885.0 | 1947.9 / 1988.1 | 927.5 / 928.8 | 129.3 / 129.5 |
+| spread | Optimized pages | 2289.1 / 2292.3 | 1780.8 / 1906.8 | 1952.5 / 1981.2 | 936.6 / 938.3 | 129.4 / 130.7 |
+
+### Isolated reflows and layout switches
+
+The short flowing-text pass starts at the first page. It restores the original content dimensions after measuring margins, then keeps 30 px text through both orientation changes. Thus the switch measurements contain neither a font-size change nor a margin reset. The original long walk retains its combined margin-reset/orientation and orientation/font-restoration samples under explicitly combined metric names. Those samples are not used as pure switch costs.
+
+Values are median / p95 milliseconds on the Forma. The switch follows the orientation: portrait single to landscape spread, or the reverse for the spread start.
+
+| Start | Configuration | Font 24 to 30 px | Apply content margins | Restore content margins | Switch orientation/layout | Switch back |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| single | Body | 1701.8 / 1705.4 | 2065.6 / 2070.3 | 1997.6 / 2018.0 | 2452.6 / 2477.9 | 2019.3 / 2047.5 |
+| single | Native pages | 1810.2 / 1834.6 | 1256.3 / 1290.5 | 1309.7 / 1333.7 | 3298.5 / 3356.5 | 2471.6 / 2481.1 |
+| single | Native columns | 1831.7 / 1833.4 | 1269.3 / 1280.5 | 1346.3 / 1356.6 | 3279.5 / 3347.6 | 2472.6 / 2480.4 |
+| single | Optimized pages | 1694.1 / 1712.6 | 1156.5 / 1164.7 | 1205.9 / 1226.6 | 3251.2 / 3258.2 | 2326.7 / 2342.9 |
+| spread | Body | 1936.3 / 1950.8 | 2468.9 / 2491.3 | 2249.0 / 2269.7 | 2132.3 / 2137.3 | 2352.3 / 2385.0 |
+| spread | Native pages | 2731.4 / 2740.6 | 2397.2 / 2474.4 | 3258.9 / 3264.3 | 2457.5 / 2531.0 | 3267.7 / 3268.4 |
+| spread | Native columns | 2738.8 / 2772.7 | 2400.2 / 2427.3 | 3258.2 / 3266.7 | 2455.1 / 2523.9 | 3306.4 / 3335.3 |
+| spread | Optimized pages | 2725.6 / 2738.5 | 2396.7 / 2421.9 | 3241.1 / 3251.9 | 2342.9 / 2361.3 | 3240.2 / 3256.4 |
+
+The equivalent isolated runs also pass on Linux, Cortex-A9 and FW4. Their complete timings, including font restoration, are in the isolated cohort TSV files. Viewport-margin reflow and gapped spreads remain distinct operations; the zero-gap optimization is inactive while the spread has a 24 px gap.
+
+### CPU and memory on the Forma
+
+Flowing-text long-walk workload. CPU is the median renderer-tree session total. Peak is the largest sampled PSS across trials; active PSS is the median reading checkpoint. RAM headroom is the lowest global available-memory sample. It includes the rest of the system and controller, while renderer-tree PSS excludes Nickel and the controller. These are separate observations, not peaks to add together.
+
+| Start | Configuration | Session CPU ms | Peak PSS MiB | Active PSS MiB | Lowest RAM headroom MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| single | Body | 25700 | 114.2 | 103.1 | 252.0 |
+| single | Native pages | 27790 | 115.2 | 103.5 | 251.2 |
+| single | Native columns | 27870 | 114.6 | 103.3 | 251.8 |
+| single | Optimized pages | 24950 | 114.0 | 103.1 | 252.3 |
+| spread | Body | 30470 | 114.9 | 103.5 | 251.3 |
+| spread | Native pages | 29990 | 114.7 | 103.8 | 251.4 |
+| spread | Native columns | 30050 | 114.0 | 103.2 | 251.4 |
+| spread | Optimized pages | 29880 | 114.3 | 103.3 | 251.3 |
+
+Across the real-publication runs, sampled renderer-tree peaks reach 132.9 MiB. Pagination does not provide a consistent memory reduction. Emulator PSS includes translation memory; its available-memory field describes the host, so it is not a Forma resource budget. Both FW4 containers report zero cgroup OOM events and are removed after evidence collection.
+
+### Live reader input to paint
+
+The installed Qt 5.2.1 reader (`60bc244d`) remains in the same Nickel process. Only its renderer launcher is temporarily bound to the owned SDK payload. A uniquely identified EPUB packages the same four Alice chapter resources, with new package/title/navigation metadata. The portrait reader window stays 1440 × 1920 with its normal header/footer reservation and 46 px source text. The spread flag forces two leaves in that same window; these portrait measurements are separate from the landscape protocol cohorts. No global appearance preference is changed.
+
+`webkit.pagination.turns` in `platforms/eval/scenarios.json` supplies the forward/back steps. The Forma adapter waits for accepted input, the matching paint start, paint completion and display-flush completion; opening and closing wait for reader and menu events. Each configuration has fresh renderer profiles and a warm Nickel process. The opening column measures the complete reader-shown interval, including host preparation and presentation, without claiming a cold OS cache.
+
+Values are median / p95 milliseconds. Paint has 60 accepted physical-key samples per configuration, equally split between forward and backward turns. Opening has three samples, so its p95 is the observed maximum.
+
+| Layout | Configuration | Reader opening | Input to software paint | Input to flush completion | Paint / body ratio |
+| --- | --- | ---: | ---: | ---: | ---: |
+| single | Body | 4941.5 / 4952.2 | 234.3 / 291.9 | 234.0 / 292.0 | 1.000 |
+| single | Native pages | 5160.5 / 5267.1 | 337.7 / 366.8 | 337.5 / 367.0 | 1.441 |
+| single | Native columns | 5070.8 / 5074.2 | 340.1 / 375.1 | 339.5 / 375.0 | 1.451 |
+| single | Optimized pages | 4961.4 / 4970.8 | 244.0 / 273.9 | 244.0 / 274.0 | 1.041 |
+| spread | Body | 5028.4 / 5051.2 | 246.0 / 274.6 | 246.0 / 275.0 | 1.000 |
+| spread | Native pages | 5231.2 / 5234.7 | 373.3 / 450.0 | 373.5 / 450.0 | 1.517 |
+| spread | Native columns | 5139.8 / 5286.3 | 375.0 / 441.8 | 375.0 / 442.0 | 1.524 |
+| spread | Optimized pages | 5210.2 / 5287.8 | 368.0 / 387.2 | 368.0 / 387.0 | 1.496 |
+
+Single-page native pages add about 44% to the body median. Skipping the redundant zero-gap fills reduces that median from 337.7 to 244.0 ms, compared with 234.3 ms for body columns; its p95 is 273.9 ms versus 291.9 ms for body. Gapped native spreads remain about 50% slower in this reader workload because the guard retains their background fill. These are accepted Qt key-to-paint/flush intervals on hardware, not optical panel-waveform completion. The source key timestamp has a different clock offset and is not subtracted from diagnostic monotonic timestamps.
+
+Alice has forced page breaks on both `div.chapter` and `h2`. Native page semantics leave a blank leading left leaf in the spread; body and native column semantics are evaluated separately. This is a source-coverage difference, not an optimized-paint change. Reading-paper pixels are deterministic across live trials, and optimized pages exactly match native pages after excluding the changing clock/header/footer. See the retained captures for [body spread](../../build/pag3/pag36/live-1-control-spread/page.png), [native page spread](../../build/pag3/pag36/live-1-pages-spread/page.png) and [native column spread](../../build/pag3/pag36/live-1-columns-spread/page.png).
+
+### Evidence and device restoration
+
+Raw long-walk cohorts are `matrix-native-noto-{single,spread}`, `matrix-arm-{single,spread}`, `matrix-fw4` and `matrix-forma` under `build/pag3/pag36`. The `isolated-*` cohorts hold the short transition pass. `live-<trial>-<variant>-<layout>` holds accepted input/paint/flush records and captures; `forma-live/live/` preserves the stopped renderer traces and complete case diagnostics. Per-cohort JSON/TSV summaries retain absolute medians, nearest-rank p95, sample sizes and ratios. `benchmark-binaries-sha256.txt`, font hashes, fixture provenance and build logs identify the inputs. The SDK libraries contain the zero-gap flag and no phase-profiler environment strings. First-party request tracing is enabled consistently in all treatments.
+
+Initial font-mismatched Linux data, canaries, FAT extraction/FIFO setup failures and the first flush-matching timeout are excluded from the reported cohorts and retained as diagnostic evidence. A separate analyzer check rejects corrupted source data, wrong requested positions, profiling artifacts and incomplete runs. Final C++ builds, WPE transport/source tests, normal and sanitized real-client margin checks, shared-scenario checks and repository source guards pass. The final assertion-only probe changes do not alter the admitted benchmark operations; frozen renderer binaries are used by the added transition runs.
+
+The sealed local archive is `build/pag3/evidence/PAG3.6-69809669.tar.gz`, with a sibling SHA-256 file and an internal file manifest. A second verified copy is retained under `/home/sherman/kobo-dev/kobalt/build/webkit-pag3-evidence/`. It contains raw results, excluded attempts, frozen inputs, source snapshots and restoration evidence. Device-library captures and diagnostics remain private in this permission-restricted archive. Full application and release suites were not repeated; the affected WPE builds, real-client checks and shared-scenario tests supply this milestone’s targeted validation.
+
+The initial separate hidden staging directory was not excluded by this device’s library settings. Its owned text/image assets were removed from the library through a normal full rescan after relocation under the already-excluded Kobalt cache. The test EPUB and temporary menu action are removed after collection. Postflight verifies the original launcher checksum, the original Nickel PID, no active reader or renderer descendants, and removal of owned payloads and temporary profiles. The installed reader and existing book files are preserved. The normal full rescan refreshed Home’s library count from 371 to 358. Pre-existing excluded runtime notices, including the build-options and FreeType files seen in the original Home preview, remain on disk; no existing book file was deleted by the test scripts.
+
+### PAG3.6 reproduction
+
+Use `profile.cmake` for the shared evaluation lock and CPU affinity. Build only
+the retained renderers and footprint probe with the existing CMake configuration;
+use the untraced API/invalidation/zero-gap SDK libraries and helpers. Freeze
+those renderer binaries before changing diagnostics. The native fontconfig file
+must point to the same four bundled Noto Serif files used by ARM. Leave phase
+profiling variables absent and pagination tracing off; request tracing stays on.
+
+For a fresh long-walk cohort, from the repository root:
+
+```sh
+PAG3_PROFILE_STAGE=pag36 \
+PAG3_PROFILE_NATIVE_PREFIX=/work/build/pag3/pag36/native-runtime \
+PAG3_ARM_BUNDLE=/work/build/pag3/runtime/arm-pag36-bundle \
+PAG3_RENDERER_ROOT=/work/build/pag3/pag36/renderers \
+FONTCONFIG_FILE=/work/build/pag3/pag36/fonts-native.conf \
+PAG3_PROFILE_FIXTURE_ROOT=/work/build/pag3/pag36/fixtures \
+PAG3_PROFILE_FIXTURES="long-flow alice moby-dick" \
+PAG3_PROFILE_TRIALS=3 PAG3_PROFILE_MODES=off \
+KOBALT_WPE_PROBE_LAYOUT_SEQUENCE=1 KOBALT_WPE_SPREAD_PAGES=auto \
+KOBALT_WPE_PROBE_LANDSCAPE=0 \
+cmake -DARCH=native -DLABEL=fresh-native-single \
+  -P platforms/webkit/pagination/profile.cmake
+```
+
+Repeat with `ARCH=arm` for Cortex-A9. Landscape starts set
+`KOBALT_WPE_PROBE_LANDSCAPE=1`, with a fresh label. The isolated pass additionally
+sets `KOBALT_WPE_PROBE_TRANSITIONS=1` and selects `long-flow` only. Summarize each
+completed cohort with `node platforms/webkit/pagination/summarize-performance.mjs
+<directory>`; add `--transitions` for the short pass. Existing results are refused.
+`export-epub.mjs EPUB FRESH_DIRECTORY ZIP_PATH0 ZIP_PATH1 ZIP_PATH2 ZIP_PATH3`
+exports the four admitted XHTML resources and records their provenance.
+
+`run-performance.sh` runs the same ARM payload directly on FW4 hardware.
+The payload supplies `bundle/bin/`, matching `bundle/libexec/` launchers,
+`bundle/lib/`, `fonts/`, `fonts.conf`, and exported `fixtures/`. On FAT, use
+regular files for the library SONAME; profiles and FIFOs belong on tmpfs.
+Put owned payloads under an already-excluded Kobalt cache directory and verify
+the device's exclusion first. Hidden paths alone are insufficient.
+`PAG3_PERFORMANCE_FIXTURES`, `PAG3_PERFORMANCE_LAYOUTS`,
+`PAG3_PERFORMANCE_VARIANTS` and `PAG3_PERFORMANCE_TRIALS` narrow a run.
+The isolated binary can be selected with `PAG3_PERFORMANCE_PROBE=probe-isolated`.
+
+For an owned running FW4 container, `profile.cmake` also accepts `ARCH=target`,
+`CONTAINER=<owned-container>` and `STAGE=<absolute-onboard-payload-path>`.
+It uses that payload's container-side owner, preserves the shared lock and
+runs the same target script with CPU affinity. The emulated payload launchers
+use QEMU plus the copied stock FW4 loader for WPE; Nickel keeps its normal
+runtime. The FW4 lane used the Sage profile at the matching firmware and
+1440 × 1920 size, software display, four-CPU quota and 1024 MiB container limit.
+Its newer QEMU reports generic process names, so role-name counters are zero;
+the process-group sampler still includes the full three-process renderer tree.
+
+`forma.mjs` uses an already authenticated SSH control socket. It never records
+credentials. `tap` takes raw panel coordinates, `key` admits Forma page keys
+193/194, and `capture` copies the framebuffer before compression. The
+[KOReader Forma definition](https://github.com/koreader/koreader/blob/master/frontend/device/kobo/device.lua)
+selects the snow touch protocol; its
+[input handler](https://github.com/koreader/koreader/blob/master/frontend/device/input.lua)
+uses the contact key for release. This Forma accepts 32-bit evdev packets on
+`event1`; its portrait logical `(x,y)` maps to raw `(y,1439-x)`. Contacts last
+90 ms and all subsequent GUI steps wait on completion conditions.
+
+`forma-live.sh` owns only temporary launcher selection and case lifecycle.
+It refuses an active reader, saves the original launcher checksum, binds an
+owned script, and prepares a fresh tmpfs profile/FIFO for each case. The
+`forma.mjs ... trial OUT LABEL VARIANT LAYOUT STAGE` adapter targets the uniquely
+named owned EPUB, verifies its active URI, runs the shared JSON scenario,
+captures the resulting page, closes through the visible reader controls,
+and collects stopped-process evidence. It is scoped to this Forma and installed
+reader, not a generic device runner. Restore the launcher before cleanup/rescan.
+Run `summarize-live.mjs build/pag3/pag36` to verify all completed live trials.
+
 ## Reproduction
 
 Use the cached WPE tools SDK image `662599b1c68c` with no network pulls.
@@ -972,6 +1237,9 @@ the final pagination architecture or complete appearance GUI integration.
 PAG3.3 demonstrated spread geometry. PAG3.4 repairs native fragment invalidation
 and distinguishes fragment counts from readable overflow, while retaining the
 remaining correctness limits. PAG3.5 identifies the redundant zero-gap background
-fill and supplies a measured paint-only candidate. VirtualNickel, Forma
-measurements and the architectural recommendation remain later milestones.
-Stop for review before starting PAG3.6.
+fill and supplies a measured paint-only candidate. PAG3.6 verifies the cost
+on Linux, Cortex-A9, FW4 and the Forma, with separate live-reader and isolated
+transition measurements. The zero-gap candidate preserves output and reduces
+single-page paint cost; gapped spreads retain the fill. Existing correctness
+and page-style limits remain.
+Stop for review before starting the PAG3.7 architectural assessment.

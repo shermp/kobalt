@@ -11,4 +11,4 @@ export GIO_MODULE_DIR=/nonexistent LIBGL_DRIVERS_PATH=/nonexistent __EGL_VENDOR_
 export QEMU_CPU=cortex-a9 WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 cd "$bundle"
 exec "${PAG3_QEMU:-/usr/bin/qemu-arm}" -E LD_LIBRARY_PATH="$bundle/lib" \
-    -L "$root/runtime/stock-fw" "$root/arm-$variant/wpe-book-renderer" "$@"
+    -L "$root/runtime/stock-fw" "${PAG3_RENDERER_ROOT:-$root}/arm-$variant/wpe-book-renderer" "$@"

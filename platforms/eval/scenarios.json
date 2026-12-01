@@ -824,6 +824,21 @@
     {"kind": "e2e", "paths": ["src/engine/blaze/adapter/", "src/app/reader/", "src/reading/"], "book": "songbook-10000", "opt_in": true, "repeat": 3, "id": "toc.10000.jump", "steps": [{"press": "readingPage", "unless": "navigationChapters"}, {"press": "navigationChapters"}, {"visible": "chapter0"}, {"mark": true}, {"press": "chapter0"}, {"hidden": "contents"}, {"settle": true}], "sample": {"timer": true}},
     {"kind": "memory", "unit": "KiB", "paths": ["src/engine/blaze/adapter/", "src/app/reader/", "src/reading/"], "book": "songbook-10000", "opt_in": true, "repeat": 3, "id": "toc.10000.memory", "steps": [{"settle": true}], "sample": {"memory": "rss_kib"}},
     {"kind": "e2e", "paths": ["src/reading/", "src/engine/", "src/publication/", "src/app/reader/window/", "dependencies/"], "book": "opened", "opt_in": true, "repeat": 3, "id": "reading.open", "steps": [{"close": true}, {"event": "book-close"}, {"open": "opened", "fresh": true}, {"event": "reader-shown"}], "sample": {"event": "reader-shown", "field": "total_ms", "stages": true}},
+    {
+      "id": "webkit.pagination.turns",
+      "kind": "e2e",
+      "opt_in": true,
+      "book": "opened",
+      "repeat": 10,
+      "paths": ["src/engine/webkit/", "platforms/webkit/", "src/reading/reader_session.cpp"],
+      "fixture": {"engine": "experimental WebKit", "position": "ordinary text with adjacent pages in both directions"},
+      "steps": [
+        {"key": "PageDown"}, {"event": "page-turn-painted", "as": "forward"},
+        {"key": "PageUp"}, {"event": "page-turn-painted", "as": "back"}
+      ],
+      "after": [{"settle": true}],
+      "sample": {"event": "forward", "field": "elapsed_ms", "stages": {"back_ms": {"event": "back", "field": "elapsed_ms"}}}
+    },
     {"kind": "e2e", "paths": ["src/reading/", "src/engine/", "src/publication/", "src/app/reader/window/", "dependencies/"], "book": "opened", "opt_in": true, "repeat": 120, "id": "reading.turn.paced", "steps": [{"key": "PageDown"}, {"event": "page-turn-painted"}], "after": [{"settle": true}], "sample": {"event": "page-turn-painted", "field": "elapsed_ms", "stages": true}},
     {"kind": "e2e", "paths": ["src/reading/", "src/engine/", "src/publication/", "src/app/reader/window/", "dependencies/"], "book": "opened", "opt_in": true, "repeat": 120, "id": "reading.turn.fast", "steps": [{"key": "PageDown"}, {"event": "page-turn-painted"}], "sample": {"event": "page-turn-painted", "field": "elapsed_ms", "stages": true}},
     {"kind": "memory", "unit": "KiB", "paths": ["src/", "dependencies/"], "book": "opened", "opt_in": true, "repeat": 1, "id": "reading.memory", "steps": [{"settle": true}], "sample": {"memory": "rss_kib"}},
