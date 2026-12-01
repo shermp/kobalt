@@ -793,7 +793,7 @@ void Reader::renderStylingSamples(int requested)
     settings["vertical_spacing_scope"] = settingsVerticalSpacingScope;
     for (const auto *key : appearance::fallbackFontKeys)
         settings[key] = settingsFontFaces.value(key).toString();
-    const auto size = page->image.size();
+    const auto size = page->imageBodySize();
     const int margin = settings.value("margin_pixels").toInt();
     const auto textPage = panel->stylingTextPageSize(size, margin);
     // Crops keep a little paper beside the text.
@@ -1705,7 +1705,7 @@ void Reader::finishPreviewWrite(const QJsonObject &next, bool saved)
     const QSize viewport = bodySize();
     if (appearanceEdit.ready())
         session->requestAppearance(appearanceEdit.preview()->requestedAppearance(), viewport);
-    else if (session->image().size() != viewport)
+    else if (session->imageBodySize() != viewport)
         session->requestAppearance(session->displayedAppearance().settings, viewport);
     header->setGeometry(0, 0, width(), page->topHeight());
     header->setVisible(page->topHeight() > 0);

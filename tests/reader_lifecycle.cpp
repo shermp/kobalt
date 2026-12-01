@@ -749,6 +749,116 @@ private slots:
         directory.reset();
     }
 
+    // Checks confirmed margins, body placement, margin hit testing and preview rollback.
+    void webKitViewportMargins()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readJson(paths.preferences());
+        preferences["page_margins"] = QJsonObject{ { "margin_pixels", 60 },
+                                                   { "top_margin_pixels", 42 },
+                                                   { "bottom_margin_pixels", 18 } };
+        QVERIFY(storage::writeJson(paths.preferences(), preferences));
+        QTemporaryDir books;
+        QVERIFY(books.isValid());
+        QVERIFY(test::writeBook(books.path(), "margins.epub", test::lookupBook()));
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(books.filePath("margins.epub"), nativeSize);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        QTRY_VERIFY(host.window()->readyForPresentation());
+        auto *session = host.session();
+        auto *page = static_cast<ReadingPage *>(host.window()->findChild<QWidget *>("readingPage"));
+        QVERIFY(session && page);
+        const auto body = session->imageBodySize();
+        QCOMPARE(body,
+                 QSize(page->width(), page->height() - page->topHeight() - page->bottomHeight()));
+        QCOMPARE(session->imageOrigin(), QPoint(readingPixels(60), readingPixels(42)));
+        QCOMPARE(session->image().size(), body - QSize(2 * readingPixels(60), readingPixels(60)));
+        QCOMPARE(page->imageOrigin, session->imageOrigin());
+        const auto anchor = session->sourceLocation();
+        const auto image = session->image();
+        bool queried = false;
+        WordSelection marginWord;
+        session->wordAt(QPoint(1, 1), [&](WordSelection word) {
+            marginWord = std::move(word);
+            queried = true;
+        });
+        QTRY_VERIFY(queried);
+        QVERIFY(marginWord.text.isEmpty());
+        bool previewed = false;
+        QImage preview;
+        session->previewAdjacentPage(1, QSize(240, 320), {}, [&](QImage result, bool) {
+            preview = std::move(result);
+            previewed = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(previewed, 10000);
+        QVERIFY(!preview.isNull());
+        QCOMPARE(preview.size(), body.scaled(QSize(240, 320), Qt::KeepAspectRatio));
+        QCOMPARE(preview.pixelColor(1, preview.height() / 2), QColor(Qt::white));
+        QCOMPARE(session->image().cacheKey(), image.cacheKey());
+        QVERIFY(session->sourceLocation() == anchor);
+        QVector<SearchHit> hits;
+        bool searched = false;
+        session->search("Hello", [&](SearchBatch batch) {
+            hits += batch.hits;
+            searched = batch.done;
+        });
+        QTRY_VERIFY(searched);
+        QVERIFY(!hits.isEmpty());
+        QVector<QRect> rectangles;
+        bool located = false;
+        session->rangeRects(hits.first().start, hits.first().end, [&](QVector<QRect> result) {
+            rectangles = std::move(result);
+            located = true;
+        });
+        QTRY_VERIFY(located);
+        QVERIFY(!rectangles.isEmpty());
+        for (const auto &rect : rectangles) {
+            QVERIFY(rect.left() >= session->imageOrigin().x());
+            QVERIFY(rect.top() >= session->imageOrigin().y());
+        }
+        queried = false;
+        session->wordAt(rectangles.first().center(), [&](WordSelection word) {
+            marginWord = std::move(word);
+            queried = true;
+        });
+        QTRY_VERIFY(queried);
+        QCOMPARE(marginWord.text, QString("Hello"));
+        const auto capture = qEnvironmentVariable("KOBALT_WEBKIT_MARGIN_CAPTURE");
+        if (!capture.isEmpty())
+            QVERIFY(page->snapshot().save(capture + "-initial.png"));
+        const auto layout = session->layoutRevision();
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "margin_pixels", readingPixels(36) },
+                                               { "top_margin_pixels", readingPixels(18) },
+                                               { "bottom_margin_pixels", readingPixels(54) } }));
+        QTRY_VERIFY_WITH_TIMEOUT(!session->busy() && session->layoutRevision() > layout
+                                         && session->imageOrigin()
+                                                 == QPoint(readingPixels(36), readingPixels(18)),
+                                 10000);
+        QCOMPARE(session->imageBodySize(), body);
+        QCOMPARE(session->image().size(), body - QSize(2 * readingPixels(36), readingPixels(72)));
+        QVERIFY(session->sourceLocation() == anchor);
+        QTRY_COMPARE(page->imageOrigin, session->imageOrigin());
+        for (bool darkChrome : { false, true }) {
+            page->setProperty("reader_dark", darkChrome);
+            page->refreshContent();
+            const auto snapshot = page->snapshot();
+            QCOMPARE(snapshot.pixelColor(1, page->topHeight() + body.height() / 2),
+                     QColor(Qt::white));
+            if (!capture.isEmpty())
+                QVERIFY(snapshot.save(capture + (darkChrome ? "-dark.png" : "-edited.png")));
+        }
+        const auto confirmed = session->image().cacheKey();
+        session->editAppearance(appearance::Patch(QJsonObject{ { "margin_pixels", -1 } }));
+        QCOMPARE(session->image().cacheKey(), confirmed);
+        QVERIFY(session->error().isEmpty());
+    }
+
     void developmentOptions_data()
     {
         QTest::addColumn<int>("action");
@@ -2380,7 +2490,9 @@ private slots:
         QVERIFY(toolbar);
         const auto menu = [&] {
             if (!QTest::qWaitFor(
-                        [&] { return host.window()->readyForPresentation() && !notice->isVisible(); },
+                        [&] {
+                            return host.window()->readyForPresentation() && !notice->isVisible();
+                        },
                         30000))
                 return false;
             if (!toolbar->isVisible()
@@ -3548,7 +3660,7 @@ private slots:
                 page->annotationRequested();
             // Keep the decoded frame off screen until the chosen input stage.
             // An estimate update can also publish the frame already in the session.
-            host.session()->updated = [] {};
+            host.session()->updated = [] { };
             engineActivity().pause(false);
             QTRY_VERIFY(host.session()->image().cacheKey() != sessionImageKey);
             QCOMPARE(page->image.cacheKey(), imageKey);
@@ -7361,7 +7473,7 @@ private slots:
         QVERIFY(click(canvas, host.window()->findChild<QPushButton *>("sleepGreetingSave")));
         QTRY_VERIFY(!host.window()->findChild<QWidget *>("sleepGreeting"));
         QTRY_COMPARE(storage::readJson(paths.preferences()).value(sleep::greetingKey).toString(),
-                 QString("Sleep well"));
+                     QString("Sleep well"));
         QVERIFY(openEditor());
         editor = host.window()->findChild<QLineEdit *>("sleepGreetingInput");
         QVERIFY(editor);
@@ -7820,7 +7932,8 @@ private slots:
         message = host.window()->findChild<QLabel *>("menuSession");
         QVERIFY(message);
         QTRY_VERIFY_WITH_TIMEOUT(!host.session()->paginationPending(), 30000);
-        QCOMPARE(message->text(), hidden ? QString() : strings::get("reader.session_minutes").arg(12));
+        QCOMPARE(message->text(),
+                 hidden ? QString() : strings::get("reader.session_minutes").arg(12));
         QCOMPARE(message->isVisible(), !hidden);
         QCOMPARE(host.book()->sessionReadingMilliseconds(), qint64(12 * 60000));
     }
@@ -12739,6 +12852,7 @@ private slots:
         {
             std::atomic_bool entered{ false }, released{ false };
         };
+
         const auto gate = std::make_shared<Gate>();
         QTemporaryDir directory;
         QVERIFY(directory.isValid());

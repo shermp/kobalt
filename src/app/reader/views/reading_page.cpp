@@ -700,7 +700,7 @@ ReadingPage::ReadingPage(QWidget *parent, std::function<void()> cancelAnimation)
         if (animationTo.size() == size())
             update();
         else
-            update(QRect(0, topHeight(), width(), renderedBody.height()));
+            update(QRect(0, topHeight(), width(), renderedBodySize.height()));
     });
     connect(&pageTurnAnimation, &QTimeLine::finished, this, [this] {
         previewSweepFinished = std::exchange(previewSweep, false);
@@ -821,7 +821,7 @@ void ReadingPage::setPageAnimationStyle(pageTurn::Style style)
     pageAnimationStyle = style;
     stopPageAnimation();
     animationFrame = style != pageTurn::Style::Off && !renderedBody.isNull()
-            ? snapshot().copy(0, topHeight(), width(), renderedBody.height())
+            ? snapshot().copy(0, topHeight(), width(), renderedBodySize.height())
             : QImage();
 }
 
@@ -910,7 +910,10 @@ void ReadingPage::refreshContent(bool reading, bool now, PageTurnRefreshStrength
 {
     const auto colors = palette();
     const bool geometryChanged = renderedSize != size() || renderedTop != topHeight()
-            || renderedBottom != bottomHeight();
+            || renderedBottom != bottomHeight() || renderedBodySize != imageBodySize();
+    const bool placementChanged =
+            renderedOrigin != imageOrigin || renderedBody.size() != image.size();
+    const bool paperChanged = renderedPaper != imagePaper;
     const bool softwareAnimation = pageAnimationStyle != pageTurn::Style::Off;
     // Both pages contribute. Turning away from a large illustration still needs a full update.
     const auto oldRegions = refreshRegions(renderedBody);
@@ -918,48 +921,61 @@ void ReadingPage::refreshContent(bool reading, bool now, PageTurnRefreshStrength
     const auto *screen = window();
     const QPoint pageOffset = mapTo(screen, QPoint(0, topHeight()));
     const platform::PageRefreshContent pageContent{
-        (oldRegions.colour | newRegions.colour).translated(pageOffset),
-        (oldRegions.mono | newRegions.mono).translated(pageOffset),
+        (oldRegions.colour.translated(renderedOrigin) | newRegions.colour.translated(imageOrigin))
+                .translated(pageOffset),
+        (oldRegions.mono.translated(renderedOrigin) | newRegions.mono.translated(imageOrigin))
+                .translated(pageOffset),
         !annotationColorRegion.isEmpty() || pageHasColour(image)
     };
     const bool fullUpdate = einkPreview
             && (platform::screenCleanupPending(screen)
                 || pageContent.needsFullUpdate(screen->rect(), colourPreview));
     const bool animatedTurn = !changingViewport && softwareAnimation && reading
-            && animationDirection && !geometryChanged && renderedPalette == colors.cacheKey()
-            && !animationFrame.isNull() && !fullUpdate;
+            && animationDirection && !geometryChanged && !placementChanged && !paperChanged
+            && renderedPalette == colors.cacheKey() && !animationFrame.isNull() && !fullUpdate;
     QImage outgoing;
     if (animatedTurn) {
         if (einkPreview)
             outgoing = snapshot();
-        else if (animationFrame.size() != renderedBody.size())
-            outgoing = animationFrame.copy(0, topHeight(), width(), renderedBody.height());
+        else if (animationFrame.size() != renderedBodySize)
+            outgoing = animationFrame.copy(0, topHeight(), width(), renderedBodySize.height());
         else
             outgoing = animationFrame;
     }
-    if (geometryChanged || renderedPalette != colors.cacheKey()
+    if (geometryChanged || placementChanged || paperChanged || renderedPalette != colors.cacheKey()
         || (!animatedTurn
             && (renderedBody.cacheKey() != image.cacheKey() || !annotationFrameDamage.isEmpty())))
         stopPageAnimation();
     using kobalt::platform::RefreshIntent;
-    const bool pageTurn = reading && !geometryChanged;
+    const bool pageTurn = reading && !geometryChanged && !placementChanged && !paperChanged;
     const bool textTurn = pageTurn && renderedPalette == colors.cacheKey()
             && pageTextOnly(renderedBody) && pageTextOnly(image);
 
-    QRegion dirty((preparedFrom && preparedFrom == renderedBody.cacheKey()
-                                   && renderedBody.size() == image.size()
-                           ? preparedDamage
-                           : kobalt::render::imageDamage(renderedBody, image))
-                          .translated(0, topHeight()));
+    QRegion dirty;
+    if (placementChanged) {
+        dirty = QRegion(QRect(renderedOrigin, renderedBody.size()))
+                        .united(QRegion(QRect(imageOrigin, image.size())))
+                        .translated(0, topHeight());
+    } else {
+        dirty = QRegion((preparedFrom && preparedFrom == renderedBody.cacheKey()
+                                 ? preparedDamage
+                                 : kobalt::render::imageDamage(renderedBody, image))
+                                .translated(imageOrigin + QPoint(0, topHeight())));
+    }
+    if (paperChanged)
+        dirty += QRect(0, topHeight(), width(), qMax(0, height() - topHeight() - bottomHeight()));
     preparedFrom = 0;
     dirty += annotationFrameDamage.translated(0, topHeight());
     annotationFrameDamage = {};
     if (pageTurn && strength == PageTurnRefreshStrength::Strong)
         strongPageTurnDamage = dirty;
-    else if (geometryChanged || renderedPalette != colors.cacheKey()
-             || renderedBody.cacheKey() != image.cacheKey())
+    else if (geometryChanged || placementChanged || paperChanged
+             || renderedPalette != colors.cacheKey() || renderedBody.cacheKey() != image.cacheKey())
         strongPageTurnDamage = {};
     renderedBody = image;
+    renderedOrigin = imageOrigin;
+    renderedBodySize = imageBodySize();
+    renderedPaper = imagePaper;
     dirty += renderStrips(geometryChanged, colors.cacheKey());
     const QRect ribbon = bookmarked ? ribbonRect() : QRect();
     if (ribbon != renderedRibbon) {
@@ -989,7 +1005,8 @@ void ReadingPage::refreshContent(bool reading, bool now, PageTurnRefreshStrength
     if (softwareAnimation) {
         animationFrame = snapshot();
         if (!einkPreview)
-            animationFrame = animationFrame.copy(0, topHeight(), width(), renderedBody.height());
+            animationFrame =
+                    animationFrame.copy(0, topHeight(), width(), renderedBodySize.height());
         if (animatedTurn && outgoing.size() == animationFrame.size()) {
             stopPageAnimation();
             animationFrom = outgoing;
@@ -1052,7 +1069,7 @@ void ReadingPage::paintEvent(QPaintEvent *)
         paintCovers();
         return;
     }
-    const QRect body(0, topHeight(), width(), renderedBody.height());
+    const QRect body(0, topHeight(), width(), renderedBodySize.height());
     painter.save();
     painter.setClipRegion(QRegion(rect()) - QRegion(body), Qt::IntersectClip);
     paintContents(painter);
@@ -1137,7 +1154,7 @@ void ReadingPage::paintBody(QPainter &painter) const
         // Marks and hit targets belong to the old page coordinates.
         return;
     }
-    painter.drawImage(0, topHeight(), renderedBody);
+    painter.drawImage(renderedOrigin + QPoint(0, topHeight()), renderedBody);
     if (!savedAnnotations.isEmpty()) {
         auto tints = annotationTints;
         if (tints.isEmpty()) {
@@ -1249,6 +1266,7 @@ void ReadingPage::paintContents(QPainter &painter, bool sleeping) const
     const auto format = renderedBody.format();
     const bool opaqueBody = !changingViewport
             && (format == QImage::Format_RGB32 || format == QImage::Format_RGBX8888)
+            && renderedOrigin.isNull()
             && renderedBody.size() == QSize(width(), height() - top - bottom)
             && renderedBody.devicePixelRatio() == 1 && painter.opacity() == 1
             && painter.compositionMode() == QPainter::CompositionMode_SourceOver
@@ -1260,8 +1278,12 @@ void ReadingPage::paintContents(QPainter &painter, bool sleeping) const
         // The image supplies every body pixel, including in a fresh sleep snapshot.
         painter.fillRect(0, 0, width(), top, paper);
         painter.fillRect(0, height() - bottom, width(), bottom, paper);
-    } else {
+    } else if (!renderedPaper.isValid() || renderedPaper == paper) {
         painter.fillRect(rect(), paper);
+    } else {
+        painter.fillRect(0, 0, width(), top, paper);
+        painter.fillRect(0, height() - bottom, width(), bottom, paper);
+        painter.fillRect(0, top, width(), qMax(0, height() - top - bottom), renderedPaper);
     }
     paintBody(painter);
     if (sleeping) {

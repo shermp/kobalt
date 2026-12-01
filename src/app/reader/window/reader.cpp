@@ -323,7 +323,7 @@ void Reader::prepareTransition(std::function<void()> finished, bool usb)
     }
     auto completed = std::make_shared<bool>(false);
     auto complete = [this, request, finished](const QString &location, const QString &error,
-                                                   bool mapped) {
+                                              bool mapped) {
         if (request != closeRequest)
             return;
         saveTransition(request, location, error, mapped, finished);
@@ -373,9 +373,8 @@ void Reader::releaseUsbWrites(std::function<void()> finished)
     saveWait.after([this, finished] { releaseUsbWrites(finished); });
 }
 
-void Reader::saveTransition(quint64 request, const QString &location,
-                            const QString &error, bool mapped, std::function<void()> finished,
-                            int failures)
+void Reader::saveTransition(quint64 request, const QString &location, const QString &error,
+                            bool mapped, std::function<void()> finished, int failures)
 {
     if (request != closeRequest)
         return;
@@ -401,8 +400,8 @@ void Reader::saveTransition(quint64 request, const QString &location,
     }
     if (failures >= 3) {
         setProperty("reader_transition_save_failed", true);
-        kobalt::diagnostic("shutdown-save-failed",
-                           { { "attempts", failures } }, kobalt::DiagnosticSeverity::Error);
+        kobalt::diagnostic("shutdown-save-failed", { { "attempts", failures } },
+                           kobalt::DiagnosticSeverity::Error);
         if (allowFailedTransition || closeWithoutSaving) {
             closeWithoutSaving = true;
             finished();
@@ -1473,7 +1472,7 @@ bool Reader::readyForPresentation() const
 {
     const QSize viewport = bodySize();
     return isVisible() && updatesEnabled() && !resizePending && !session->busy()
-            && !page->image.isNull() && page->image.size() == viewport
+            && !page->image.isNull() && page->imageBodySize() == viewport
             && (session->resourceStats().value("pending_images").toInt() == 0
                 || !session->error().isEmpty());
 }
@@ -1711,7 +1710,7 @@ void Reader::resizeEvent(QResizeEvent *)
     // This resize shows the reflow placeholder below. Ask for the page's text
     // first, so the engine thread reads it while this thread lays out the reader.
     if (isVisible() && !page->image.isNull() && !page->viewportTransition()
-        && bodySize() != page->image.size())
+        && bodySize() != page->imageBodySize())
         sampleReflowText();
     // Paper fills the cutout bands; the page and the menu bars stay inside them.
     const auto safe = safeArea();
@@ -1794,7 +1793,7 @@ void Reader::resizeEvent(QResizeEvent *)
         finishDialog->setGeometry(rect());
     if (closeSaveError)
         closeSaveError->setGeometry(rect());
-    if (isVisible() && !page->image.isNull() && bodySize() != page->image.size()) {
+    if (isVisible() && !page->image.isNull() && bodySize() != page->imageBodySize()) {
         resizePending = true;
         page->reflowLayout = reflowLayout();
         page->setViewportTransition(true);
@@ -3434,8 +3433,8 @@ void Reader::recordOpening()
 void Reader::finishExit()
 {
     if (!exitPending || closing || exportRunning || closeSaveError || session->busy()
-        || appearanceEdit.panelOpen() || appearanceEdit.applying()
-        || appearanceEdit.finishPending() || lifecycleHidden || services.suspended())
+        || appearanceEdit.panelOpen() || appearanceEdit.applying() || appearanceEdit.finishPending()
+        || lifecycleHidden || services.suspended())
         return;
     if (finishDialog || annotationErrorDialog || settingsWriteErrorDialog)
         return;

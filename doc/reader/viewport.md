@@ -6,6 +6,20 @@ On devices with automatic rotation, Layout has a lock button to the left of Port
   - Both follows all four directions. Press the lock to keep the exact direction already on screen, including upside down. The padlock closes and the mode stays selected. Press the lock again to resume the mode and enable the choices.
   - Both settings apply to every book and are saved when Layout closes.
 
+## WebKit content placement
+
+The experimental WebKit reader uses the existing horizontal, top and bottom margin
+values, converted to reading pixels. Header and footer strips remain outside the body.
+WebKit renders the inset content rectangle; the shared reader draws that snapshot at
+its confirmed origin and supplies the surrounding paper. Input and returned query
+rectangles use the same viewport conversion. Pending appearance requests do not move
+the displayed image or its marks.
+
+Adjacent-page thumbnails include the full body and its margins. Their bounded images
+are composed on the worker; reading does not allocate an intermediate full-body copy.
+WebKit currently renders white paper, including under dark reader chrome. Dark reading
+styles and the shared layout controls remain separate appearance-integration work.
+
 ## Viewport transitions
 
 - Rotation, desktop preset changes and window resizing immediately replace the page text with grey placeholder blocks at half the current font height.

@@ -41,6 +41,12 @@ class ReadingPage : public QWidget
 {
 public:
     QImage image;
+    QPoint imageOrigin;
+    QSize imageBody;
+    QColor imagePaper;
+
+    QSize imageBodySize() const { return imageBody.isEmpty() ? image.size() : imageBody; }
+
     int animationDirection = 0;
     void setPageAnimationStyle(pageTurn::Style style);
 
@@ -210,6 +216,7 @@ public:
     QRegion pendingStrongPageTurnDamage() const { return strongPageTurnDamage; }
 
     void consumeStrongPageTurnDamage(const QRegion &damage) { strongPageTurnDamage -= damage; }
+
     // Set before refreshContent when the engine prepared the changed rectangle
     // from the image with this cache key to `image`. 0 means not prepared.
     QRect preparedDamage;
@@ -254,6 +261,9 @@ private:
     HeaderState headerState;
     FooterState footerState;
     QImage renderedBody, headerPixels, footerPixels;
+    QPoint renderedOrigin;
+    QSize renderedBodySize;
+    QColor renderedPaper;
     QRegion strongPageTurnDamage;
 
     // The refresh regions of the last two page images, by image cache key, so

@@ -477,6 +477,7 @@ void Reader::showPageImage(const QImage &nextImage)
     page->setPageAnimationStyle(services.softwarePageAnimations ? pageTurn::selected(preferences)
                                                                 : pageTurn::Style::Off);
     auto displayedImage = nextImage;
+    const ReaderSession *imageSession = session;
     if (appearanceEdit.edited() && appearanceEdit.ready() && appearanceEdit.preview()) {
         const auto *preview = appearanceEdit.preview();
         // Opening a panel keeps the current book frame. Use the isolated
@@ -485,9 +486,13 @@ void Reader::showPageImage(const QImage &nextImage)
             || preview->displayedAppearance().settings != session->displayedAppearance().settings
             || preview->image().size() != nextImage.size()) {
             displayedImage = preview->image();
+            imageSession = preview;
         }
     }
-    if (displayedImage.cacheKey() != page->image.cacheKey()) {
+    if (displayedImage.cacheKey() != page->image.cacheKey()
+        || page->imageOrigin != imageSession->imageOrigin()
+        || page->imageBodySize() != imageSession->imageBodySize()
+        || page->imagePaper != imageSession->imagePaper()) {
         // Temporary search and link marks belong to the old page geometry.
         // Clear them without cancelling the gesture that edits the preview.
         page->mark({});
@@ -503,8 +508,12 @@ void Reader::showPageImage(const QImage &nextImage)
                 ? session->turnDirection()
                 : 0;
     }
-    if (!page->viewportTransition())
+    if (!page->viewportTransition()) {
         page->image = std::move(displayedImage);
+        page->imageOrigin = imageSession->imageOrigin();
+        page->imageBody = imageSession->imageBodySize();
+        page->imagePaper = imageSession->imagePaper();
+    }
     // Only a turn forward counts towards the session's pace; jumps and reflows do not.
     if (!session->busy()) {
         if (session->state().contains("book_fraction"))
@@ -740,7 +749,7 @@ void Reader::syncReadingControls()
                 session->page() > 0 || session->state().value("continues_before").toBool();
         const bool after = session->page() + 1 < session->pages() || session->continuesAfter();
         pageScrubber->setBook(int(before), 1 + int(before) + int(after), {},
-                              session->image().size());
+                              session->imageBodySize());
         QVector<int> chapterPages;
         for (const auto &chapter : chapters)
             chapterPages.append(chapter.first);
@@ -749,7 +758,7 @@ void Reader::syncReadingControls()
                 session->hasBookProgress() ? session->mainPercent() : -1, session->bookPage(),
                 session->bookPages(), chapterPages, currentPrintedPage());
     } else {
-        pageScrubber->setBook(session->page(), session->pages(), chapters, session->image().size(),
+        pageScrubber->setBook(session->page(), session->pages(), chapters, session->imageBodySize(),
                               session->firstMainPage(), session->lastMainPage(),
                               secondaryNumberStyle());
     }

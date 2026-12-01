@@ -5,8 +5,8 @@
 PAG4 follows the approved [PAG3 recommendation](WPE-PAG3.md#pag37-architectural-recommendation)
 on `feature/webkit-pag3`, which descends from `feature/webkit-snapshot-engine`
 and contains the approved PAG3 commits through `0f9f5dbf`.
-PAG4.0 is committed as `34526901`. PAG4.1 promotes native pagination into the
-retained renderer and is complete as the next adoption increment. The user authorized
+PAG4.0 is committed as `34526901` and PAG4.1 as `4b4cb92e`. PAG4.2 integrates
+viewport-managed margins into the actual reader. The user authorized
 continuing and committing validated milestones without further approval stops.
 The production retained renderer now defaults to native page semantics.
 Blaze remains the default engine.
@@ -190,6 +190,51 @@ only the separate renderer and its fixtures. There is no new physical-device
 or performance claim. Full feature/device regression remains PAG4.4; the next
 increment integrates viewport-managed margins through the actual reader.
 
+## PAG4.2 viewport-managed margins
+
+Opening projects the existing global/book margin settings into the WebKit session
+using the existing density conversion. Subsequent supported margin changes reflow
+around the confirmed source location. Negative, fractional and out-of-range margins
+are rejected before dispatch; the BookClient viewport also rejects empty content.
+No margin CSS or additional renderer styling setting is introduced.
+
+Each confirmed reader frame carries the full body size, content origin and paper
+color alongside the leased content image. Painting, image damage, refresh-quality
+regions, resize readiness and navigation thumbnails use that geometry. The smaller
+snapshot is drawn directly at its origin. The existing BookClient viewport remains
+the sole coordinate conversion for links, words, ranges and annotation geometry.
+Pending settings cannot reposition the old frame or its marks. Blaze retains the
+full-image placement through the empty-geometry fallback.
+
+Bounded page previews include margins and full-body aspect without allocating an
+intermediate full-body reading image. Preview rollback preserves the confirmed frame
+and source position. Current WebKit paper is white; the shared painter supplies white
+gutters even under dark chrome. Real dark reading and shared appearance controls
+remain the later feature milestones, rather than being claimed by this increment.
+
+Evidence is in `build/pag4/pag42/`. The actual reader margin regression uses the
+production renderer and strict main-thread guards, checks density-converted and
+independent margins, reflow/source restoration, margin rejection, preview rollback,
+and search-range-to-word coordinates. Initial and edited reader captures were
+inspected. The shared reading/menu/text/layout captures match the unmodified
+PAG4.1 originals byte for byte, preserving their typography, alignment and spacing.
+Screen review round 1 preserves the captures and queues the reading page; user
+feedback remains pending under the standing unattended approval.
+
+The same actual-reader regression passes with the repository's ASan and UBSan
+vptr/integer-division checks, with leak detection disabled for this scoped run.
+Prepared Qt and WebKit libraries remain uninstrumented. Standard and Zen reader
+opening, navigation, bookmarks, search and shutdown also pass with the integrated
+margins. Qt5.2 syntax checks and source guards pass. The quick native suite passes except
+for an initial evaluation-lock self-test timeout in a container without an init
+process. That test passes in isolation with `--init`, which reaps its background
+children. The failing first log is preserved. No production lock code or timeout
+was changed. Full application/device regression remains PAG4.4.
+
+Cache compatibility was reviewed: this change uses the existing saved settings and
+viewport/layout identity. It changes neither parsed content nor saved-data formats.
+No cache policy bump or user-data invalidation is needed.
+
 ## Limits and next milestone
 
 These results establish dependency readiness, not reader feature completion.
@@ -207,7 +252,7 @@ or disposable cache is cleared.
 
 Full Blaze/application suites, Qt5/Qt6 integration, VirtualNickel and physical
 Forma acceptance belong to PAG4.4 after the actual reader path is integrated.
-PAG4.2 is next: carry confirmed content placement through reader frames, painting,
-input, damage and previews, using the existing margin settings and density conversions. Continue through the milestones under
+PAG4.3 follows with production spread selection, configurable gaps and measurement
+of the remaining gapped-spread overhead. Continue through the milestones under
 the user’s unattended approval, recording validation and unresolved limits at
 each completed increment.

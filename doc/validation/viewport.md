@@ -10,6 +10,11 @@ These checks cover manual and sensor orientation, orientation handoff at sleep a
 
 `lifecycle.exactRotationLock` uses the Layout controls to check that the lock cancels pending sensor turns, saves the exact direction separately from the rotation mode, and resumes the chosen mode when unlocked. Set `KOBALT_TEST_ROTATION_CAPTURE` to an existing output directory to capture the Layout panel with the lock available and selected. The sensor-enabled `platform.reader-orientation` check also covers restoring an exact lock after sleep and on reopen.
 
+For the WebKit reader margin check, set `KOBALT_WPE_RENDERER` to the production
+renderer launcher. `KOBALT_WEBKIT_MARGIN_CAPTURE` optionally supplies an absolute
+filename prefix for the initial, edited and dark-chrome reader captures. These are
+headless test artifacts; they do not establish physical display behavior.
+
 ## Sensors
 
 Desktop builds are sensorless by default. Configure with `KOBALT_DESKTOP_SENSORS=ON` and a matching prepared Qt Sensors module to add the sensor checks: `platform.reader-orientation` then keeps the production debounce and checks sensor delivery behind the PIN screen, and `lifecycle.sleepRequestFreezesOrientationBeforeHandoff` and `lifecycle.closePublishesHeldOrientationBeforeBackgroundPaint` are registered. These sensor checks stay outside the fast lane.

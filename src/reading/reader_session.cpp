@@ -1220,10 +1220,27 @@ void ReaderSession::completeOpening(OpeningOutput output, const QString &identit
 
 #ifdef KOBALT_WITH_WEBKIT
 namespace {
+QMargins webKitMargins(const QJsonObject &state)
+{
+    const int horizontal = state.value("margin_pixels").toInt();
+    return { horizontal,
+             state.value("top_margin_pixels").toInt(defaultVerticalMarginPixels(horizontal)),
+             horizontal,
+             state.value("bottom_margin_pixels").toInt(defaultVerticalMarginPixels(horizontal)) };
+}
+
 void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, int fontPixels,
                      int delta, const QByteArray &fingerprint)
 {
     frame.image = page.image;
+    frame.imageBodySize = page.viewport.body;
+    frame.imageOrigin = page.viewport.content.topLeft();
+    // WebKit's supported reading paper is opaque white until dark styling is integrated.
+    frame.imagePaper = Qt::white;
+    frame.state["margin_pixels"] = page.viewport.content.left();
+    frame.state["top_margin_pixels"] = page.viewport.content.top();
+    frame.state["bottom_margin_pixels"] = page.viewport.body.height() - page.viewport.content.y()
+            - page.viewport.content.height();
     frame.pageInfo = page.pages;
     if (page.pages.bookPages.exact() && page.pages.bookPage.exact())
         frame.pageInfo.bookProgress = Query<double>::exact(
@@ -1296,6 +1313,7 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
     const auto lease = lease_;
     const auto job = revision;
     const auto pixels = output.frame.state.value("font_pixels").toInt();
+    const auto margins = webKitMargins(output.frame.state);
     webKitClient_ = new webkit::BookClient(renderer, std::move(output.webSource), capacity);
     const auto anchor = webKitClient_->contains(output.webStart) ? output.webStart : Location{};
     QPointer<ReaderSession> guard(this);
@@ -1325,7 +1343,7 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
                 if (auto finish = std::exchange(guard->pendingWebKitOpen_, {}))
                     finish(std::move(page));
             },
-            anchor);
+            anchor, {}, false, margins);
     if (progress && guard && guard->revision == job && guard->lease_ == lease
         && guard->pendingWebKitOpen_)
         progress(OpeningStage::Ready, 0);
@@ -1360,6 +1378,7 @@ void ReaderSession::dispatchWebKit()
     const auto lease = lease_;
     const auto job = revision;
     const auto pixels = desired.value("font_pixels").toInt(18);
+    const auto margins = webKitMargins(desired);
     QPointer<ReaderSession> guard(this);
     webKitClient_->render(
             desiredSize, pixels, delta, newestLayout->load(),
@@ -1406,7 +1425,7 @@ void ReaderSession::dispatchWebKit()
                         guard->turnBoundary(direction);
                 });
             },
-            anchor, fragment);
+            anchor, fragment, false, margins);
 }
 #endif
 
@@ -1656,13 +1675,24 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
         auto next = desired;
         if (!temporaryTypography())
             settings.replaceIn(next);
-        const auto pixels = qBound(8, next.value("font_pixels").toInt(18), 96);
-        if (size.isValid() && size != desiredSize) {
+        auto supported = desired;
+        supported["font_pixels"] = qBound(8, next.value("font_pixels").toInt(18), 96);
+        for (const auto *key : appearance::marginKeys) {
+            const auto value = next.value(key);
+            if (!value.isUndefined()) {
+                const int pixels = value.toInt(-1);
+                if (!value.isDouble() || value.toDouble() != pixels || pixels < 0
+                    || pixels > maximumMarginPixels())
+                    return;
+                supported[key] = pixels;
+            }
+        }
+        const bool resized = size.isValid() && size != desiredSize;
+        if (resized)
             desiredSize = size;
-            desired["font_pixels"] = pixels;
-            request(true, RenderReason::PageLayout);
-        } else {
-            setWebKitFontPixels(pixels);
+        if (resized || supported != desired) {
+            desired = supported;
+            request(true, resized ? RenderReason::PageLayout : RenderReason::Appearance);
         }
         return;
     }
@@ -2494,7 +2524,8 @@ void ReaderSession::cancelPagePreview()
 }
 
 #ifdef KOBALT_WITH_WEBKIT
-void ReaderSession::scaleWebKitPreview(QImage image, QSize bounds, quint64 request, quint64 job,
+void ReaderSession::scaleWebKitPreview(QImage image, webkit::Viewport viewport, QSize bounds,
+                                       quint64 request, quint64 job,
                                        std::function<void(QImage)> finished)
 {
     const auto token = newestPreview;
@@ -2503,12 +2534,22 @@ void ReaderSession::scaleWebKitPreview(QImage image, QSize bounds, quint64 reque
     QPointer<ReaderSession> guard(this);
     kobalt::qt::invoke(
             engineWorker(),
-            [guard, image = std::move(image), bounds, request, job, token, latest, lease,
+            [guard, image = std::move(image), viewport, bounds, request, job, token, latest, lease,
              finished] {
                 if (token->load() != request || latest->load() != job || lease->revoked())
                     return;
-                const auto scaled =
-                        image.scaled(bounds, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                if (!viewport.valid())
+                    return;
+                QImage scaled(viewport.body.scaled(bounds, Qt::KeepAspectRatio),
+                              QImage::Format_RGB32);
+                scaled.fill(Qt::white);
+                {
+                    QPainter painter(&scaled);
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+                    painter.scale(double(scaled.width()) / viewport.body.width(),
+                                  double(scaled.height()) / viewport.body.height());
+                    painter.drawImage(viewport.content.topLeft(), image);
+                }
                 kobalt::qt::invoke(
                         qApp,
                         [guard, scaled, request, job, token, latest, lease, finished] {
@@ -2531,7 +2572,9 @@ void ReaderSession::previewPage(int page, QSize bounds, std::function<void(QImag
 #ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
         if (page == this->page())
-            scaleWebKitPreview(frame.image, bounds, newestPreview->load(), revision, finished);
+            scaleWebKitPreview(frame.image,
+                               { imageBodySize(), QRect(frame.imageOrigin, frame.image.size()) },
+                               bounds, newestPreview->load(), revision, finished);
         return;
     }
 #endif
@@ -2611,7 +2654,7 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
             return;
         }
         webKitClient_->render(
-                frame.image.size(), fontSize(), direction, newestLayout->load(),
+                imageBodySize(), fontSize(), direction, newestLayout->load(),
                 [guard, job, request, bounds, bookmarkPositions, finished](webkit::Page page) {
                     if (!guard || !guard->currentSourceFrame(job)
                         || request != guard->newestPreview->load())
@@ -2622,12 +2665,12 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
                     }
                     const bool marked = bookmarkPositions.contains(
                             sourcePositionToken(page.anchor, guard->fingerprint));
-                    guard->scaleWebKitPreview(std::move(page.image), bounds, request, job,
-                                              [finished, marked](QImage image) {
+                    guard->scaleWebKitPreview(std::move(page.image), page.viewport, bounds, request,
+                                              job, [finished, marked](QImage image) {
                                                   finished(std::move(image), marked);
                                               });
                 },
-                {}, {}, true);
+                {}, {}, true, webKitMargins(frame.state));
         return;
     }
 #endif

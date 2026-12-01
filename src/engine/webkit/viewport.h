@@ -5,7 +5,7 @@
 
 namespace kobalt {
 namespace webkit {
-// Experimental page placement. The body excludes reader header/footer strips;
+// Confirmed page placement. The body excludes reader header/footer strips;
 // the content rectangle is the actual WebKit viewport inside that body.
 struct Viewport
 {

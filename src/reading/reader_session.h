@@ -4,6 +4,7 @@
 #include "reading_progress.h"
 #include "highlight_geometry.h"
 #include "storage/custom_pins.h"
+#include <QColor>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QObject>
@@ -20,7 +21,8 @@ class WebResources;
 namespace webkit {
 class BookClient;
 struct Page;
-}
+struct Viewport;
+} // namespace webkit
 
 struct PageSummary
 {
@@ -80,6 +82,11 @@ struct ReaderFrame
     int turnDirection = 0;
     bool formattingWarning = false;
     QImage image;
+    // Confirmed body geometry is separate from a smaller engine snapshot.
+    // Empty size/origin retain the full-image placement used by Blaze.
+    QSize imageBodySize;
+    QPoint imageOrigin;
+    QColor imagePaper;
     ReaderMarkupFrame markup;
     // Changed rectangle against the image with cache key `damageFrom`, if the
     // worker prepared it before this turn. `damageFrom` is 0 otherwise.
@@ -394,6 +401,15 @@ public:
 
     QImage image() const { return frame.image; }
 
+    QSize imageBodySize() const
+    {
+        return frame.imageBodySize.isEmpty() ? frame.image.size() : frame.imageBodySize;
+    }
+
+    QPoint imageOrigin() const { return frame.imageOrigin; }
+
+    QColor imagePaper() const { return frame.imagePaper; }
+
     // Stores an immutable source snapshot without rendering or queuing work.
     // At most 2000 saved ranges and 4096 characters per anchor are accepted.
     // Invalid requests leave the prior snapshot and generation unchanged.
@@ -510,6 +526,7 @@ public:
     QString currentPrintedPosition() const { return frame.printedPosition; }
 
     QString currentPrintedPage() const { return frame.printedPage; }
+
     QString displayPageLabel(int absolute, const QString &style) const;
     QString displayBookPosition(const QString &style) const;
 
@@ -543,6 +560,7 @@ public:
     }
 
     bool hasMainTextBoundary() const { return frame.state.value("main_text_bounded").toBool(); }
+
     QJsonObject mainTextMarks() const { return frame.state.value("main_text_marks").toObject(); }
 
     struct ChapterBoundaryAction
@@ -643,6 +661,7 @@ public:
     const QVector<ChapterLink> &landmarks() const { return frame.landmarks; }
 
     const QVector<ChapterLink> &printedPages() const { return frame.printedPages; }
+
     QVector<ChapterLink> chapters() const { return frame.chapters; }
 
     QVector<ChapterLink> chapterGraph() const { return frame.chapterGraph; }
@@ -652,6 +671,7 @@ public:
     ChapterSelection graphSelection() const { return frame.graphSelection; }
 
     qint64 mainWords() const { return frame.mainWords; }
+
     qint64 totalWords() const { return frame.totalWords; }
 
     void setChapters(QVector<ChapterTarget> contents, QVector<ChapterTarget> graph);
@@ -669,7 +689,7 @@ private:
     void closeWebKit();
     void dispatchWebKit();
     bool setWebKitFontPixels(int pixels);
-    void scaleWebKitPreview(QImage, QSize, quint64 request, quint64 job,
+    void scaleWebKitPreview(QImage, webkit::Viewport, QSize, quint64 request, quint64 job,
                             std::function<void(QImage)>);
 #endif
     std::shared_ptr<WebResources> webResources() const;
@@ -686,11 +706,13 @@ private:
     // work that was announced after that is in the queue behind this step,
     // or will be, and goes first.
     enum class HybridTurnPreparation { Allowed, Paused, Deferred };
+
     struct BackgroundWork
     {
         std::atomic_bool count{ false };
         std::atomic<HybridTurnPreparation> hybridTurn{ HybridTurnPreparation::Allowed };
     };
+
     static void refinePageEstimate(std::shared_ptr<Engine> engine,
                                    const std::function<bool()> &current,
                                    QPointer<ReaderSession> guard, quint64 job,

@@ -302,8 +302,8 @@ void openCold(OpeningJob &job, OpeningState &state)
     auto &outcome = state.outcome;
     // A cached book reads no text from Nickel either. A parsed book
     // reads the probed resource from memory afterwards.
-    const bool cached =
-            !job.documentCachePath.isEmpty() && !state.probe.isEmpty() && readable(state)
+    const bool cached = !job.documentCachePath.isEmpty() && !state.probe.isEmpty()
+            && readable(state)
             && (!job.migrateKoboDocumentCache
                 || storage::prepareDocumentCache(
                         { QFileInfo(job.documentCachePath).absolutePath() },
@@ -462,6 +462,10 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             output.savedMatches = state.savedMatches;
             output.frame.state["font_pixels"] =
                     qBound(8, job.saved.value("font_pixels").toInt(18), 96);
+            // applyBookDefaults already resolves global physical margins at this density.
+            for (const auto *key : appearance::marginKeys)
+                if (job.saved.contains(key))
+                    output.frame.state[key] = job.saved.value(key);
             output.frame.title = source.resources->title();
             if (output.frame.title.isEmpty())
                 output.frame.title = QFileInfo(job.path).completeBaseName();
