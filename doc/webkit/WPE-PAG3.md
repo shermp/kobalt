@@ -7,15 +7,130 @@ in experimental branch `feature/webkit-pag3`. PAG3.0 was approved and
 committed as `e4523b13`. PAG3.1 was approved and committed as `e388b398`.
 PAG3.2 was approved and committed as `64e8016d`; PAG3.3 as `391460a7`.
 PAG3.4 was approved and committed as `71d1ff80`; PAG3.5 as `69809669`.
-PAG3.6 is complete and its changes remain unstaged for review. PAG3.7 awaits
-the next milestone approval. The user authorized unattended Forma testing,
-including SSH and physical input injection.
+PAG3.6 was approved and committed as `06713421`. PAG3.7 is complete; its
+assessment remains unstaged for review. The user authorized unattended Forma
+testing, including SSH and physical input injection.
 
 The control retains body multicolumn pagination. The opt-in
 `KOBALT_WPE_NATIVE_PAGINATION_EXPERIMENT` build uses viewport pagination
 with either page-break or column-break semantics. Both keep the single
 WebView, DOM source navigation, resource service, snapshots and shared
 frame pool. This is an investigation, not a production adoption decision.
+
+## PAG3.7 architectural recommendation
+
+Recommend **option 2: native pagination with targeted WebKit fixes and the
+zero-gap paint optimization**, using page-break semantics. It is the better
+foundation for the experimental WebKit reader because it honors publisher
+page breaks and exposes the correct paged media query without recreating
+those mechanisms in Kobalt. This recommends an implementation direction;
+it does not approve a production default or resolve every correctness gap.
+
+Unmodified native pagination is unsuitable: changing page length can retain
+stale fragments, and its redundant background fill imposes a substantial
+Forma cost. Body multicolumn remains the measured control, but retaining it
+as the production mechanism would require additional work to emulate the
+publisher page semantics already provided by WebCore. Do not ship a permanent
+body/native selector or silently fall back to body columns for spreads.
+
+### Requirements and remaining ownership
+
+| Requirement | Body multicolumn | Native pagination and adoption implication |
+| --- | --- | --- |
+| CSS media queries | Reports `overflow-block: scroll` despite the reader's paged presentation | Reports `paged`, keeps `screen`, and reevaluates on mode/viewport changes. Verified on native Linux; the complete media matrix still needs target validation. |
+| CSS Paged Media | Screen `@page` rules have no effect | Same stock limitation. The static margin proof is insufficient for production; native pagination is not full Paged Media support. |
+| Configurable margins | Viewport insets work; repeated body padding is mechanism-specific | Prefer viewport insets and offset snapshots. Per-leaf asymmetric spread margins remain unproved. |
+| Multiple-page spreads | Needs column width/gap and physical-axis CSS | Native page length/gap remove those body overrides, but spread grouping, signed stride, incomplete-spread alignment and chapter alignment remain Kobalt responsibilities. Requires fragment invalidation fix. |
+| Publisher page breaks | Ignores explicit page breaks and forced left/right breaks | Honors the tested modern/legacy page breaks, `avoid-page` and alternating breaks. Blank leaves can be intentional, as in Alice. |
+| Widows and orphans | Tested widow constraint works; orphan constraint fails | Same measured limit; native is not a solution for the orphan failure. |
+| RTL and vertical writing | RTL works in tested cases; vertical progression needs body-axis adjustments | Patched fixed RTL and `vertical-rl` coverage works. `vertical-lr` remains irregular; neither mechanism establishes general vertical support. |
+| Typography reflow | Preserves ordinary tested positions; nested/table cases remain limited | Patched ordinary font/margin/orientation reflows pass, including the isolated device runs. Preserve known nested source and table geometry/paint failures as blockers for the affected content. |
+| Source-position stability | Uses DOM anchors and resolution | Retain the same anchors, layout generations and restoration checks. Native fragment indices do not replace stable source positions. |
+| Exact page counting | DOM extent can invent blank targets from positioned overflow | Cached native count lacks layout identity and omits readable nested overflow. Neither is authoritative for arbitrary publications. Define readable-content/forced-blank policy before claiming exact whole-book counts. |
+| Background pagination | Needs scheduling, layout identity and invalidation | No demonstrated simplification. The single-WebView architecture must preserve the confirmed reading state and prioritize turns; this investigation implements no production background counting. |
+| Selection and annotation geometry | Uses DOM word/range queries | Keep those queries and central coordinate translation. Tested horizontal geometry and viewport insets pass; native count APIs provide no replacement. |
+| Appearance previews | Candidate state and rollback are required | Retain candidate/confirmed state, resource and frame ownership, freshness barriers and rollback. Native layout does not supply application preview isolation. |
+| Application complexity | Body dimensions/column declarations plus common bridge | Removes body column styling and its vertical-axis override. It does not remove the resource service, DOM source scans, transport, frame pool, navigation or refresh logic. Net simplification is modest. |
+| WebKit maintenance | No native-pagination patches required | Carry the thin GLib API, fragment invalidation fix and narrowly guarded paint optimization. Recheck each against every WebKit update; exclude profiling and page-style proof patches from production. |
+| Performance | Live Forma Alice control: 234 ms single, 246 ms spread median paint | Optimized native pages: 244 ms single, 368 ms spread. Single-page cost is about 4% above control; gapped-spread cost is about 50% above control. Other fixtures/crossings/reflows remain separate workloads in PAG3.6. |
+| Memory | Comparable renderer-tree footprint | No consistent memory saving. Physical publication cohorts reach 132.9 MiB sampled peak PSS; emulator memory is not a device budget. |
+
+The performance result supports the single-page direction on this Forma;
+it does not establish a universal latency budget or acceptable spread cost.
+A production spread rollout needs either explicit acceptance of the measured
+cost or a separately justified optimization with the same output checks.
+The zero-gap proof covers opaque reader paper, including themed captures;
+transparent roots and other compositing configurations remain unverified.
+Keep the fill for nonzero gaps and unknown fragment geometry. Avoid extending
+this paint shortcut to those cases on the strength of single-page timings.
+
+### Margins and production CSS scope
+
+Use independent viewport-managed outer insets, keeping the reader body and
+content rectangles distinct. Paint the leased snapshot directly at its offset;
+translate input and returned geometry once in BookClient. Carry body dimensions
+through reader frames, damage unions, refresh and thumbnail scaling. Keep paper,
+headers and footers in the existing compositor. This separates user outer
+margins from publisher body-margin normalization and adds no image copy.
+
+For initial spreads, support a uniform outer rectangle and an explicit interleaf
+gap. Do not label that gap as independently configurable inner/outer page margins.
+Mirrored per-leaf margins need a separate demonstrated design. Do not promote
+the static `@page` margin experiment: live style changes remain stale, and its
+LTR automatic-page proof does not provide asymmetric or variable page geometry.
+
+Support the verified screen/paged media queries and native page fragmentation
+semantics. Do not promise production CSS Paged Media page boxes: `@page` size,
+margins, named pages, `:first`/`:left`/`:right`/`:blank`, page counters and margin
+boxes are outside the supported screen contract. Leave them to WebKit's ordinary
+parsing behavior without enabling the proof patch or switching to print media.
+Reader header/footer and progress labels remain application features. Document
+the widow/orphan and writing-mode limits rather than claiming specification
+conformance from accepted CSS declarations.
+
+### Adoption work after approval
+
+1. Promote only the GLib API and fragment-invalidation fix into the selected
+   WebKit dependency recipe. Replace the paint experiment's process environment
+   switch with an explicitly owned reader configuration or a proved WebCore
+   condition that preserves transparent-root and gap behavior. Retain the narrow
+   optimization only after its opaque-paper precondition is enforced. Keep Qt
+   SDK production in kobuild and WebKit as an application dependency.
+2. Select native page semantics in the retained renderer. Remove the production
+   body-column branch and experimental semantics selectors once the native path
+   passes acceptance; retain frozen control binaries and evidence for comparison.
+   Keep source navigation, DOM geometry and final-extent alignment until a
+   separately validated replacement exists. Do not substitute `pageCount()`.
+3. Integrate the viewport/body distinction and spread grouping through the real
+   reader, including layout-generation invalidation, previews, links, annotations,
+   damage and thumbnails. Equal integer leaf geometry is the measured case;
+   decide and test odd widths/fractional leaves before exposing arbitrary gaps.
+   Preserve main-thread nonblocking behavior and the current transport/barriers.
+4. Resolve or explicitly bound the nested-overflow/source, table-reflow,
+   orphan and `vertical-lr` failures before claiming those capabilities. Specify
+   reading-page policy for positioned content and forced blanks. Exact background
+   counts, persistent pagination caches and full appearance controls remain
+   separate work; do not hide these limits behind an exact-count label.
+5. Run the full correctness/media and real-client geometry matrices against the
+   final packaged SDK, then the appropriate application, Qt 5 and device checks.
+   Repeat matched physical single/spread, preview, font, margin and orientation
+   measurements after integration, including transparent/background rejection
+   controls and owned-file restoration. Obtain spread-cost acceptance or a new
+   measured fix before enabling spreads by default. Review cache compatibility
+   for the final dependency identity; invalidate only disposable layout caches.
+
+The patch burden is bounded but real: the API exposes existing WebKit behavior,
+the invalidation patch repairs a reproduced defect, and the paint patch affects
+a hot rendering path. Preserve their independent regression cases and propose
+upstream fixes where appropriate; rebase against the pinned source rather than
+assuming future WebKit versions behave identically. Reproducing page semantics
+in application CSS/JavaScript would add another fragmentation policy without
+solving counts, source geometry or the shared correctness limits.
+
+PAG3.7 changes only this assessment. It reuses the verified PAG3.0–PAG3.6
+experiments and sealed raw evidence; no build, timing rerun or further device
+mutation is needed for the recommendation. Production adoption and integration
+into `feature/webkit-snapshot-engine` await user review and approval.
 
 ## Recovered inputs
 
@@ -1242,4 +1357,8 @@ on Linux, Cortex-A9, FW4 and the Forma, with separate live-reader and isolated
 transition measurements. The zero-gap candidate preserves output and reduces
 single-page paint cost; gapped spreads retain the fill. Existing correctness
 and page-style limits remain.
-Stop for review before starting the PAG3.7 architectural assessment.
+PAG3.7 recommends native page semantics with the targeted fixes, viewport-managed
+outer margins and a deliberately limited screen CSS contract. The assessment
+identifies production acceptance gaps and the required adoption work. Stop for
+review before committing PAG3.7 or integrating the recommended implementation
+into the snapshot-engine feature branch.
