@@ -7,8 +7,9 @@ in experimental branch `feature/webkit-pag3`. PAG3.0 was approved and
 committed as `e4523b13`. PAG3.1 was approved and committed as `e388b398`.
 PAG3.2 was approved and committed as `64e8016d`; PAG3.3 as `391460a7`.
 PAG3.4 was approved and committed as `71d1ff80`; PAG3.5 as `69809669`.
-PAG3.6 was approved and committed as `06713421`. PAG3.7 is complete; its
-assessment remains unstaged for review. The user authorized unattended Forma
+PAG3.6 was approved and committed as `06713421`; PAG3.7 as `0f9f5dbf`.
+The investigation is complete. Production adoption proceeds through
+[the PAG4 milestones](WPE-PAG4.md). The user authorized unattended Forma
 testing, including SSH and physical input injection.
 
 The control retains body multicolumn pagination. The opt-in
@@ -129,8 +130,8 @@ solving counts, source geometry or the shared correctness limits.
 
 PAG3.7 changes only this assessment. It reuses the verified PAG3.0–PAG3.6
 experiments and sealed raw evidence; no build, timing rerun or further device
-mutation is needed for the recommendation. Production adoption and integration
-into `feature/webkit-snapshot-engine` await user review and approval.
+mutation is needed for the recommendation. The approved recommendation is
+implemented through the separately reviewed [PAG4 milestones](WPE-PAG4.md).
 
 ## Recovered inputs
 
@@ -1359,6 +1360,6 @@ single-page paint cost; gapped spreads retain the fill. Existing correctness
 and page-style limits remain.
 PAG3.7 recommends native page semantics with the targeted fixes, viewport-managed
 outer margins and a deliberately limited screen CSS contract. The assessment
-identifies production acceptance gaps and the required adoption work. Stop for
-review before committing PAG3.7 or integrating the recommended implementation
-into the snapshot-engine feature branch.
+identifies production acceptance gaps and the required adoption work. PAG3 is
+approved and committed; [PAG4](WPE-PAG4.md) owns implementation and its review
+boundaries before production integration.

@@ -153,9 +153,16 @@ int main(int argc, char **argv)
     if (!g_strcmp0(argv[1], "a") && g_getenv("PAG3_SPREAD_BODY_AXIS"))
         css += "html[style*=vertical] body { width:var(--length) !important; column-width:100vh !important; -webkit-column-axis:horizontal !important; }";
     css += "html { writing-mode:var(--writing) !important; direction:var(--direction) !important; } body {font-size:var(--pag3-font,20px) !important;line-height:24px} section {margin:0;padding:0;box-sizing:border-box;break-inside:avoid} a {color:black} p {margin:0}";
+    // The paint guard regression must exercise publisher roots without opaque reader CSS.
+    if (g_getenv("PAG4_PAINT_PROBE"))
+        css.clear();
     g_autoptr(WebKitWebView) view = pag3::createView(css.c_str(), world, retained::policy);
     if (!view)
         return 2;
+    if (g_getenv("PAG4_TRANSPARENT_VIEW")) {
+        WebKitColor color{ 0, 0, 0, 0 };
+        webkit_web_view_set_background_color(view, &color);
+    }
     // Synthetic publication resource, using the same admitted URI scheme as the reader.
     webkit_web_context_register_uri_scheme(
             webkit_web_view_get_context(view), "kobalt-epub",

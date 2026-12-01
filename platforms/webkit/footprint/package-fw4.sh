@@ -1,5 +1,5 @@
 #!/bin/sh
-# Bundle the already-built M8 candidate with its runtime inputs and notices.
+# Bundle the selected FW4 WebKit build with its runtime inputs and notices.
 set -eu
 export LC_ALL=C
 umask 022
@@ -14,6 +14,11 @@ source=$webkit/wpewebkit-2.54.2
 grep -qx 'ENABLE_BUBBLEWRAP_SANDBOX:BOOL=OFF' "$webkit/build/CMakeCache.txt"
 grep -qx 'ENABLE_C_LOOP:BOOL=ON' "$webkit/build/CMakeCache.txt"
 grep -qx 'ENABLE_JIT:BOOL=OFF' "$webkit/build/CMakeCache.txt"
+# Carry only applied patches, and verify their recorded bytes before packaging.
+# Shipping every experimental patch would misrepresent the selected runtime.
+test -s "$webkit/patches.sha256"
+test -s "$webkit/build-identity.txt"
+(cd "$root/dependencies/webkit/patches" && sha256sum -c "$webkit/patches.sha256")
 mkdir "$out"
 bundle=$out/wpe
 mkdir -p "$bundle/lib" "$bundle/libexec" "$bundle/fonts" "$bundle/notices" "$bundle/provenance"
@@ -48,9 +53,14 @@ install -m 644 "$root/dependencies/manifest.json" "$bundle/provenance/kobalt-dep
 grep -E '^(ENABLE_(BUBBLEWRAP_SANDBOX|C_LOOP|JIT|DFG_JIT|FTL_JIT|SAMPLING_PROFILER|WEBASSEMBLY)|CMAKE_(C|CXX)_FLAGS_RELEASE):' \
     "$webkit/build/CMakeCache.txt" >"$bundle/provenance/build-options.txt"
 install -m 644 "$root/dependencies/webkit/configure-fw4.cmake" \
+    "$root/dependencies/webkit/configure.cmake" \
     "$root/dependencies/webkit/headless-options.cmake" "$bundle/provenance/"
+install -m 644 "$webkit/patches.sha256" "$webkit/build-identity.txt" "$bundle/provenance/"
 mkdir "$bundle/provenance/patches"
-install -m 644 "$root/dependencies/webkit/patches/"*.patch "$bundle/provenance/patches/"
+while read -r digest name; do
+    case "$name" in *[!a-zA-Z0-9_.-]*|'') exit 2 ;; esac
+    install -m 644 "$root/dependencies/webkit/patches/$name" "$bundle/provenance/patches/"
+done <"$webkit/patches.sha256"
 
 notice()
 {

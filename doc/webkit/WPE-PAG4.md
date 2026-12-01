@@ -1,0 +1,169 @@
+# WebKit native pagination adoption
+
+## Scope and status
+
+PAG4 follows the approved [PAG3 recommendation](WPE-PAG3.md#pag37-architectural-recommendation)
+on `feature/webkit-pag3`, which descends from `feature/webkit-snapshot-engine`
+and contains the approved PAG3 commits through `0f9f5dbf`.
+PAG4.0 selects the dependency patches and validates their builds. It is complete
+as the first adoption increment. The user authorized
+continuing and committing validated milestones without further approval stops.
+The production retained renderer still uses its existing pagination default; promotion through the reader is PAG4.1.
+Blaze remains the default engine.
+
+The subsequent milestones integrate native reader pagination, viewport margins
+and spreads, validate regressions and device behavior, then remove the body-column
+production implementation after the regression milestone passes. Engine selection and the remaining
+appearance/reader features follow those milestones. No device deployment or
+profile mutation is needed for PAG4.0.
+
+## Selected dependency patches
+
+`dependencies/webkit/configure-native.cmake` and `configure-fw4.cmake` delegate
+to one `configure.cmake`. Both always select these pagination changes:
+
+| Patch | Production behavior |
+| --- | --- |
+| `wpe-pagination-api.patch` | Thin GLib API for existing pagination settings and the explicitly nonauthoritative cached count. |
+| `wpe-pagination-invalidation-experiment.patch` | Invalidates root fragments when pagination geometry changes. The existing filename is retained; the patch is now selected by the production recipes. |
+| `wpe-pagination-background.patch` | Omits the redundant native pagination fill only when conservative, computed paint conditions establish opaque root-canvas coverage. |
+
+The screen `@page` proof and PAG3 phase instrumentation are excluded. Asking
+the production recipe for the screen-margin proof fails before source preparation.
+The old experimental background patch remains only for reproducing PAG3; the
+production library does not read `KOBALT_WPE_SKIP_ZERO_GAP_FILL` and contains
+no PAG3 phase hooks. Upstream JSC sampling-profiler build options are unchanged;
+this milestone does not enable recording or add a profiling path.
+
+### Paint coverage guard
+
+The optimization requires all of the following at paint time:
+
+- The main frame is nontransparent, its base color is opaque, the document is
+  not printing, and root/base background painting has not been suppressed.
+- The root canvas background rectangle contains the dirty rectangle.
+- A single known outer fragment set exists and its actual gap is zero.
+- Page scale is one. The HTML renderer satisfies WebCore's existing root
+  obscuration checks, with no containment, mask, filter, backdrop filter,
+  clip path, legacy clip, reflection or blending effect.
+- The HTML background color is opaque. Both its background layers and the
+  actual canvas owner's layers use unclipped border-box, normal blending and
+  no background image.
+- The canvas background owner is the HTML renderer or the native anonymous
+  flow, whose root-canvas painting includes the opaque base color.
+
+Native pagination inserts that anonymous flow ahead of the HTML renderer.
+Requiring canvas ownership by the HTML box alone rejected every ordinary native
+paint. Source inspection and an isolated diagnostic build identify the actual
+owner; the final guard recognizes it without changing publisher DOM or styles.
+`BackgroundPainter::paintRootBoxFillLayers` uses the view's canvas rectangle;
+its base-color path paints that rectangle with `CompositeOperator::Copy`.
+The guard retains the original fill whenever coverage is not established.
+
+Transparent views, transparent/translucent HTML backgrounds and effected roots
+therefore retain the fill. Nonzero gaps and missing/multiple fragment sets also
+retain it. The patch does not implement exposed-gap painting, remove snapshot
+barriers, cache painted pixels or add an image copy. Gapped-spread optimization
+remains PAG4.3 work.
+
+## Build identity and packaging
+
+Use the existing WPE tools image pinned by digest in [FW4 source builds](WPE-M1.md#fw4-source-builds).
+Pass its identity as `KOBALT_WEBKIT_BUILD_IMAGE`; native builds use its native
+Linux compiler/dependencies and FW4 uses the prepared cross toolchain and
+GLib/text/runtime prefixes. Never compile Qt here.
+
+The output key covers the target architecture, pinned source, toolchain/prefix
+paths, image identity, CMake, compiler environment/release flags, recipe options
+and selected patch bytes. Published dependency-cache entries remain read-only.
+`patches.sha256` records only applied patches; `build-identity.txt` records the
+key and build inputs. Source preparation uses the checksum-pinned archive.
+
+Inside that image, with the checkout at `/work` and cached downloads at
+`/dependency-cache`, configure the native dependency with:
+
+```sh
+KOBALT_DEPENDENCY_CACHE=/dependency-cache cmake \
+  -DKOBALT_WEBKIT_BUILD_IMAGE="$image" \
+  -DKOBALT_WEBKIT_OUTPUT=/work/build/webkit-native \
+  -P dependencies/webkit/configure-native.cmake
+```
+
+For FW4 use the same command with `configure-fw4.cmake`, a different output,
+`KOBALT_WEBKIT_MINIMAL=ON`, and the toolchain/prefix arguments in
+[WPE-M1](WPE-M1.md#fw4-source-builds). Preserve the semicolon-separated prefix
+list as one shell argument. Build and install the printed entry:
+
+```sh
+cmake --build "$entry/build" --parallel 2
+cmake --install "$entry/build" --strip
+```
+
+`platforms/webkit/footprint/package-fw4.sh` verifies the recorded patch hashes
+before creating the output. It includes only those patches, both recipe files,
+build options and identity, ELF inventory, notices and the bundle checksum
+manifest. It no longer ships unrelated experimental patches as apparent build
+inputs. Existing entries without the new provenance must be rebuilt or have
+an independently verified incremental-build provenance record; do not manufacture
+an identity for an unrelated runtime.
+
+## PAG4.0 validation
+
+Raw outputs and build logs are in `build/pag4/pag40/`. Incremental native and
+FW4 compile/link reuse this worktree's owned SDK sources/objects. Fresh native
+and FW4 configuration separately applies the production patches to the pristine
+cached archive. Applied-source comparisons tie the reused builds to those
+selected sources. No clean compilation of every unchanged WebKit object is
+claimed. SDK and Qt libraries themselves are not sanitizer-instrumented.
+
+| Check | Evidence and result |
+| --- | --- |
+| Production recipes | Both pristine-source configurations succeed; selected patch manifests and source files match the incremental inputs. |
+| Native/FW4 build | Selected patches compile and link. Native helper-directory override is aligned with FW4. |
+| Background regression | `paint-audit/` compares the frozen PAG3 runtime and the candidate across opaque/transparent views, plain/effected roots, viewport/leaf/gap transitions and first/final spreads. Pixel, style, geometry and count parity pass. |
+| Guard activation/rejection | `guard-audit/` uses a separately instrumented diagnostic library: ordinary opaque light/dark paints take the shortcut; transparent views/backgrounds and effected roots do not. Production libraries contain no diagnostic hook. |
+| PAG3 correctness | `build/pag3/pag34/pag40-production/` matches a current-probe frozen-runtime control in `pag40-baseline/`. Publisher breaks, overflow, nested content, tables, source restoration and typography reflow retain the baseline findings, including known failures. |
+| Real client | Normal and ASan/UBSan BookClient/compositor checks pass for body, native pages and native columns, including margin placement, queries, preview and rollback. Logs are in `pag40/host*-validation.log` and `build/pag3/pag32/pag40-production*`. |
+| Native/FW4 execution | `build/pag3/pag36/pag40-sdk-{native,arm}-{single,spread}/` runs the existing 29-frame workload with the frozen renderers and selected SDK. Full frame/source records match PAG3; helpers are reaped. FW4 execution uses the copied stock loader under Cortex-A9 emulation. |
+| Packaging | `package-final/` builds the FW4 validation bundle and verifies its manifest. It records incremental-build provenance; it is not deployed. A tampered patch hash is rejected before output creation. |
+| Transport/source tests | Existing WPE peer and source-location CTest checks pass. |
+| Repository checks | Source guards, formatting, shell/JavaScript syntax and whitespace checks pass. No allowlist changes. |
+
+Reproduce the focused paint check after building `wpe-pag3-spreads`:
+
+```sh
+sh platforms/webkit/pagination/run-paint-guards.sh \
+  "$baseline_prefix" "$candidate_prefix" "$fresh_output"
+node platforms/webkit/pagination/verify-paint-guards.mjs "$fresh_output"
+```
+
+The SDK's baked helper prefix must remain available for the historical baseline;
+mount only this worktree's owned input there. The isolated diagnostic adds a
+`pag4-paint-skip <root-id>` print immediately before the guard's successful return;
+`verify-paint-guards.mjs OUT --diagnostic` also checks admitted/rejected fixture
+paths. That print is absent from the production patch and normal binaries.
+Initial overrestrictive-guard runs and failed setup/configuration attempts remain
+excluded evidence, rather than being substituted for the final cohorts.
+
+## Limits and next milestone
+
+These results establish dependency readiness, not reader feature completion.
+The matching frames do not resolve PAG3's nested-source, table, orphan,
+`vertical-lr` or authoritative-count limitations. The FW4 runtime check is
+emulated; no new physical performance or panel-refresh claim is made.
+The smoke samples are functional checks, not a new latency distribution or
+memory gate. PAG3's measured spread penalty remains the comparison baseline.
+
+Cache compatibility was reviewed. The fragment-invalidation layout change
+already has the PAG3 rendering-policy update. This milestone adds a guarded
+paint change and promotes patch selection; it changes neither parsed content
+nor saved data. The new dependency identity separates binaries. No user data
+or disposable cache is cleared.
+
+Full Blaze/application suites, Qt5/Qt6 integration, VirtualNickel and physical
+Forma acceptance belong to PAG4.4 after the actual reader path is integrated.
+PAG4.1 is next: select native page semantics through the real retained reader,
+preserve its navigation/geometry/rollback behavior, and retain body columns
+only as the temporary comparison control. Continue through the milestones under
+the user’s unattended approval, recording validation and unresolved limits at
+each completed increment.

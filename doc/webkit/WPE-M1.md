@@ -52,7 +52,8 @@ podman run --rm --userns keep-id --cpus 8 -v "$PWD:/work:rw" \
       -DKOBALT_WEBKIT_TEXT_ENTRY="$text" -DKOBALT_WEBKIT_OUTPUT_FILE="$out/runtime-entry" \
       -P dependencies/webkit/build-runtime.cmake
     runtime=$(cat "$out/runtime-entry")
-    cmake -DKOBALT_WEBKIT_TOOLCHAIN="$glib/sources/kobov4/arm-kobov4-linux-gnueabihf" \
+    cmake -DKOBALT_WEBKIT_BUILD_IMAGE="$image" \
+      -DKOBALT_WEBKIT_TOOLCHAIN="$glib/sources/kobov4/arm-kobov4-linux-gnueabihf" \
       -DKOBALT_WEBKIT_PREFIXES="$runtime/install;$text/install;$glib/install" \
       -DKOBALT_WEBKIT_OUTPUT="$out/fw4" -P dependencies/webkit/configure-fw4.cmake
   '

@@ -1,0 +1,73 @@
+--- a/Source/WebCore/rendering/RenderView.cpp
++++ b/Source/WebCore/rendering/RenderView.cpp
+@@ -337,6 +337,8 @@
+     setComputedColumnCountAndWidth(1, columnWidth);
+ }
+ 
++static bool canSkipPaginationBackground(const RenderView&, const PaintInfo&);
++
+ void RenderView::paint(PaintInfo& paintInfo, const LayoutPoint& paintOffset)
+ {
+     // If we ever require layout but receive a paint anyway, something has gone horribly wrong.
+@@ -346,7 +348,7 @@
+ 
+     // This avoids painting garbage between columns if there is a column gap.
+     Ref frameView = this->frameView();
+-    if (frameView->pagination().mode != Pagination::Mode::Unpaginated && paintInfo.shouldPaintWithinRoot(*this))
++    if (frameView->pagination().mode != Pagination::Mode::Unpaginated && paintInfo.shouldPaintWithinRoot(*this) && !canSkipPaginationBackground(*this, paintInfo))
+         paintInfo.context().fillRect(paintInfo.rect, frameView->baseBackgroundColor());
+ 
+     paintObject(paintInfo, paintOffset);
+@@ -400,6 +402,52 @@
+     if (rendererForBackground->style().backgroundLayers().usedFirst().clip() == FillBox::Text)
+         return false;
+ 
++    return true;
++}
++
++// The root canvas background covers the complete dirty rectangle in this narrow case.
++// Keep the pagination fill for gaps, transparency, clipped/effected roots and unknown geometry.
++static bool canSkipPaginationBackground(const RenderView& view, const PaintInfo& paintInfo)
++{
++    auto& frameView = view.frameView();
++    if (!frameView.frame().isMainFrame() || frameView.isTransparent() || !frameView.baseBackgroundColor().isOpaque()
++        || view.document().printing() || paintInfo.skipRootBackground() || !view.rootElementShouldPaintBaseBackground()
++        || !view.backgroundRect().contains(paintInfo.rect))
++        return false;
++
++    auto* flow = view.multiColumnFlow();
++    auto* columns = flow ? flow->firstMultiColumnSet() : nullptr;
++    if (!columns || columns != flow->lastMultiColumnSet() || columns->columnGap())
++        return false;
++
++    RefPtr page = view.document().page();
++    if (!page || page->pageScaleFactor() != 1)
++        return false;
++
++    RefPtr element = view.document().documentElement();
++    auto* root = element ? dynamicDowncast<RenderBox>(element->renderer()) : nullptr;
++    if (!root || !is<HTMLHtmlElement>(*element) || !rendererObscuresBackground(*root) || root->shouldApplyAnyContainment()
++        || root->hasMask() || root->hasFilter() || root->hasBackdropFilter() || root->hasClipPath()
++        || root->hasClip() || root->hasReflection()
++        || root->style().blendMode() != BlendMode::Normal)
++        return false;
++
++    auto& style = root->style();
++    if (!style.visitedDependentBackgroundColorApplyingColorFilter().isOpaque())
++        return false;
++    // Native pagination inserts an anonymous flow before the HTML renderer.
++    // BackgroundPainter uses that renderer, including the opaque base color,
++    // when painting the root canvas. Do not assume the HTML box owns the canvas.
++    auto* background = view.rendererForRootBackground();
++    if (!background || (background != root && background != flow))
++        return false;
++    const RenderElement* renderers[] = { root, background };
++    for (auto* renderer : renderers) {
++        for (auto& layer : renderer->style().backgroundLayers().usedValues()) {
++            if (layer.clip() != FillBox::BorderBox || layer.blendMode() != BlendMode::Normal || layer.image().tryStyleImage())
++                return false;
++        }
++    }
+     return true;
+ }
+ 
