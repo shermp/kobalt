@@ -14,6 +14,9 @@ For the WebKit reader margin check, set `KOBALT_WPE_RENDERER` to the production
 renderer launcher. `KOBALT_WEBKIT_MARGIN_CAPTURE` optionally supplies an absolute
 filename prefix for the initial, edited and dark-chrome reader captures. These are
 headless test artifacts; they do not establish physical display behavior.
+`KOBALT_WEBKIT_SPREAD_CAPTURE` similarly supplies a filename prefix for the LTR and
+RTL synthetic spread captures. Both checks require the matching production host and
+renderer wire version.
 
 ## Sensors
 

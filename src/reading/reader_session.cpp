@@ -1229,6 +1229,21 @@ QMargins webKitMargins(const QJsonObject &state)
              state.value("bottom_margin_pixels").toInt(defaultVerticalMarginPixels(horizontal)) };
 }
 
+int webKitColumns(const QJsonObject &state, QSize body)
+{
+    return state.value("two_columns_landscape").toBool() ? (body.width() > body.height() ? 2 : 1)
+                                                         : state.value("columns").toInt(1);
+}
+
+int webKitGap(const QJsonObject &state, int fontPixels, int columns)
+{
+    return columns == 2
+            ? qRound(fontPixels
+                     * state.value("column_spacing_percent").toInt(defaultColumnSpacingPercent)
+                     / 100.0)
+            : 0;
+}
+
 void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, int fontPixels,
                      int delta, const QByteArray &fingerprint)
 {
@@ -1237,6 +1252,8 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     frame.imageOrigin = page.viewport.content.topLeft();
     // WebKit's supported reading paper is opaque white until dark styling is integrated.
     frame.imagePaper = Qt::white;
+    frame.state["columns"] = page.columns;
+    frame.state["column_spacing"] = page.gap;
     frame.state["margin_pixels"] = page.viewport.content.left();
     frame.state["top_margin_pixels"] = page.viewport.content.top();
     frame.state["bottom_margin_pixels"] = page.viewport.body.height() - page.viewport.content.y()
@@ -1314,6 +1331,8 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
     const auto job = revision;
     const auto pixels = output.frame.state.value("font_pixels").toInt();
     const auto margins = webKitMargins(output.frame.state);
+    const auto columns = webKitColumns(output.frame.state, size);
+    const auto gap = webKitGap(output.frame.state, pixels, columns);
     webKitClient_ = new webkit::BookClient(renderer, std::move(output.webSource), capacity);
     const auto anchor = webKitClient_->contains(output.webStart) ? output.webStart : Location{};
     QPointer<ReaderSession> guard(this);
@@ -1343,7 +1362,7 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
                 if (auto finish = std::exchange(guard->pendingWebKitOpen_, {}))
                     finish(std::move(page));
             },
-            anchor, {}, false, margins);
+            anchor, {}, false, margins, columns, gap);
     if (progress && guard && guard->revision == job && guard->lease_ == lease
         && guard->pendingWebKitOpen_)
         progress(OpeningStage::Ready, 0);
@@ -1379,6 +1398,8 @@ void ReaderSession::dispatchWebKit()
     const auto job = revision;
     const auto pixels = desired.value("font_pixels").toInt(18);
     const auto margins = webKitMargins(desired);
+    const auto columns = webKitColumns(desired, desiredSize);
+    const auto gap = webKitGap(desired, pixels, columns);
     QPointer<ReaderSession> guard(this);
     webKitClient_->render(
             desiredSize, pixels, delta, newestLayout->load(),
@@ -1425,7 +1446,7 @@ void ReaderSession::dispatchWebKit()
                         guard->turnBoundary(direction);
                 });
             },
-            anchor, fragment, false, margins);
+            anchor, fragment, false, margins, columns, gap);
 }
 #endif
 
@@ -1687,6 +1708,14 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
                 supported[key] = pixels;
             }
         }
+        const auto columns = next.value("columns").toInt(1);
+        const auto spacing =
+                next.value("column_spacing_percent").toInt(defaultColumnSpacingPercent);
+        if (columns < 1 || columns > 2 || spacing < 100 || spacing > 300)
+            return;
+        supported["columns"] = columns;
+        supported["two_columns_landscape"] = next.value("two_columns_landscape").toBool();
+        supported["column_spacing_percent"] = spacing;
         const bool resized = size.isValid() && size != desiredSize;
         if (resized)
             desiredSize = size;
@@ -2670,7 +2699,8 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
                                                   finished(std::move(image), marked);
                                               });
                 },
-                {}, {}, true, webKitMargins(frame.state));
+                {}, {}, true, webKitMargins(frame.state), frame.state.value("columns").toInt(1),
+                frame.state.value("column_spacing").toInt());
         return;
     }
 #endif

@@ -859,6 +859,141 @@ private slots:
         QVERIFY(session->error().isEmpty());
     }
 
+    void webKitSpreads_data()
+    {
+        QTest::addColumn<bool>("rtl");
+        QTest::newRow("ltr") << false;
+        QTest::newRow("rtl") << true;
+    }
+
+    // Follows odd-leaf spreads in both directions, including queries, rollback and layout changes.
+    void webKitSpreads()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        QFETCH(bool, rtl);
+        const auto paths = testPaths();
+        auto preferences = storage::readJson(paths.preferences());
+        preferences["two_columns_landscape"] = true;
+        preferences["column_spacing_percent"] = 150;
+        QVERIFY(storage::writeJson(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        QByteArray html = "<html xmlns='http://www.w3.org/1999/xhtml' dir='"
+                + QByteArray(rtl ? "rtl" : "ltr")
+                + "'><head><style>section { height:100vh;break-before:page; }"
+                  "section:first-child { break-before:auto; } a { font-size:36px; }"
+                  "</style></head><body>";
+        for (int leaf = 0; leaf < 9; ++leaf) {
+            const auto number = QByteArray::number(leaf);
+            html += "<section><a id='leaf" + number + "' href='#leaf" + number + "'>Leaf" + number
+                    + "</a></section>";
+        }
+        files["one.xhtml"] = html + "</body></html>";
+        files["two.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                             "<a href='#second' id='second'>Nextchapter</a></body></html>";
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "spreads.epub", files));
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(books.filePath("spreads.epub"), QSize(nativeSize.height(), nativeSize.width()));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        QTRY_VERIFY(host.window()->readyForPresentation());
+        auto *session = host.session();
+        QCOMPARE(session->state().value("columns").toInt(), 2);
+        QCOMPARE(session->state().value("column_spacing").toInt(),
+                 qRound(session->fontSize() * 1.5));
+        QCOMPARE(session->pages(), 5);
+        const auto capture = qEnvironmentVariable("KOBALT_WEBKIT_SPREAD_CAPTURE");
+        if (!capture.isEmpty()) {
+            const auto *page =
+                    static_cast<ReadingPage *>(host.window()->findChild<QWidget *>("readingPage"));
+            QVERIFY(page);
+            QVERIFY(page->snapshot().save(capture + (rtl ? "-rtl.png" : "-ltr.png")));
+        }
+        QVector<Location> anchors;
+        QVector<QImage> images;
+        for (int spread = 0; spread < 5; ++spread) {
+            QCOMPARE(session->page(), spread);
+            QCOMPARE(session->pageLinks().size(), spread == 4 ? 1 : 2);
+            const auto links = session->pageLinks();
+            if (links.size() == 2) {
+                const auto first = links[0].rectangles.first().center().x();
+                const auto second = links[1].rectangles.first().center().x();
+                QVERIFY(rtl ? first > second : first < second);
+            }
+            bool queried = false;
+            WordSelection word;
+            session->wordAt(links.first().rectangles.first().center(), [&](WordSelection value) {
+                word = std::move(value);
+                queried = true;
+            });
+            QTRY_VERIFY(queried);
+            QCOMPARE(word.text, QString("Leaf%1").arg(spread * 2));
+            anchors.append(session->sourceLocation());
+            images.append(session->image().copy());
+            if (spread != 4) {
+                QVERIFY(session->turn(1));
+                QTRY_VERIFY(!session->busy());
+            }
+        }
+        bool previewed = false;
+        session->previewAdjacentPage(1, QSize(320, 240), {}, [&](QImage image, bool) {
+            QVERIFY(!image.isNull());
+            previewed = true;
+        });
+        QTRY_VERIFY(previewed);
+        QVERIFY(session->sourceLocation() == anchors.last());
+        QCOMPARE(session->image(), images.last());
+        QVERIFY(session->turn(1));
+        QTRY_VERIFY(!session->busy());
+        QCOMPARE(session->sourceLocation().href, QString("two.xhtml"));
+        QCOMPARE(session->page(), 0);
+        QCOMPARE(session->pageLinks().size(), 1);
+        QVERIFY(session->turn(-1));
+        QTRY_VERIFY(!session->busy());
+        for (int spread = 4; spread >= 0; --spread) {
+            QCOMPARE(session->page(), spread);
+            QCOMPARE(session->image(), images[spread]);
+            QVERIFY(session->sourceLocation() == anchors[spread]);
+            if (spread) {
+                QVERIFY(session->turn(-1));
+                QTRY_VERIFY(!session->busy());
+            }
+        }
+        for (int turn = 0; turn < 2; ++turn) {
+            QVERIFY(session->turn(1));
+            QTRY_VERIFY(!session->busy());
+        }
+        QVERIFY(session->sourceLocation() == anchors[2]);
+        const auto layout = session->layoutRevision();
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "column_spacing_percent", 300 } }));
+        QTRY_VERIFY(!session->busy() && session->layoutRevision() > layout);
+        QCOMPARE(session->state().value("column_spacing").toInt(), session->fontSize() * 3);
+        QVERIFY(session->sourceLocation() == anchors[2]);
+        const auto spacingLayout = session->layoutRevision();
+        host.window()->resize(nativeSize);
+        QTRY_VERIFY(host.window()->readyForPresentation()
+                    && session->layoutRevision() > spacingLayout);
+        QCOMPARE(session->state().value("columns").toInt(), 1);
+        QCOMPARE(session->state().value("column_spacing").toInt(), 0);
+        QCOMPARE(session->pages(), 9);
+        QCOMPARE(session->page(), 4);
+        QVERIFY(session->sourceLocation() == anchors[2]);
+        host.window()->resize(QSize(nativeSize.height(), nativeSize.width()));
+        QTRY_VERIFY(host.window()->readyForPresentation()
+                    && session->state().value("columns").toInt() == 2);
+        QCOMPARE(session->page(), 2);
+        QVERIFY(session->sourceLocation() == anchors[2]);
+        session->editAppearance(appearance::Patch(
+                QJsonObject{ { "two_columns_landscape", false }, { "columns", 1 } }));
+        QTRY_VERIFY(!session->busy() && session->state().value("columns").toInt() == 1);
+        QCOMPARE(session->page(), 4);
+        QVERIFY(session->sourceLocation() == anchors[2]);
+    }
+
     void developmentOptions_data()
     {
         QTest::addColumn<int>("action");

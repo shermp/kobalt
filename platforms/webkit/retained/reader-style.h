@@ -12,9 +12,10 @@ inline constexpr char readerStyle[] = R"CSS(
 #ifndef KOBALT_WPE_NATIVE_PAGINATION
                                       R"CSS(
         height: 100vh !important;
-        width: 100vw !important;
-        column-width: 100vw !important;
-        column-gap: 0 !important;
+        width: var(--reader-body-width, 100vw) !important;
+        column-width: var(--reader-column-width, 100vw) !important;
+        column-gap: var(--reader-gap, 0px) !important;
+        -webkit-column-axis: var(--reader-axis, auto) !important;
         column-fill: auto !important;
 )CSS"
 #endif

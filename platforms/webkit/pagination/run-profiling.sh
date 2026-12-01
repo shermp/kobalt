@@ -8,6 +8,8 @@ out="$root/${PAG3_PROFILE_STAGE:-pag35}/$label"
 [[ ${PAG3_PROFILE_STAGE:-pag35} =~ ^pag3[56]$ ]]
 skipDefault=${KOBALT_WPE_SKIP_ZERO_GAP_FILL:-}
 [[ ! -e "$out" ]]
+probe=${PAG3_PROFILE_PROBE:-$root/native-control/wpe-footprint-probe}
+[[ -x "$probe" ]]
 mkdir -p "$out"
 exec 9>"$root/benchmark.lock"
 flock -n 9
@@ -47,7 +49,7 @@ run() {
     if [[ ${PAG3_PROFILE_SCENARIO:-cold} == preview ]]; then
         arguments=(long); export KOBALT_WPE_PROBE_FLOW=1
     fi
-    timeout 120 "$root/native-control/wpe-footprint-probe" "$renderer" "${arguments[@]}" \
+    timeout 120 "$probe" "$renderer" "${arguments[@]}" \
         9>&- >"$caseDir/log" 2>"$caseDir/pipe" || status=$?
     wait "$collector"
     unlink "$caseDir/pipe"

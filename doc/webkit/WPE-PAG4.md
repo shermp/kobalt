@@ -5,8 +5,9 @@
 PAG4 follows the approved [PAG3 recommendation](WPE-PAG3.md#pag37-architectural-recommendation)
 on `feature/webkit-pag3`, which descends from `feature/webkit-snapshot-engine`
 and contains the approved PAG3 commits through `0f9f5dbf`.
-PAG4.0 is committed as `34526901` and PAG4.1 as `4b4cb92e`. PAG4.2 integrates
-viewport-managed margins into the actual reader. The user authorized
+PAG4.0 is committed as `34526901`, PAG4.1 as `4b4cb92e` and PAG4.2 as `44654f02`.
+PAG4.3 promotes spread geometry into the reader request and validates single-page
+and automatic landscape layouts. The user authorized
 continuing and committing validated milestones without further approval stops.
 The production retained renderer now defaults to native page semantics.
 Blaze remains the default engine.
@@ -235,6 +236,87 @@ Cache compatibility was reviewed: this change uses the existing saved settings a
 viewport/layout identity. It changes neither parsed content nor saved-data formats.
 No cache policy bump or user-data invalidation is needed.
 
+## PAG4.3 production spreads
+
+The render request now carries one or two leaves and a bounded pixel gap. The internal
+socket wire version is 2; host, probe and renderer binaries must be built together.
+Malformed leaf counts, impossible content widths and noncanonical single-page gaps
+are rejected before a WebView is touched. Saved reading formats are unchanged.
+
+The reader uses the existing `columns`, `two_columns_landscape` and
+`column_spacing_percent` settings. Automatic selection uses the full reading body's
+orientation. The spacing remains a percentage of the current reading font size,
+matching the existing setting's units. Actual leaf count and gap belong to the confirmed
+frame. Preview requests use those confirmed values, and retained layout comparison
+includes both fields. Changes reflow around the current source anchor.
+
+Production renderers ignore the old `KOBALT_WPE_SPREAD_PAGES` and
+`KOBALT_WPE_SPREAD_GAP` overrides. Explicit pagination diagnostic builds retain them
+for historical PAG3 reproduction. The temporary body control uses its existing body
+style with layout variables; its extra prototype stylesheet has been removed.
+Each spine item starts a new spread, with the final unpaired leaf kept empty.
+Continuous cross-spine pairing and an optional internal-chapter alignment override
+are not implemented by the single-spine retained model. The native publisher break
+behavior, including PAG3's consecutive-break limitation, remains in effect.
+
+The actual reader regression passes for LTR and RTL, including odd final spreads,
+word queries in both leaves, forward/back return, chapter crossings, preview rollback,
+gap changes, real window rotation and a manual single-page override. It preserves a
+middle source position through those layout changes. The same checks pass with the
+body control and with the repository's ASan/UBSan checks. Native and FW4 retained
+fixtures pass, including wire-boundary rejection checks; FW4 runs under the copied
+stock loader and Cortex-A9 emulation. The existing plain and real-WebKit Qt6 frame-pool
+stress checks pass with wire version 2, including leases, cancellation, crash recovery
+and pool retirement. Standard and Zen reading-menu checks also pass. Qt5.2 syntax
+and source guards pass. The shared
+Blaze quick-suite and screen-comparison results from PAG4.2 are reused: this increment
+changes only WebKit behavior. Raw evidence is in `build/pag4/pag43/`.
+
+### Gapped background investigation
+
+The selected SDK's `RenderView::paint` explicitly supplies the background between
+fragmented columns. `RenderMultiColumnSet::collectLayerFragments` intersects each
+flow-thread portion with an overflow clip, then applies progression, block-flip and
+writing-mode transformations. `columnRectAt` alone is not the physical paint coverage
+in the root view. Subtracting a viewport-level gap from the full fill would therefore
+need an additional, proven mapping of covered root-background fragments and dirty
+regions, including RTL, vertical writing and incomplete final spreads.
+
+No gap-only patch is promoted without that coverage proof. The existing opaque
+zero-gap guard remains unchanged, including for two-leaf layouts without a gap.
+Nonzero gaps retain the original full fill. This leaves the known performance limit
+explicit while allowing production single-page and spread integration to proceed.
+
+### Performance comparison
+
+The retained workload uses frozen, matching `-O2` native/control/probe binaries and
+the normal PAG4.0 SDK, with instrumentation disabled. It runs under the existing
+cross-worktree performance lock on CPUs `0-3`, with three trials and alternating
+variant order. Complete frame/source records are deterministic within each variant;
+long-flow records also match between native and control. Alice retains its expected
+native publisher-break differences. These are native Linux submission-to-frame
+measurements, not physical Forma or optical panel latency.
+
+| Fixture and layout | Body turn median / p95 | Native turn median / p95 | Native median ratio |
+| --- | ---: | ---: | ---: |
+| Long flow, single | 23.817 / 34.147 ms | 23.685 / 35.279 ms | 0.994 |
+| Long flow, spread | 22.292 / 33.419 ms | 23.916 / 34.719 ms | 1.073 |
+| Alice, single | 24.068 / 33.027 ms | 23.890 / 31.377 ms | 0.993 |
+| Alice, spread | 24.588 / 32.604 ms | 25.474 / 31.828 ms | 1.036 |
+
+PAG3's larger physical Forma spread penalty remains unresolved by this Linux result.
+PAG4.4 must measure the production reader on hardware before drawing that conclusion.
+Raw cohorts are `build/pag3/pag36/pag43-{single,spread}-trial{1,2,3}/`; the combined
+summary and binary hashes are in `build/pag4/pag43/`.
+
+`profile.cmake` now forwards `PAG3_PROFILE_PROBE` so the caller selects a probe that
+matches its renderer's wire version. The default historical probe path remains
+available. The probe accepts `KOBALT_WPE_PROBE_COLUMNS=1|2|auto` and
+`KOBALT_WPE_PROBE_GAP` in pixels. The portable performance runner supplies those
+host-side values alongside its historical overrides. Summarize a production/control
+cohort with `summarize-performance.mjs DIR --variants=control,pages`; the default
+still requires every historical variant and fails on an incomplete cohort.
+
 ## Limits and next milestone
 
 These results establish dependency readiness, not reader feature completion.
@@ -252,7 +334,7 @@ or disposable cache is cleared.
 
 Full Blaze/application suites, Qt5/Qt6 integration, VirtualNickel and physical
 Forma acceptance belong to PAG4.4 after the actual reader path is integrated.
-PAG4.3 follows with production spread selection, configurable gaps and measurement
-of the remaining gapped-spread overhead. Continue through the milestones under
+PAG4.4 follows with full regression, Qt5/Qt6, VirtualNickel and physical Forma
+validation, including a production-reader performance comparison. Continue through the milestones under
 the user’s unattended approval, recording validation and unresolved limits at
 each completed increment.

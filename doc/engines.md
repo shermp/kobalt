@@ -22,7 +22,7 @@ Blaze is the default. To select the experimental WPE renderer on Linux desktop, 
 
 The retained renderer uses native page pagination, including publisher page breaks and `(overflow-block: paged)`. The selected SDK patches and known count, fragmentation and writing-mode limits are documented in [native pagination adoption](webkit/WPE-PAG4.md).
 
-WebKit keeps one WebView, follows the shared reader's display refresh and damage rules, and uses shared bookmark, annotation and selection presentation. The reading menu exposes font size, contents, search and marks in Standard and Zen. Hold a word in ordinary reading to look it up in the dictionary. The reader can preview an adjacent page and return to the confirmed frame.
+WebKit keeps one WebView, follows the shared reader's display refresh and damage rules, and uses shared bookmark, annotation and selection presentation. The reading menu exposes font size, contents, search and marks in Standard and Zen. Hold a word in ordinary reading to look it up in the dictionary. The reader can preview an adjacent page and return to the confirmed frame. Viewport margins and single/spread requests use the shared geometry, source position and font-relative spacing settings. The shared layout controls remain gated until appearance integration; each spine item begins a new spread.
 
 | Upstream behavior | WebKit integration |
 | --- | --- |

@@ -385,7 +385,7 @@ void BookClient::searchText(const QString &query, SearchCursor cursor, SearchSco
 
 void BookClient::render(QSize size, int fontPixels, int direction, quint64 layout, Completion done,
                         const Location &target, const QString &fragment, bool preview,
-                        QMargins margins)
+                        QMargins margins, int columns, int gap)
 {
     if (!failed_ && !closing_ && complete_ && candidate_.preview) {
         if (!preview)
@@ -393,9 +393,9 @@ void BookClient::render(QSize size, int fontPixels, int direction, quint64 layou
         if (!preview || !queuedRender_) {
             auto &queued = preview ? queuedPreview_ : queuedRender_;
             queued = [this, size, fontPixels, direction, layout, done, target, fragment, preview,
-                      margins] {
+                      margins, columns, gap] {
                 render(size, fontPixels, direction, layout, done, target, fragment, preview,
-                       margins);
+                       margins, columns, gap);
             };
         }
         return;
@@ -409,12 +409,19 @@ void BookClient::render(QSize size, int fontPixels, int direction, quint64 layou
         done(errorPage(QStringLiteral("Invalid WebKit content margins")));
         return;
     }
+    if (columns < 1 || columns > 2 || gap < 0 || gap > 512 || (columns == 1 && gap)
+        || gap >= viewport.content.width() || viewport.content.width() - gap < columns) {
+        done(errorPage(QStringLiteral("Invalid WebKit spread geometry")));
+        return;
+    }
     candidateViewport_ = viewport;
     size_ = viewport.content.size();
     fontPixels_ = fontPixels;
     layout_ = layout;
     index_ = displayed_.spineIndex;
     candidate_ = {};
+    candidate_.columns = unsigned(columns);
+    candidate_.gap = unsigned(gap);
     candidate_.preview = preview;
     if (target.valid()) {
         index_ = source_.spine.indexOf(target.href);
@@ -633,6 +640,8 @@ bool BookClient::handle(const spike::Message &message)
         return false;
     Page page;
     page.viewport = candidateViewport_;
+    page.columns = int(candidate_.columns);
+    page.gap = int(candidate_.gap);
     page.revision = packet.revision;
     page.image = pool_->publish(candidate_.frame, message.payload.substr(0, 36));
     if (page.image.isNull())

@@ -43,6 +43,7 @@ struct Page
     spike::Revision revision;
     Restoration restoration = Restoration::Unresolved;
     int spineIndex = 0;
+    int columns = 1, gap = 0;
     qint64 rendererPid = 0;
     quint64 requestId = 0;
     bool before = false, after = false, boundary = false;
@@ -59,7 +60,7 @@ public:
     ~BookClient() override;
     void render(QSize size, int fontPixels, int direction, quint64 layout, Completion,
                 const Location &target = {}, const QString &fragment = {}, bool preview = false,
-                QMargins margins = {});
+                QMargins margins = {}, int columns = 1, int gap = 0);
 
     void cancelPreview() { queuedPreview_ = {}; }
 

@@ -55,7 +55,7 @@ struct BookPage
 {
     FrameSpec frame;
     Revision revision;
-    uint32_t column = 0, fontPixels = 18;
+    uint32_t column = 0, fontPixels = 18, columns = 1, gap = 0;
     std::string uri, href, fragment;
     bool restore = false, preview = false;
     BookAnchor anchor;
@@ -65,6 +65,8 @@ struct BookPage
         auto data = frame.encode() + revision.encode();
         put(data, column, 4);
         put(data, fontPixels, 4);
+        put(data, columns, 1);
+        put(data, gap, 2);
         put(data, uri.size(), 2);
         put(data, href.size(), 2);
         put(data, fragment.size(), 2);
@@ -79,22 +81,25 @@ struct BookPage
 
     bool decode(const std::string &data)
     {
-        constexpr unsigned header = 63;
+        constexpr unsigned header = 66;
         if (data.size() < header || !FrameSpec::decode(data, frame) || frame.color)
             return false;
         const auto *p = data.data();
         revision = Revision::decode(p + 24);
         column = uint32_t(read(p + 48, 4));
         fontPixels = uint32_t(read(p + 52, 4));
-        const auto uriSize = read(p + 56, 2), hrefSize = read(p + 58, 2);
-        const auto fragmentSize = read(p + 60, 2);
-        const auto flag = read(p + 62, 1);
+        columns = uint32_t(read(p + 56, 1));
+        gap = uint32_t(read(p + 57, 2));
+        const auto uriSize = read(p + 59, 2), hrefSize = read(p + 61, 2);
+        const auto fragmentSize = read(p + 63, 2);
+        const auto flag = read(p + 65, 1);
         const auto end = header + uriSize + hrefSize + fragmentSize;
         if (!revision.document || !revision.layout || !revision.frame || fontPixels < 8
-            || fontPixels > 96 || (column > 65535 && column != lastColumn) || !uriSize
-            || uriSize > maxBookHref || !hrefSize || hrefSize > maxBookHref
-            || fragmentSize > maxFragmentBytes || flag > 3 || ((flag & 1) && fragmentSize)
-            || end > data.size())
+            || fontPixels > 96 || columns < 1 || columns > 2 || gap > 512 || (columns == 1 && gap)
+            || gap >= frame.width || frame.width - gap < columns
+            || (column > 65535 && column != lastColumn) || !uriSize || uriSize > maxBookHref
+            || !hrefSize || hrefSize > maxBookHref || fragmentSize > maxFragmentBytes || flag > 3
+            || ((flag & 1) && fragmentSize) || end > data.size())
             return false;
         uri = data.substr(header, uriSize);
         href = data.substr(header + uriSize, hrefSize);

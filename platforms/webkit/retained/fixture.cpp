@@ -1,4 +1,5 @@
 #include "view.h"
+#include "../socket-spike/book-wire.h"
 
 #include <array>
 #include <cstring>
@@ -537,5 +538,33 @@ int main(int argc, char **argv)
         g_printerr("usage: %s AUTHORIZED_FIXTURE_DIRECTORY\n", argv[0]);
         return 2;
     }
+    // Reject malformed spread geometry at the wire boundary before touching a WebView.
+    spike::BookPage request, decoded;
+    request.frame = { 1, 0, 640, 480, 0 };
+    request.revision = { 1, 1, 1 };
+    request.uri = "kobalt-epub://book-wire/one.xhtml";
+    request.href = "one.xhtml";
+    request.columns = 2;
+    request.gap = 32;
+    const auto valid = request.encode();
+    g_assert_true(decoded.decode(valid));
+    g_assert_cmpuint(decoded.columns, ==, 2);
+    g_assert_cmpuint(decoded.gap, ==, 32);
+    for (const auto columns : { 0, 3 }) {
+        auto bytes = valid;
+        bytes[56] = char(columns);
+        g_assert_false(decoded.decode(bytes));
+    }
+    auto bytes = valid;
+    bytes[56] = 1; // Single pages cannot carry an exposed inter-page gap.
+    g_assert_false(decoded.decode(bytes));
+    bytes = valid;
+    bytes[57] = 1;
+    bytes[58] = 2; // 513px exceeds the protocol limit.
+    g_assert_false(decoded.decode(bytes));
+    g_assert_false(decoded.decode(valid.substr(0, 65)));
+    request.columns = 1;
+    request.gap = 0;
+    g_assert_true(decoded.decode(request.encode()));
     return Fixture(argv[1]).run();
 }

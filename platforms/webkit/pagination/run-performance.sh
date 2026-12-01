@@ -25,6 +25,9 @@ run() {
     chmod 700 "$scratch"
     export XDG_RUNTIME_DIR="$scratch" XDG_CACHE_HOME="$scratch/cache"
     export XDG_DATA_HOME="$scratch/data" XDG_CONFIG_HOME="$scratch/config"
+    # The probe owns spread geometry in the production wire; keep the old override
+    # for historical PAG3 payloads whose probe/renderer pair predates that wire.
+    export KOBALT_WPE_PROBE_COLUMNS=auto KOBALT_WPE_PROBE_GAP=24
     export KOBALT_WPE_SPREAD_PAGES=auto KOBALT_WPE_PROBE_LANDSCAPE=0
     if [ "$layout" = spread ]; then export KOBALT_WPE_SPREAD_PAGES=auto KOBALT_WPE_PROBE_LANDSCAPE=1; fi
     export KOBALT_WPE_PAGINATION_COLUMNS=0

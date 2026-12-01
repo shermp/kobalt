@@ -20,6 +20,13 @@ are composed on the worker; reading does not allocate an intermediate full-body 
 WebKit currently renders white paper, including under dark reader chrome. Dark reading
 styles and the shared layout controls remain separate appearance-integration work.
 
+WebKit also accepts the existing single-page and landscape spread settings. A spread
+advances both leaves together. Its gap follows the existing font-relative column
+spacing; outer margins apply to the whole spread. RTL places the first leaf on the
+right. Each spine item begins a new spread and an unpaired final leaf stays empty.
+Continuous pairing across spine items and optional internal chapter alignment remain
+unsupported. Source positions survive gap changes and single/spread transitions.
+
 ## Viewport transitions
 
 - Rotation, desktop preset changes and window resizing immediately replace the page text with grey placeholder blocks at half the current font height.

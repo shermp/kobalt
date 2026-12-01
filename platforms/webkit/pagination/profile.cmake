@@ -31,9 +31,10 @@ else()
         -v "${root}/build/pag3/runtime/native/install:/dependency-cache/webkit-m0-native-b0ff50682b8215ee178a74943bdaf2648bdd9bd85d646406ee712343fb6b83ec/install:ro"
         -v /usr/bin/qemu-arm:/opt/pag3-qemu:ro -e PAG3_QEMU=/opt/pag3-qemu
         -e "KOBALT_PERF_CPUS=${cpus}" -e PAG3_PROFILE_FIXTURES -e PAG3_PROFILE_TRIALS
-        -e PAG3_PROFILE_MODES -e PAG3_PROFILE_VARIANTS -e PAG3_PROFILE_SCENARIO
+        -e PAG3_PROFILE_MODES -e PAG3_PROFILE_VARIANTS -e PAG3_PROFILE_SCENARIO -e PAG3_PROFILE_PROBE
         -e KOBALT_WPE_PROBE_TRANSITIONS -e PAG3_RENDERER_ROOT -e FONTCONFIG_FILE -e PAG3_PROFILE_NATIVE_PREFIX -e PAG3_PROFILE_STAGE -e PAG3_PROFILE_FIXTURE_ROOT
         -e KOBALT_WPE_SPREAD_PAGES -e KOBALT_WPE_SPREAD_GAP
+        -e KOBALT_WPE_PROBE_COLUMNS -e KOBALT_WPE_PROBE_GAP
         -e KOBALT_WPE_PROBE_LANDSCAPE -e KOBALT_WPE_PROBE_LAYOUT_SEQUENCE -e PAG3_ARM_BUNDLE -e KOBALT_WPE_SKIP_ZERO_GAP_FILL -w /work 662599b1c68c
         taskset -c "${cpus}" bash platforms/webkit/pagination/run-profiling.sh "${LABEL}" "${ARCH}"
         WORKING_DIRECTORY "${root}" RESULT_VARIABLE status)

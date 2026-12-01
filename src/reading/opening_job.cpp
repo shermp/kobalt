@@ -466,6 +466,9 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             for (const auto *key : appearance::marginKeys)
                 if (job.saved.contains(key))
                     output.frame.state[key] = job.saved.value(key);
+            for (const auto *key : { "columns", "two_columns_landscape", "column_spacing_percent" })
+                if (job.saved.contains(key))
+                    output.frame.state[key] = job.saved.value(key);
             output.frame.title = source.resources->title();
             if (output.frame.title.isEmpty())
                 output.frame.title = QFileInfo(job.path).completeBaseName();

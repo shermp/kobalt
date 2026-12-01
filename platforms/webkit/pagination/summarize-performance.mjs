@@ -5,6 +5,12 @@ import {join} from 'node:path';
 const root = process.argv[2];
 const transitions = process.argv[3] === '--transitions';
 assert(root, 'Pass a completed cohort');
+const variantOption = process.argv.slice(3).find(arg => arg.startsWith('--variants='));
+const variants = variantOption ? variantOption.slice('--variants='.length).split(',')
+                               : [ 'control', 'pages', 'columns', 'optimized' ];
+assert(variants.length && new Set(variants).size === variants.length &&
+           variants.every(v => ['control', 'pages', 'columns', 'optimized'].includes(v)),
+       'Pass distinct known variants');
 const fields = line =>
     Object.fromEntries(line.trim().split(/\s+/).slice(1).filter(x => x.includes('=')).map(x => {
         const i = x.indexOf('=');
@@ -23,6 +29,8 @@ for (const name of readdirSync(root)) {
     if (!match)
         continue;
     const [, fixture, variant, trial, suffix] = match, dir = join(root, name);
+    if (!variants.includes(variant))
+        continue;
     const layout = suffix === 'off' ? root.match(/(single|spread)$/)?.[1] : suffix;
     assert(layout, 'Cohort name must end in single or spread');
     const item = fixture + '|' + layout;
@@ -97,7 +105,7 @@ for (const name of readdirSync(root)) {
 }
 assert(groups.size, 'No complete cases');
 for (const [item, cases] of inventory) {
-    for (const variant of ['control', 'pages', 'columns', 'optimized'])
+    for (const variant of variants)
         for (const trial of ['1', '2', '3'])
             assert(cases.has(variant + '|' + trial),
                    item + ': missing ' + variant + ' trial ' + trial);
@@ -110,15 +118,17 @@ for (const [key, pages] of signatures) {
     if (!key.includes('|pages|'))
         continue;
     const optimized = signatures.get(key.replace('|pages|', '|optimized|'));
-    assert(optimized, key + ': missing optimized peer');
-    assert.deepEqual(pages, optimized, key + ': optimized pixels/source changed');
+    if (variants.includes('optimized')) {
+        assert(optimized, key + ': missing optimized peer');
+        assert.deepEqual(pages, optimized, key + ': optimized pixels/source changed');
+    }
     const body = signatures.get(key.replace('|pages|', '|control|'));
     const columns = signatures.get(key.replace('|pages|', '|columns|'));
     parity.push({
         fixture : key,
-        optimizedMatches : true,
+        optimizedMatches : optimized ? JSON.stringify(pages) === JSON.stringify(optimized) : null,
         bodyMatches : JSON.stringify(body) === JSON.stringify(pages),
-        columnsMatch : JSON.stringify(columns) === JSON.stringify(pages)
+        columnsMatch : columns ? JSON.stringify(columns) === JSON.stringify(pages) : null
     });
 }
 const rows = [];
@@ -150,4 +160,4 @@ writeFileSync(join(root, 'summary.tsv'),
                                     .join('\t'))
                       .join('\n') +
                   '\n');
-console.log(`${root}: completed, deterministic trials and optimized pixel/source parity verified`);
+console.log(`${root}: completed, selected trials and deterministic pixels/source verified`);

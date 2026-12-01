@@ -12,7 +12,8 @@ namespace retained {
 namespace {
 bool sameLayout(const Page &a, const Page &b)
 {
-    return a.uri == b.uri && a.width == b.width && a.height == b.height && a.fontSize == b.fontSize;
+    return a.uri == b.uri && a.width == b.width && a.height == b.height && a.fontSize == b.fontSize
+            && a.columns == b.columns && a.gap == b.gap;
 }
 
 bool coldBatchEnabled(const char *name)
@@ -93,12 +94,12 @@ constexpr char layoutScript[] = R"JS(
 )JS"
 #ifndef KOBALT_WPE_NATIVE_PAGINATION
                                 R"JS(
-            if (spreadExperiment) {
+            {
                 const vertical = getComputedStyle(root).writingMode.startsWith('vertical');
-                root.style.setProperty('--pag3-body-width', vertical ? leafLength + 'px' : '100vw');
-                root.style.setProperty('--pag3-column-width', vertical ? '100vh' : leafLength + 'px');
-                root.style.setProperty('--pag3-gap', pageGap + 'px');
-                root.style.setProperty('--pag3-axis', vertical ? 'horizontal' : 'auto');
+                root.style.setProperty('--reader-body-width', vertical ? leafLength + 'px' : '100vw');
+                root.style.setProperty('--reader-column-width', vertical ? '100vh' : leafLength + 'px');
+                root.style.setProperty('--reader-gap', pageGap + 'px');
+                root.style.setProperty('--reader-axis', vertical ? 'horizontal' : 'auto');
             }
 )JS"
 #endif
@@ -116,7 +117,7 @@ constexpr char layoutScript[] = R"JS(
 #else
                                 R"JS(
             const style = getComputedStyle(root);
-            rtl = spreadExperiment && style.writingMode !== 'horizontal-tb'
+            rtl = pageColumns === 2 && style.writingMode !== 'horizontal-tb'
                 ? style.writingMode === 'vertical-rl' || style.writingMode === 'sideways-rl'
                 : style.direction === 'rtl';
 )JS"
@@ -467,17 +468,6 @@ View::View(WebKitWebContext *context, const char *style, bool fixtureFont,
                                                         nullptr, nullptr);
     webkit_user_content_manager_add_style_sheet(content, sheet);
     webkit_user_style_sheet_unref(sheet);
-#ifndef KOBALT_WPE_NATIVE_PAGINATION
-    if (spreadExperiment()) {
-        constexpr char spreadStyle[] =
-                "body { width:var(--pag3-body-width,100vw) !important; column-width:var(--pag3-column-width,100vw) !important; column-gap:var(--pag3-gap,0px) !important; -webkit-column-axis:var(--pag3-axis,auto) !important; }";
-        auto *spreadSheet = webkit_user_style_sheet_new_for_world(
-                spreadStyle, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_STYLE_LEVEL_USER,
-                world, nullptr, nullptr);
-        webkit_user_content_manager_add_style_sheet(content, spreadSheet);
-        webkit_user_style_sheet_unref(spreadSheet);
-    }
-#endif
 
 #ifdef KOBALT_RELATED_VIEW_PROBE
     if (related) {
@@ -748,9 +738,24 @@ void View::prepare(Page page, GCancellable *cancel, std::function<void(const cha
 
 void View::show(Page page, GCancellable *cancel, Completion done, bool preview)
 {
+#ifdef KOBALT_WPE_PAGINATION_CONTROLS
+    // Historical PAG3 controls are admitted only by explicit diagnostic builds.
+    const auto *mode = g_getenv("KOBALT_WPE_SPREAD_PAGES");
+    if (mode) {
+        page.columns =
+                !g_strcmp0(mode, "2") || (!g_strcmp0(mode, "auto") && page.width > page.height) ? 2
+                                                                                                : 1;
+        const auto *gap = g_getenv("KOBALT_WPE_SPREAD_GAP");
+        const auto value = gap ? g_ascii_strtoull(gap, nullptr, 10) : 24;
+        page.gap = page.columns == 2 ? unsigned(value <= 512 ? value : 24) : 0;
+    }
+#endif
+
     if (!healthy || completion || page.uri.compare(0, 19, "kobalt-epub://book-") != 0 || !page.width
         || !page.height || page.width > 2048 || page.height > 2048 || page.fontSize < 8
-        || page.fontSize > 96 || (preview && !confirmed)) {
+        || page.fontSize > 96 || page.columns < 1 || page.columns > 2 || page.gap > 512
+        || (page.columns == 1 && page.gap) || page.gap >= page.width
+        || page.width - page.gap < page.columns || (preview && !confirmed)) {
         needsFullLayout = true;
         done(nullptr, "Invalid retained view request");
         return;
@@ -766,8 +771,7 @@ void View::show(Page page, GCancellable *cancel, Completion done, bool preview)
         return;
     }
     if (!page.location && page.fragment.empty() && confirmed && page.uri == current.uri
-        && (page.width != current.width || page.height != current.height
-            || page.fontSize != current.fontSize))
+        && !sameLayout(page, current))
         page.location = confirmed->anchor;
     if (timing) {
         if (preview)
@@ -776,8 +780,7 @@ void View::show(Page page, GCancellable *cancel, Completion done, bool preview)
             timing->operation = "open";
         else if (current.uri != page.uri)
             timing->operation = "crossing";
-        else if (current.width != page.width || current.height != page.height
-                 || current.fontSize != page.fontSize)
+        else if (!sameLayout(current, page))
             timing->operation = "reflow";
         else
             timing->operation = page.location || !page.fragment.empty() ? "relocate" : "turn";
@@ -854,7 +857,7 @@ void View::apply(unsigned previewColumns)
         wpe_toplevel_resize(toplevel, candidate.width, candidate.height);
     const unsigned count = spreadColumns(), gap = spreadGap();
     if (gap >= candidate.width || candidate.width - gap < count)
-        return failed("Invalid experimental spread gap");
+        return failed("Invalid spread gap");
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
     retriedDirection = false;
     configurePagination();
@@ -883,8 +886,6 @@ void View::layout(unsigned previewColumns, bool freshDocument)
     g_variant_builder_add(&args, "{sv}", "height", g_variant_new_uint32(candidate.height));
     g_variant_builder_add(&args, "{sv}", "pageColumns", g_variant_new_uint32(spreadColumns()));
     g_variant_builder_add(&args, "{sv}", "pageGap", g_variant_new_uint32(spreadGap()));
-    g_variant_builder_add(&args, "{sv}", "spreadExperiment",
-                          g_variant_new_uint32(spreadExperiment()));
     const bool reuse = previewColumns
             || (confirmed && !needsFullLayout && !restoring && !previewing
                 && sameLayout(current, candidate) && !candidate.location

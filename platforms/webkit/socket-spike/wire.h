@@ -8,7 +8,7 @@ namespace spike {
 constexpr unsigned headerSize = 20;
 constexpr unsigned maxPayload = 4096;
 constexpr uint32_t magic = 0x53455057; // WPES, on the wire
-constexpr uint16_t version = 1;
+constexpr uint16_t version = 2;
 
 enum Type : uint16_t {
     Hello = 1,
