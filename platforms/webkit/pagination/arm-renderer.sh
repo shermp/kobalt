@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../../build/pag3" && pwd)
-bundle="$root/runtime/arm-bundle"
+bundle="${PAG3_ARM_BUNDLE:-$root/runtime/arm-bundle}"
 variant=${KOBALT_PAG3_VARIANT:?Pass control or native}
 case "$variant" in control|native) ;; *) exit 2 ;; esac
 export WEBKIT_EXEC_PATH="$bundle/libexec"

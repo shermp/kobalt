@@ -61,6 +61,7 @@ void submit(Run &state)
     number("control", state.control);
     number("automatic", c.automatic);
     number("reattach", g_getenv("PAG3_SPREAD_REATTACH") != nullptr);
+    number("captureFinal", g_getenv("PAG3_SPREAD_CAPTURE_FINAL") != nullptr);
     g_variant_builder_add(&builder, "{sv}", "direction",
                           g_variant_new_string(state.direction.c_str()));
     g_variant_builder_add(&builder, "{sv}", "fixture", g_variant_new_string(state.fixture.c_str()));

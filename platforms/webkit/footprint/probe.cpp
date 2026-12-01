@@ -434,7 +434,7 @@ private:
             book += "<link rel='stylesheet' href='styles.css'/>";
         book += "</head><body>";
         for (int chapter = 0; chapter < 3; ++chapter) {
-            if (chapter)
+            if (chapter && !std::getenv("KOBALT_WPE_PROBE_FLOW"))
                 book += "<div style='break-before:column'>";
             else
                 book += "<div>";

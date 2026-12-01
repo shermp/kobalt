@@ -1,0 +1,863 @@
+--- a/Source/WTF/wtf/CMakeLists.txt
++++ b/Source/WTF/wtf/CMakeLists.txt
+@@ -200,6 +200,7 @@
+     MetaAllocator.h
+     MetaAllocatorHandle.h
+     MmapSpan.h
++    KobaltPhaseTrace.h
+     MonotonicTime.h
+     module.modulemap
+     NakedPtr.h
+--- /dev/null
++++ b/Source/WTF/wtf/KobaltPhaseTrace.h
+@@ -0,0 +1,245 @@
++// SPDX-License-Identifier: BSD-2-Clause
++#pragma once
++
++#include <array>
++#include <atomic>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/syscall.h>
++#include <time.h>
++#include <unistd.h>
++
++namespace WTF::KobaltPhase {
++
++enum class Kind : uint64_t {
++    ProcessReady = 1,
++    NavigationStart,
++    SchemeRequest,
++    SchemeResponse,
++    SchemeData,
++    SchemeComplete,
++    LoadCommitted,
++    LoadFinished,
++    XHTMLInput,
++    DOMContentLoaded,
++    DocumentClose,
++    CSSParse,
++    StyleResolve,
++    RenderTreeCommit,
++    FrameLayout,
++    FullLayout,
++    SubtreeLayout,
++    FullLayoutScheduled,
++    SubtreeLayoutScheduled,
++    MulticolLayout,
++    ColumnHeight,
++    PaginationRelayout,
++    ImageDecode,
++    RenderingUpdate,
++    Snapshot,
++    SnapshotPaint,
++    LayoutDependencyRetry,
++    IntermediatePaint,
++    ColumnOverflow,
++    MediaQueries = 30,
++    PageStyle,
++    PaginationSet,
++    InlineLayout = 40,
++    LinePagination,
++    WidowRestart,
++    TextWidth,
++    FontSelection,
++    HarfBuzz,
++};
++
++struct Record {
++    uint64_t kind;
++    uint64_t navigation;
++    uint64_t thread;
++    uint64_t depth;
++    uint64_t start;
++    uint64_t end;
++    uint64_t cpu;
++    uint64_t value;
++};
++static_assert(sizeof(Record) == 64);
++
++constexpr uint32_t capacity = 8192;
++struct Buffer {
++    std::array<Record, capacity> records;
++};
++
++inline std::atomic<Buffer*> buffer;
++inline std::atomic<uint32_t> nextRecord;
++inline std::atomic<uint32_t> navigation;
++inline thread_local uint32_t depth;
++// Written once before publishing the buffer.
++inline bool detailEnabled;
++
++inline uint64_t micros(clockid_t clock)
++{
++    timespec now;
++    if (clock_gettime(clock, &now))
++        return 0;
++    return uint64_t(now.tv_sec) * 1000000 + now.tv_nsec / 1000;
++}
++
++inline void write(Kind kind, uint32_t document, uint32_t nesting, uint64_t start, uint64_t end, uint64_t cpu, uint64_t value)
++{
++    auto* output = buffer.load(std::memory_order_acquire);
++    if (!output)
++        return;
++    auto index = nextRecord.fetch_add(1, std::memory_order_relaxed);
++    if (index >= capacity)
++        return;
++    static thread_local const auto thread = uint64_t(syscall(SYS_gettid));
++    output->records[index] = { static_cast<uint64_t>(kind), document, thread, nesting, start, end, cpu, value };
++}
++
++inline void mark(Kind kind, uint64_t value = 0)
++{
++    if (!buffer.load(std::memory_order_relaxed))
++        return;
++    auto now = micros(CLOCK_MONOTONIC);
++    write(kind, navigation.load(std::memory_order_relaxed), depth, now, now, 0, value);
++}
++
++inline void initialize()
++{
++    const char* directory = getenv("KOBALT_WPE_PHASE_DIR");
++    if (!directory || !*directory)
++        return;
++
++    char path[4096];
++    int length = snprintf(path, sizeof(path), "%s/phase.%ld.bin", directory, static_cast<long>(getpid()));
++    if (length < 0 || static_cast<size_t>(length) >= sizeof(path))
++        return;
++
++    int file = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
++    if (file < 0)
++        return;
++    void* mapping = MAP_FAILED;
++    if (!ftruncate(file, sizeof(Buffer)))
++        mapping = mmap(nullptr, sizeof(Buffer), PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
++    close(file);
++    if (mapping == MAP_FAILED) {
++        unlink(path);
++        return;
++    }
++
++    memset(mapping, 0, sizeof(Buffer));
++    const char* detail = getenv("KOBALT_WPE_PHASE_DETAIL");
++    detailEnabled = detail && !strcmp(detail, "1");
++    buffer.store(static_cast<Buffer*>(mapping), std::memory_order_release);
++    mark(Kind::ProcessReady, capacity);
++}
++
++inline void beginNavigation()
++{
++    if (!buffer.load(std::memory_order_relaxed))
++        return;
++    navigation.fetch_add(1, std::memory_order_relaxed);
++    mark(Kind::NavigationStart);
++}
++
++class Scope {
++public:
++    explicit Scope(Kind kind, uint64_t value = 0)
++        : m_kind(kind)
++        , m_value(value)
++    {
++        if (!buffer.load(std::memory_order_relaxed))
++            return;
++        m_document = navigation.load(std::memory_order_relaxed);
++        m_cpu = micros(CLOCK_THREAD_CPUTIME_ID);
++        m_start = micros(CLOCK_MONOTONIC);
++        ++depth;
++    }
++
++    ~Scope()
++    {
++        if (!m_start)
++            return;
++        auto end = micros(CLOCK_MONOTONIC);
++        auto cpu = micros(CLOCK_THREAD_CPUTIME_ID);
++        write(m_kind, m_document, --depth, m_start, end, cpu >= m_cpu ? cpu - m_cpu : 0, m_value);
++    }
++
++private:
++    Kind m_kind;
++    uint64_t m_value;
++    uint64_t m_start { 0 };
++    uint64_t m_cpu { 0 };
++    uint32_t m_document { 0 };
++};
++
++constexpr auto detailBegin = static_cast<size_t>(Kind::InlineLayout);
++constexpr auto detailCount = static_cast<size_t>(Kind::HarfBuzz) + 1 - detailBegin;
++
++struct Batch;
++inline thread_local Batch* activeBatch;
++
++struct Batch {
++    Batch()
++    {
++        if (!buffer.load(std::memory_order_acquire) || !detailEnabled)
++            return;
++        document = navigation.load(std::memory_order_relaxed);
++        start = micros(CLOCK_MONOTONIC);
++        previous = activeBatch;
++        activeBatch = this;
++    }
++
++    ~Batch()
++    {
++        if (!start)
++            return;
++        activeBatch = previous;
++        auto end = micros(CLOCK_MONOTONIC);
++        for (size_t i = 0; i < detailCount; ++i) {
++            if (counts[i])
++                write(static_cast<Kind>(detailBegin + i), document, depth, start, end, elapsed[i], counts[i]);
++        }
++    }
++
++    Batch* previous { nullptr };
++    uint64_t start { 0 };
++    uint32_t document { 0 };
++    std::array<uint64_t, detailCount> elapsed { };
++    std::array<uint64_t, detailCount> counts { };
++};
++
++inline void count(Kind kind)
++{
++    if (activeBatch)
++        ++activeBatch->counts[static_cast<size_t>(kind) - detailBegin];
++}
++
++class DetailScope {
++public:
++    explicit DetailScope(Kind kind)
++        : m_batch(activeBatch)
++        , m_slot(static_cast<size_t>(kind) - detailBegin)
++        , m_start(m_batch ? micros(CLOCK_MONOTONIC) : 0)
++    {
++    }
++
++    ~DetailScope()
++    {
++        if (m_start) {
++            m_batch->elapsed[m_slot] += micros(CLOCK_MONOTONIC) - m_start;
++            ++m_batch->counts[m_slot];
++        }
++    }
++
++private:
++    Batch* m_batch;
++    size_t m_slot;
++    uint64_t m_start;
++};
++
++} // namespace WTF::KobaltPhase
+--- a/Source/WebCore/css/parser/CSSParser.cpp
++++ b/Source/WebCore/css/parser/CSSParser.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include "config.h"
+ #include "CSSParser.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "CSSAtRuleID.h"
+ #include "CSSCounterStyleRule.h"
+@@ -253,6 +255,7 @@
+ 
+ void CSSParser::parseStyleSheet(const String& string, const CSSParserContext& context, StyleSheetContents& styleSheet)
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::CSSParse);
+     CSSParser parser(context, string, &styleSheet, nullptr);
+     bool firstRuleValid = parser.consumeRuleList(parser.tokenizer()->tokenRange(), RuleList::TopLevel, [&](Ref<StyleRuleBase> rule) {
+         if (rule->isCharsetRule())
+--- a/Source/WebCore/dom/Document.cpp
++++ b/Source/WebCore/dom/Document.cpp
+@@ -27,6 +27,8 @@
+ 
+ #include "config.h"
+ #include "Document.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "AXIsolatedTree.h"
+ #include "AXObjectCacheInlines.h"
+@@ -4362,6 +4364,7 @@
+ 
+ void Document::implicitClose()
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::DocumentClose);
+     RELEASE_ASSERT(!m_inStyleRecalc);
+     bool wasLocationChangePending = frame() && protect(frame()->navigationScheduler())->locationChangePending();
+     bool doload = !parsing() && m_parser && !m_processingLoadEvent && !wasLocationChangePending;
+@@ -8304,7 +8307,10 @@
+     if (!isInMiddleOfInitializingIframe)
+         eventLoop().performMicrotaskCheckpoint(vm());
+ 
+-    dispatchEvent(Event::create(eventNames().DOMContentLoadedEvent, Event::CanBubble::Yes, Event::IsCancelable::No));
++    {
++        WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::DOMContentLoaded);
++        dispatchEvent(Event::create(eventNames().DOMContentLoadedEvent, Event::CanBubble::Yes, Event::IsCancelable::No));
++    }
+ 
+     if (!m_eventTiming.domContentLoadedEventEnd) {
+         auto now = MonotonicTime::now();
+--- a/Source/WebCore/layout/integration/inline/LayoutIntegrationLineLayout.cpp
++++ b/Source/WebCore/layout/integration/inline/LayoutIntegrationLineLayout.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "config.h"
+ #include "LayoutIntegrationLineLayout.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "BlockFormattingState.h"
+ #include "BlockLayoutState.h"
+@@ -469,6 +471,7 @@
+ 
+ std::optional<LayoutRect> LineLayout::layout(RenderBlockFlow::MarginInfo& marginInfo, ForceFullLayout forcedFullLayout)
+ {
++    WTF::KobaltPhase::DetailScope kobaltDetail(WTF::KobaltPhase::Kind::InlineLayout);
+     if (forcedFullLayout == ForceFullLayout::Yes && m_lineDamage)
+         Layout::InlineInvalidation::resetInlineDamage(*m_lineDamage);
+ 
+--- a/Source/WebCore/layout/integration/inline/LayoutIntegrationPagination.cpp
++++ b/Source/WebCore/layout/integration/inline/LayoutIntegrationPagination.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "config.h"
+ #include "LayoutIntegrationPagination.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "BlockLayoutState.h"
+ #include "FontCascade.h"
+@@ -56,6 +58,7 @@
+ 
+ std::pair<Vector<LineAdjustment>, std::optional<LayoutRestartLine>> computeAdjustmentsForPagination(const InlineContent& inlineContent, const Layout::PlacedFloats& placedFloats, bool allowLayoutRestart, const Layout::BlockLayoutState& blockLayoutState, RenderBlockFlow& flow)
+ {
++    WTF::KobaltPhase::DetailScope kobaltDetail(WTF::KobaltPhase::Kind::LinePagination);
+     auto lineCount = inlineContent.displayContent().lines.size();
+     Vector<LineAdjustment> adjustments { lineCount };
+ 
+@@ -124,6 +127,7 @@
+                 if (linesToMove) {
+                     auto breakIndex = lineIndex - linesToMove;
+                     // Set the widow break and recompute the adjustments starting from that line.
++                    WTF::KobaltPhase::count(WTF::KobaltPhase::Kind::WidowRestart);
+                     flow.setBreakAtLineToAvoidWidow(breakIndex + 1);
+                     lineIndex = breakIndex;
+                     // We need to redo the layout starting from the break for things like intrusive floats.
+--- a/Source/WebCore/loader/DocumentLoader.cpp
++++ b/Source/WebCore/loader/DocumentLoader.cpp
+@@ -29,6 +29,8 @@
+ 
+ #include "config.h"
+ #include "DocumentLoader.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "Archive.h"
+ #include "ArchiveResourceCollection.h"
+@@ -2184,6 +2186,8 @@
+ void DocumentLoader::startLoadingMainResource()
+ {
+     RefPtr frame = m_frame.get();
++    if (frame && frame->isMainFrame())
++        WTF::KobaltPhase::beginNavigation();
+     m_canUseServiceWorkers = canUseServiceWorkers(frame.get());
+     m_mainDocumentError = ResourceError();
+     timing().markStartTime();
+--- a/Source/WebCore/page/LocalFrameViewLayoutContext.cpp
++++ b/Source/WebCore/page/LocalFrameViewLayoutContext.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "config.h"
+ #include "LocalFrameViewLayoutContext.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "DebugPageOverlays.h"
+ #include "Document.h"
+@@ -184,6 +186,7 @@
+         if (!needsLayout())
+             break;
+ 
++        WTF::KobaltPhase::mark(WTF::KobaltPhase::Kind::LayoutDependencyRetry);
+         performLayout(canDeferUpdateLayerPositions);
+ 
+         if (view().hasOneRef())
+@@ -218,6 +221,8 @@
+         return;
+     }
+ 
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::FrameLayout, isLayoutNested());
++    WTF::KobaltPhase::Batch kobaltDetails;
+     LayoutFrameScope layoutFrameScope(*this);
+     TraceScope tracingScope(PerformLayoutStart, PerformLayoutEnd);
+     ScriptDisallowedScope::InMainThread scriptDisallowedScope;
+@@ -272,7 +277,10 @@
+ #ifndef NDEBUG
+         RenderTreeNeedsLayoutChecker checker(*renderView());
+ #endif
+-        layoutRoot->layout();
++        {
++            WTF::KobaltPhase::Scope kobaltPhase(is<RenderView>(layoutRoot) ? WTF::KobaltPhase::Kind::FullLayout : WTF::KobaltPhase::Kind::SubtreeLayout);
++            layoutRoot->layout();
++        }
+ #if ENABLE(TEXT_AUTOSIZING)
+         {
+             CheckedPtr renderView = this->renderView();
+@@ -744,6 +752,7 @@
+ #endif
+ 
+     ASSERT(renderView());
++    WTF::KobaltPhase::mark(WTF::KobaltPhase::Kind::FullLayoutScheduled);
+     InspectorInstrumentation::didScheduleLayout(*renderView());
+ 
+     m_layoutTimer.startOneShot(0_s);
+@@ -782,6 +791,7 @@
+     if (!isLayoutPending() && isLayoutSchedulingEnabled()) {
+         ASSERT(!layoutRoot.container() || is<RenderView>(layoutRoot.container()) || !layoutRoot.container()->needsLayout());
+         setSubtreeLayoutRoot(layoutRoot);
++        WTF::KobaltPhase::mark(WTF::KobaltPhase::Kind::SubtreeLayoutScheduled);
+         InspectorInstrumentation::didScheduleLayout(layoutRoot);
+         m_layoutTimer.startOneShot(0_s);
+         return;
+--- a/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp
++++ b/Source/WebCore/layout/formattingContexts/inline/text/TextUtil.cpp
+@@ -27,6 +27,8 @@
+ #include "config.h"
+ #include "TextUtil.h"
+ 
++#include <wtf/KobaltPhaseTrace.h>
++
+ #include "BreakablePositions.h"
+ #include "ComplexTextController.h"
+ #include "FontCascadeFonts.h"
+@@ -61,6 +63,7 @@
+ 
+ InlineLayoutUnit TextUtil::width(const InlineTextBox& inlineTextBox, const FontCascade& fontCascade, unsigned from, unsigned to, InlineLayoutUnit contentLogicalLeft, UseTrailingWhitespaceMeasuringOptimization useTrailingWhitespaceMeasuringOptimization, TextSpacing::SpacingState spacingState, GlyphOverflow* glyphOverflow)
+ {
++    WTF::KobaltPhase::DetailScope kobaltDetail(WTF::KobaltPhase::Kind::TextWidth);
+     if (from == to)
+         return 0;
+ 
+--- a/Source/WebCore/platform/graphics/skia/ComplexTextControllerSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/ComplexTextControllerSkia.cpp
+@@ -25,6 +25,8 @@
+ #include "config.h"
+ #include "ComplexTextController.h"
+ 
++#include <wtf/KobaltPhaseTrace.h>
++
+ #include "FontCascadeInlines.h"
+ #include "FontFeatureValues.h"
+ #include "FontTaggedSettings.h"
+@@ -232,7 +234,10 @@
+ 
+         hb_buffer_add_utf16(buffer.get(), reinterpret_cast<const uint16_t*>(characters.data()), characters.size(), run.startIndex, run.endIndex - run.startIndex);
+ 
+-        hb_shape(hbFont, buffer.get(), featuresData, featuresSize);
++        {
++            WTF::KobaltPhase::DetailScope kobaltDetail(WTF::KobaltPhase::Kind::HarfBuzz);
++            hb_shape(hbFont, buffer.get(), featuresData, featuresSize);
++        }
+         m_complexTextRuns.append(ComplexTextRun::create(buffer.get(), *font, characters, stringLocation, run.startIndex, run.endIndex));
+         hb_buffer_reset(buffer.get());
+     };
+--- a/Source/WebCore/platform/graphics/skia/FontCascadeSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/FontCascadeSkia.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "config.h"
+ #include "FontCascadeInlines.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #if USE(SKIA)
+ #include "FontCache.h"
+@@ -74,6 +76,7 @@
+ 
+ RefPtr<const Font> FontCascade::fontForCombiningCharacterSequence(StringView stringView) const
+ {
++    WTF::KobaltPhase::DetailScope kobaltDetail(WTF::KobaltPhase::Kind::FontSelection);
+     ASSERT(!stringView.isEmpty());
+     auto codePoints = stringView.codePoints();
+     auto codePointsIterator = codePoints.begin();
+--- a/Source/WebCore/platform/image-decoders/ScalableImageDecoder.cpp
++++ b/Source/WebCore/platform/image-decoders/ScalableImageDecoder.cpp
+@@ -22,6 +22,8 @@
+ 
+ #include "config.h"
+ #include "ScalableImageDecoder.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "NotImplemented.h"
+ #include "SharedBuffer.h"
+@@ -221,6 +223,7 @@
+ 
+ PlatformImagePtr ScalableImageDecoder::createFrameImageAtIndex(size_t index, SubsamplingLevel, const DecodingOptions&)
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::ImageDecode);
+     Locker locker { m_lock };
+     // Zero-height images can cause problems for some ports. If we have an empty image dimension, just bail.
+     if (size().isEmpty())
+--- a/Source/WebCore/rendering/RenderBlockFlow.cpp
++++ b/Source/WebCore/rendering/RenderBlockFlow.cpp
+@@ -24,6 +24,8 @@
+ 
+ #include "config.h"
+ #include "RenderBlockFlow.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "AXObjectCache.h"
+ #include "BlockStepSizing.h"
+@@ -4033,6 +4035,7 @@
+             }
+         }
+         if (needsRelayout) {
++            WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::PaginationRelayout);
+             // Layout again. Column balancing resulted in a new height.
+             neededRelayout = true;
+             multiColumnFlow()->setChildNeedsLayout(MarkingBehavior::MarkOnlyThis);
+--- a/Source/WebCore/rendering/RenderMultiColumnFlow.cpp
++++ b/Source/WebCore/rendering/RenderMultiColumnFlow.cpp
+@@ -27,6 +27,8 @@
+ #include "config.h"
+ #include "RenderMultiColumnFlow.h"
+ 
++#include <wtf/KobaltPhaseTrace.h>
++
+ #include "HitTestResult.h"
+ #include "RenderBoxInlines.h"
+ #include "RenderBoxModelObjectInlines.h"
+@@ -111,6 +113,7 @@
+ 
+ void RenderMultiColumnFlow::layout()
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::MulticolLayout);
+     ASSERT(!m_inLayout);
+     m_inLayout = true;
+     m_lastSetWorkedOn = nullptr;
+@@ -124,6 +127,7 @@
+     if (RenderMultiColumnSet* lastSet = lastMultiColumnSet()) {
+         if (!nextColumnSetOrSpannerSiblingOf(lastSet))
+             lastSet->endFlow(this, logicalHeight());
++        WTF::KobaltPhase::Scope kobaltOverflow(WTF::KobaltPhase::Kind::ColumnOverflow);
+         lastSet->expandToEncompassFragmentedFlowContentsIfNeeded();
+     }
+     m_inLayout = false;
+--- a/Source/WebCore/rendering/RenderMultiColumnSet.cpp
++++ b/Source/WebCore/rendering/RenderMultiColumnSet.cpp
+@@ -28,6 +28,8 @@
+ #include "config.h"
+ #include "RenderMultiColumnSet.h"
+ 
++#include <wtf/KobaltPhaseTrace.h>
++
+ #include "BorderPainter.h"
+ #include "HitTestResult.h"
+ #include "LocalFrameView.h"
+@@ -289,6 +291,7 @@
+ 
+ bool RenderMultiColumnSet::recalculateColumnHeight(bool initial)
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::ColumnHeight, initial);
+     LayoutUnit oldColumnHeight = m_computedColumnHeight;
+     if (requiresBalancing()) {
+         if (initial)
+--- a/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
++++ b/Source/WebCore/rendering/updating/RenderTreeUpdater.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "config.h"
+ #include "RenderTreeUpdater.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "AXObjectCache.h"
+ #include "ComposedTreeAncestorIterator.h"
+@@ -115,6 +117,7 @@
+ 
+ void RenderTreeUpdater::commit(std::unique_ptr<Style::Update> styleUpdate)
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::RenderTreeCommit);
+     ASSERT(m_document.ptr() == &styleUpdate->document());
+ 
+     if (!m_document->shouldCreateRenderers() || !m_document->renderView())
+--- a/Source/WebCore/style/StyleTreeResolver.cpp
++++ b/Source/WebCore/style/StyleTreeResolver.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "config.h"
+ #include "StyleTreeResolver.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "AXObjectCache.h"
+ #include "AnchorPositionEvaluator.h"
+@@ -1494,6 +1496,7 @@
+ 
+ std::unique_ptr<Update> TreeResolver::resolve()
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::StyleResolve);
+     auto didInterleavedLayout = std::exchange(m_needsInterleavedLayout, false);
+     if (didInterleavedLayout)
+         m_didFirstInterleavedLayout = true;
+--- a/Source/WebCore/xml/parser/XMLDocumentParser.cpp
++++ b/Source/WebCore/xml/parser/XMLDocumentParser.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "config.h"
+ #include "XMLDocumentParser.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "CDATASection.h"
+ #include "Comment.h"
+@@ -115,6 +117,7 @@
+ 
+ void XMLDocumentParser::append(RefPtr<StringImpl>&& inputSource)
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::XHTMLInput);
+     String source { WTF::move(inputSource) };
+ 
+     if (m_sawXSLTransform || !m_sawFirstElement)
+--- a/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
++++ b/Source/WebKit/WebProcess/WebCoreSupport/WebLocalFrameLoaderClient.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "config.h"
+ #include "WebLocalFrameLoaderClient.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "APIInjectedBundleFormClient.h"
+ #include "APIInjectedBundlePageLoaderClient.h"
+@@ -649,6 +651,8 @@
+     Ref documentLoader { *m_localFrame->loader().documentLoader() };
+     RefPtr<API::Object> userData;
+ 
++    if (frame->isMainFrame())
++        WTF::KobaltPhase::mark(WTF::KobaltPhase::Kind::LoadCommitted);
+     frame->commitProvisionalFrame();
+ 
+     removeStorageAccessOnCommit(documentLoader.get());
+@@ -807,6 +811,8 @@
+ #endif
+ 
+     // Notify the UIProcess.
++    if (m_frame->isMainFrame())
++        WTF::KobaltPhase::mark(WTF::KobaltPhase::Kind::LoadFinished);
+     webPage->send(Messages::WebPageProxy::DidFinishLoadForFrame(m_frame->frameID(), m_frame->info(), documentLoader->request(), documentLoader->navigationID(), UserData(WebProcess::singleton().transformObjectsToHandles(userData.get()).get()), WallTime::now()));
+ 
+     webPage->didFinishLoad(m_frame);
+--- a/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
++++ b/Source/WebKit/WebProcess/WebPage/CoordinatedGraphics/NonCompositedFrameRenderer.cpp
+@@ -26,6 +26,8 @@
+ #include "config.h"
+ #include "NonCompositedFrameRenderer.h"
+ 
++#include <wtf/KobaltPhaseTrace.h>
++
+ #if USE(COORDINATED_GRAPHICS)
+ #include "DrawingArea.h"
+ #include "RenderProcessInfo.h"
+@@ -179,6 +181,7 @@
+ 
+ void NonCompositedFrameRenderer::updateRendering()
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::RenderingUpdate);
+     invalidateRenderingUpdateRunLoopObserver();
+ 
+     if (m_layerTreeStateIsFrozen || m_isSuspended)
+@@ -213,6 +216,7 @@
+     m_surface->willRenderFrame(scaledSize);
+ 
+     if (auto* canvas = m_surface->canvas()) {
++        WTF::KobaltPhase::Scope kobaltPaint(WTF::KobaltPhase::Kind::IntermediatePaint);
+         if (m_context)
+             PlatformDisplay::sharedDisplay().skiaGLContext()->makeContextCurrent();
+ 
+--- a/Source/WebKit/WebProcess/WebPage/WebPage.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebPage.cpp
+@@ -27,6 +27,8 @@
+ 
+ #include "config.h"
+ #include "WebPage.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "APIArray.h"
+ #include "APIGeometry.h"
+@@ -3590,6 +3592,7 @@
+ 
+ void WebPage::paintSnapshotAtSize(const IntRect& rect, const IntSize& bitmapSize, SnapshotOptions options, LocalFrame& frame, LocalFrameView& frameView, GraphicsContext& graphicsContext)
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::SnapshotPaint);
+     TraceScope snapshotScope(PaintSnapshotStart, PaintSnapshotEnd, options.toRaw());
+ 
+     IntRect snapshotRect = rect;
+@@ -3668,6 +3671,7 @@
+ 
+ RefPtr<WebImage> WebPage::snapshotAtSize(const IntRect& rect, const IntSize& bitmapSize, SnapshotOptions options, LocalFrame& frame, LocalFrameView& frameView)
+ {
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::Snapshot);
+ #if ENABLE(PDF_PLUGIN)
+     ImageOptions imageOptions = m_pluginViews.computeSize() ? ImageOption::Local : ImageOption::Shareable;
+ #else
+--- a/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp
++++ b/Source/WebKit/WebProcess/WebPage/WebURLSchemeTaskProxy.cpp
+@@ -26,6 +26,8 @@
+ #include "config.h"
+ #include "WebURLSchemeTaskProxy.h"
+ 
++#include <wtf/KobaltPhaseTrace.h>
++
+ #include "Logging.h"
+ #include "MessageSenderInlines.h"
+ #include "URLSchemeTaskParameters.h"
+@@ -76,6 +78,7 @@
+ 
+ void WebURLSchemeTaskProxy::startLoading()
+ {
++    WTF::KobaltPhase::mark(WTF::KobaltPhase::Kind::SchemeRequest, m_identifier.toUInt64());
+     ASSERT(m_coreLoader);
+     WEBURLSCHEMETASKPROXY_RELEASE_LOG("startLoading");
+     Ref urlSchemeHandler = m_urlSchemeHandler.get();
+@@ -139,6 +142,7 @@
+     if (!loader)
+         return;
+ 
++    WTF::KobaltPhase::mark(WTF::KobaltPhase::Kind::SchemeResponse, m_identifier.toUInt64());
+     m_waitingForCompletionHandler = true;
+     loader->didReceiveResponse(WTF::move(response), [this, protectedThis = Ref { *this }] {
+         m_waitingForCompletionHandler = false;
+@@ -161,7 +165,10 @@
+     }
+ 
+     Ref protectedThis { *this };
+-    loader->didReceiveData(data, 0, DataPayloadType::DataPayloadBytes);
++    {
++        WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::SchemeData, data.size());
++        loader->didReceiveData(data, 0, DataPayloadType::DataPayloadBytes);
++    }
+     processNextPendingTask();
+ }
+ 
+@@ -179,6 +186,7 @@
+         return;
+     }
+ 
++    WTF::KobaltPhase::Scope kobaltPhase(WTF::KobaltPhase::Kind::SchemeComplete, m_identifier.toUInt64());
+     if (error.isNull())
+         loader->didFinishLoading(NetworkLoadMetrics());
+     else
+--- a/Source/WebKit/WebProcess/WebProcess.cpp
++++ b/Source/WebKit/WebProcess/WebProcess.cpp
+@@ -25,6 +25,8 @@
+ 
+ #include "config.h"
+ #include "WebProcess.h"
++
++#include <wtf/KobaltPhaseTrace.h>
+ 
+ #include "APIFrameHandle.h"
+ #include "APIPageHandle.h"
+@@ -482,6 +484,7 @@
+ 
+ void WebProcess::initializeWebProcess(WebProcessCreationParameters&& parameters, CompletionHandler<void(ProcessIdentity)>&& completionHandler)
+ {
++    WTF::KobaltPhase::initialize();
+     TraceScope traceScope(InitializeWebProcessStart, InitializeWebProcessEnd);
+     // Reply immediately so that the identity is available as soon as possible.
+     completionHandler(ProcessIdentity { ProcessIdentity::CurrentProcess });
+--- a/Source/WebCore/page/Page.cpp
++++ b/Source/WebCore/page/Page.cpp
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "config.h"
++#include <wtf/KobaltPhaseTrace.h>
+ #include "Page.h"
+ 
+ #include "AXIsolatedTree.h"
+@@ -2065,6 +2066,7 @@
+     if (m_pagination == pagination)
+         return;
+ 
++    WTF::KobaltPhase::Scope pag3Scope(WTF::KobaltPhase::Kind::PaginationSet);
+     m_pagination = pagination;
+ 
+     // Page length is consumed by RenderView layout, not represented in its style.
+--- a/Source/WebCore/style/StyleDocumentScope.cpp
++++ b/Source/WebCore/style/StyleDocumentScope.cpp
+@@ -26,6 +26,7 @@
+  */
+ 
+ #include "config.h"
++#include <wtf/KobaltPhaseTrace.h>
+ #include "StyleDocumentScope.h"
+ 
+ #include "CSSCounterStyleRegistry.h"
+@@ -139,6 +140,7 @@
+ 
+ void DocumentScope::evaluateMediaQueriesForViewportChange()
+ {
++    WTF::KobaltPhase::Scope pag3Scope(WTF::KobaltPhase::Kind::MediaQueries);
+     auto viewportState = mediaQueryViewportStateForDocument(m_document);
+ 
+     if (m_viewportStateOnPreviousMediaQueryEvaluation && *m_viewportStateOnPreviousMediaQueryEvaluation == viewportState)
+--- a/Source/WebCore/style/StyleResolver.cpp
++++ b/Source/WebCore/style/StyleResolver.cpp
+@@ -28,6 +28,7 @@
+  */
+ 
+ #include "config.h"
++#include <wtf/KobaltPhaseTrace.h>
+ #include "StyleResolver.h"
+ 
+ #include "BlendingKeyframes.h"
+@@ -601,6 +602,7 @@
+ 
+ std::unique_ptr<Style::ComputedStyle> Resolver::styleForPage(int pageIndex)
+ {
++    WTF::KobaltPhase::Scope pag3Scope(WTF::KobaltPhase::Kind::PageStyle);
+     RefPtr documentElement = document().documentElement();
+     if (!documentElement || !documentElement->renderStyle())
+         return Style::ComputedStyle::createPtr();
+--- a/Source/WebCore/rendering/RenderView.cpp
++++ b/Source/WebCore/rendering/RenderView.cpp
+@@ -19,6 +19,8 @@
+  */
+ 
+ #include "config.h"
++#include <cstdlib>
++#include <wtf/KobaltPhaseTrace.h>
+ #include "RenderView.h"
+ 
+ #include "ContainerNodeInlines.h"
+@@ -346,8 +348,14 @@
+ 
+     // This avoids painting garbage between columns if there is a column gap.
+     Ref frameView = this->frameView();
+-    if (frameView->pagination().mode != Pagination::Mode::Unpaginated && paintInfo.shouldPaintWithinRoot(*this))
+-        paintInfo.context().fillRect(paintInfo.rect, frameView->baseBackgroundColor());
++    if (frameView->pagination().mode != Pagination::Mode::Unpaginated && paintInfo.shouldPaintWithinRoot(*this)) {
++        auto* columnSet = multiColumnFlow() ? multiColumnFlow()->firstMultiColumnSet() : nullptr;
++        auto gap = columnSet ? columnSet->columnGap() : 1_lu;
++        // PAG3 event 33: pagination background fill; value indicates a nonzero gap.
++        WTF::KobaltPhase::Scope paginationBackground(static_cast<WTF::KobaltPhase::Kind>(33), gap ? 1 : 0);
++        if (gap || !std::getenv("KOBALT_WPE_SKIP_ZERO_GAP_FILL"))
++            paintInfo.context().fillRect(paintInfo.rect, frameView->baseBackgroundColor());
++    }
+ 
+     paintObject(paintInfo, paintOffset);
+ }

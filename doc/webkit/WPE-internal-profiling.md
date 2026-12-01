@@ -374,7 +374,11 @@ changes in separate experimental builds.
 ### Evidence and matched comparisons
 
 The [PAG3 pagination investigation](WPE-PAG3.md) reestablishes matched body-column
-and native-pagination controls on the rebased reader.
+and native-pagination controls on the rebased reader. Its
+[PAG3.5 follow-up](WPE-PAG3.md#pag35-performance-investigation) attributes the
+retained-turn native increment to a redundant pagination background fill and
+measures an opt-in zero-gap suppression. It preserves both paints and freshness
+barriers; broader paint sharing remains a separate, higher-risk candidate.
 
 The investigation bundle contains the frozen revision and build
 provenance, the per-session traces and frame records, and the native

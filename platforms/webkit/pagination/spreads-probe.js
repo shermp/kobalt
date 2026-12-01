@@ -86,6 +86,7 @@ for (const spread of [...Array(spreads).keys(), ...Array.from({length:spreads}, 
         globalThis.spreadAnchor = first;
     samples.push({spread, requested:sign * spread * spreadStride, actual:scrollX, links, hits, selections, across, first});
 }
+if (captureFinal) await go(spreads - 1);
 return JSON.stringify({direction, fixture, control, automatic, viewport:[width,height], leaves, length, gap,
     stride, spreadStride, logicalPages, spreads, rawExtent, extent:root.scrollWidth, unpaddedFinal,
     restored, samples, bodyColumns:[getComputedStyle(body).columnWidth,getComputedStyle(body).columnGap]});

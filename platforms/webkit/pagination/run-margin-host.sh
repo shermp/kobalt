@@ -13,7 +13,7 @@ for variant in ${PAG3_HOST_VARIANTS:-body pages columns}; do
     podman run --rm --pull=never --network=none --userns=keep-id \
         -v "$root:$root:rw" -v "$root/build/pag3/pag32/qt-runtime/zip:/usr/bin/zip:ro" \
         -v "$root/build/pag3/runtime/native/install:$prefix:ro" -w "$root" \
-        -e ASAN_OPTIONS=detect_leaks=0 -e LC_ALL=C.UTF-8 -e QT_QPA_PLATFORM=offscreen -e KOBALT_STRICT_MAIN_THREAD=1 -e G_DEBUG=fatal-criticals \
+        -e KOBALT_WPE_SKIP_ZERO_GAP_FILL -e ASAN_OPTIONS=detect_leaks=0 -e LC_ALL=C.UTF-8 -e QT_QPA_PLATFORM=offscreen -e KOBALT_STRICT_MAIN_THREAD=1 -e G_DEBUG=fatal-criticals \
         -e LD_LIBRARY_PATH="${PAG3_HOST_PREFIX:-$root/build/pag3/runtime/native/install}/lib:$root/build/pag3/pag32/qt-runtime/lib" \
         -e QT_PLUGIN_PATH="$root/build/pag3/pag32/qt-runtime/plugins" \
         -e WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 -e KOBALT_WPE_PAGINATION_LENGTH=auto \

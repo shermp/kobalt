@@ -6,10 +6,10 @@ PAG3.0 uses rebased `feature/webkit-snapshot-engine` commit `649a2d1b`
 in experimental branch `feature/webkit-pag3`. PAG3.0 was approved and
 committed as `e4523b13`. PAG3.1 was approved and committed as `e388b398`.
 PAG3.2 was approved and committed as `64e8016d`; PAG3.3 as `391460a7`.
-PAG3.4 changes remain unstaged for review. PAG3.5 through PAG3.7 await
-subsequent milestone reviews. The user has already authorized physical Forma
-testing; these host-side milestones have
-not required deployment to the device.
+PAG3.4 was approved and committed as `71d1ff80`. PAG3.5 changes remain
+unstaged for review. PAG3.6 and PAG3.7 await subsequent milestone reviews.
+The user has already authorized physical Forma testing; these host-side
+milestones have not required deployment to the device.
 
 The control retains body multicolumn pagination. The opt-in
 `KOBALT_WPE_NATIVE_PAGINATION_EXPERIMENT` build uses viewport pagination
@@ -745,6 +745,155 @@ native warnings-as-errors build accompany this verification. Application
 Qt 5 checks are reused because no shared application C++ changed. Physical
 Forma testing and performance measurements have not started in this milestone.
 
+## PAG3.5 performance investigation
+
+The principal measured native retained-turn increment comes from
+`RenderView::paint` filling the pagination background before painting the
+normal root background. It occurs in both the intermediate surface paint and
+the snapshot paint. A targeted zero-gap experiment removes this extra work
+while preserving the tested pixels, source positions and freshness barriers.
+It is an experimental candidate pending physical/device validation.
+
+### Attribution
+
+The recovered WP2 tracer is extended with media-query, page-style,
+pagination-setting and native-background scopes. The optimized native and
+ARM entries retain the same API and PAG3.4 invalidation fix. Every comparison
+uses matched fixtures, resources, fonts, software settings, snapshot API and
+frame pool. Recording-off controls accompany coarse tracing; they calibrate
+recording cost, not the cost of compiled-in instrumentation. Detail mode
+supplies call counts and elapsed aggregates, not production timing.
+
+Long-text Cortex-A9 coarse scope CPU medians, in milliseconds:
+
+| Scope | Body control | Native page semantics |
+| --- | ---: | ---: |
+| Full layout on first-traversal crossing | 138.31 | 143.60 |
+| Style resolution on crossing | 13.51 | 13.16 |
+| Media-query evaluation on crossing | 0.045 | 0.048 |
+| Intermediate paint on retained turn | 5.62 | 13.95 |
+| Snapshot paint on retained turn | 11.81 | 20.36 |
+
+These are separate inclusive scopes, not additive phase budgets. Retained
+turns execute zero layouts, style resolutions, media-query evaluations,
+page-style resolutions and actual pagination-setting changes. Both mechanisms
+perform one intermediate paint and one snapshot paint. Stock screen
+pagination never calls the page-style resolver in these workloads; its
+unsupported `@page` features do not explain the measured overhead. The proxy
+already suppresses unchanged pagination properties.
+
+Detailed layout batches on long-text crossings have identical width, shaping
+and inline work counts across mechanisms: 15,372 width calls, 12 HarfBuzz calls, 1,540 inline
+and line-pagination calls, and no widow restart. Native column semantics show
+the same pattern. The remaining cold-layout increment is small relative to
+the measured paint increment; no speculative layout optimization was added.
+
+The Kobalt source scan remains substantial under emulation, but shared by both
+mechanisms: median source marks are about 63 ms for body columns and 61 ms for
+native pages on the retained-turn cohort. These are quantized bridge wall
+marks, not thread CPU. They cause no layout on these turns. Preview rollback
+reuses its source data and performs no source scans. A richer page-count API
+would still lack the source anchors and overflow policy identified in PAG3.4;
+no DOM scan was removed on the strength of an unvalidated native count.
+
+### Zero-gap background experiment
+
+`wpe-zero-gap-background-experiment.patch` gates the native background fill on
+the actual fragment-set gap when `KOBALT_WPE_SKIP_ZERO_GAP_FILL` is present.
+A missing fragment set conservatively retains the fill. Gapped spreads retain
+the original behavior, including gaps introduced by page-style geometry.
+The proof uses the reader's opaque paper backgrounds; transparent roots and
+other compositing configurations remain unverified. It introduces no surface,
+copy, retained-paint cache or snapshot reuse, and preserves both frame barriers.
+
+The FW4 recipe includes it only with
+`KOBALT_WEBKIT_ZERO_GAP_BACKGROUND_EXPERIMENT=ON`, with a distinct content key.
+The runtime flag is also opt-in. The profiling patch contains the same guarded
+experiment plus CPU scopes; use the standalone patch for an uninstrumented
+candidate. This is a paint-only experiment, with no pagination/parser or saved
+format change beyond PAG3.4's cache-policy update.
+
+Matched long-text native-page measurements, fill enabled versus suppressed:
+
+| Measurement | Fill | Suppressed |
+| --- | ---: | ---: |
+| Native Linux background CPU per turn, median | 1.326 ms | 0.007 ms |
+| Native Linux turn wall, median / p95 | 23.71 / 35.58 ms | 23.63 / 28.28 ms |
+| Cortex-A9 background CPU per turn, median | 16.654 ms | 0.032 ms |
+| Cortex-A9 turn wall, median / p95 | 116.40 / 143.84 ms | 102.06 / 158.77 ms |
+| Cortex-A9 session child CPU, median | 6816 ms | 6249 ms |
+
+The turn samples span three fresh sessions. The direct CPU scope accounts for
+most of the earlier extra native paint CPU. Native x86 wall latency shows no
+meaningful median gain. Emulated turn median improves about 12%, while p95
+worsens in this sample; a tail-latency gain is not established. Native column
+semantics also preserve output and reduce the background cost.
+
+Emulated forward-crossing medians move from 372.3 to 337.2 ms, but the unchanged
+body control also moves from 349.6 to 323.1 ms. That wall-time reduction is
+confounded by run variability; it should not all be attributed to the patch.
+The native session CPU reduction is about 8.3%, against about 1.5% variation in
+the body control. Physical measurements remain necessary.
+
+The normalized synthetic preview cohort uses three fresh sessions per arm.
+Native-page previews perform two intermediate paints and one snapshot paint,
+with zero layouts and reused rollback source data. Their emulated background
+CPU falls from 24.88 to 0.05 ms and render median from 127.5 to 102.4 ms.
+Font reflow executes two full layouts under both mechanisms in this fixture;
+it is not a native-only extra-layout finding. These small cohorts screen
+behavior and attribution rather than establish release latency distributions.
+
+### PAG3.5 evidence and reproduction
+
+The recovered profiling bundle is owned by this worktree under
+`build/pag3/pag35/recovered/`; its archive SHA-256 is
+`685d4925cfecca8c25c91c5bbe5f5f34ba71734092bdb7103b691ae9f63bb59c`.
+Prepared native and ARM sources/builds are copied locally. No runtime assets
+are read from the old worktree and no published SDK/cache entry is modified.
+Apply the API, invalidation and profiling patches in that order to a prepared
+2.54.2 entry. Reverse the original WP2 trace patch first if reusing its
+instrumented ARM entry. Preserve the compiled prefixes and prepared toolchain
+mounts described in the recovered WP2 BUILD.txt.
+
+`build-webcore-experiment.sh pagination-profile` builds the native proof;
+`zero-gap-background` selects the standalone paint patch from an unprofiled
+private tree. `PAG3_WEBKIT_OUTPUT` selects a fresh staging destination so frozen
+runtime evidence is preserved. The profile and standalone paint patches are
+alternative build treatments, not patches to apply together.
+
+Run `cmake -DARCH=native -DLABEL=<fresh-label> -P
+platforms/webkit/pagination/profile.cmake` from the repository root, or select
+`ARCH=arm`. It holds the shared evaluation lock, waits for registered builds,
+and uses inherited `taskset` affinity (`KOBALT_PERF_CPUS`, default `0-3`);
+this host lacks the container cpuset controller. All builds finish before
+measured runs. The renderer diagnostics use a drained FIFO; WebProcess coarse
+records use the recovered fixed-size mmap buffer without per-event file writes.
+Empty/saturated buffers and corrupted source records are negative controls.
+
+- `matrix-{native,arm}`: recording-off/coarse body, page and column treatments.
+- `paint-{native,arm}`: identical candidate binaries, alternating `fill`/`skip`
+  with `PAG3_PROFILE_MODES="fill skip"`. Native prefix is selected through
+  `PAG3_PROFILE_NATIVE_PREFIX`; ARM through `PAG3_ARM_BUNDLE`.
+- `detail-{native,arm}`: long flowing text and images, selected with
+  `PAG3_PROFILE_MODES=detail` and one trial. Detailed timing is excluded from
+  coarse timing claims.
+- `preview-flow-{native,arm}`: `PAG3_PROFILE_SCENARIO=preview`; the existing probe
+  omits authored column breaks only when `KOBALT_WPE_PROBE_FLOW` is set.
+  The earlier `preview-native`/`preview-arm` authored-break runs and `smoke-*`
+  are diagnostic controls.
+- `pag34/pag35-skip`, final-paint comparisons, themed margin captures and
+  `pag32/pag35-skip*` real-client/sanitizer runs verify publisher content, source
+  geometry, incomplete final spreads, dark paper, previews and rollback.
+
+`summarize-profiling.mjs` and `summarize-preview.mjs` join renderer requests to
+WebProcess scopes and preserve operation/session data and median/p95 tables.
+`verify-profiling.mjs` checks complete planned cohorts, cross-build frame/source
+identity and phase invariants. `verify-paint-experiment.mjs` checks the paint
+and geometry controls. Raw logs, mmap files, build/source hashes and validation
+results remain under `build/pag3/pag35/`. Neither Forma nor VirtualNickel was
+used in this milestone; gapped-spread performance and physical input-to-paint
+validation remain PAG3.6 work.
+
 ## Reproduction
 
 Use the cached WPE tools SDK image `662599b1c68c` with no network pulls.
@@ -822,6 +971,7 @@ and supplies a real-client/compositor prototype. These findings do not choose
 the final pagination architecture or complete appearance GUI integration.
 PAG3.3 demonstrated spread geometry. PAG3.4 repairs native fragment invalidation
 and distinguishes fragment counts from readable overflow, while retaining the
-remaining correctness limits. Profiling, VirtualNickel, Forma measurements and
-the architectural recommendation remain later milestones. Stop for review
-before starting PAG3.5.
+remaining correctness limits. PAG3.5 identifies the redundant zero-gap background
+fill and supplies a measured paint-only candidate. VirtualNickel, Forma
+measurements and the architectural recommendation remain later milestones.
+Stop for review before starting PAG3.6.
