@@ -829,6 +829,70 @@ private slots:
     }
 
     // Checks confirmed margins, body placement, margin hit testing and preview rollback.
+    // User spacing overrides paragraph CSS, reflows at the source anchor and
+    // returns to the original pixels when restored.
+    void webKitLineSpacing()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] =
+                QJsonObject{ { "font_pixels", 24 },
+                             { "reading_ppi", readingPpi.load() },
+                             { "line_spacing", 100 },
+                             { "line_spacing_version", 1 } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        files["one.xhtml"].replace("<head>", "<head><style>p { line-height:1.1 }</style>");
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "spacing.epub", files));
+        const auto path = books.filePath("spacing.epub");
+        const auto identity = QUrl::fromLocalFile(path).toString();
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        QCOMPARE(session->state().value("line_spacing"), QJsonValue(100));
+        const auto pages = session->pages();
+        const auto image = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        session->editAppearance(appearance::Patch(QJsonObject{ { "line_spacing", 200 } }));
+        QTRY_VERIFY(!session->busy() && session->state().value("line_spacing").toInt() == 200);
+        QVERIFY(session->pages() > pages);
+        QVERIFY(session->sourceLocation() == anchor);
+        QVERIFY(!session->webKitFontChanged());
+        QTRY_COMPARE(storage::readBookState(paths, identity).object.value("line_spacing"),
+                     QJsonValue(200));
+        QCOMPARE(storage::readBookState(paths, identity).object.value("font_pixels"),
+                 QJsonValue(24));
+        session->editAppearance(appearance::Patch(QJsonObject{ { "line_spacing", 100 } }));
+        QTRY_VERIFY(!session->busy() && session->state().value("line_spacing").toInt() == 100);
+        QCOMPARE(session->pages(), pages);
+        QCOMPARE(session->image(), image);
+        QVERIFY(session->sourceLocation() == anchor);
+        const auto revision = session->layoutRevision();
+        for (double invalid : { 99.0, 301.0, 150.5 })
+            session->editAppearance(appearance::Patch(QJsonObject{ { "line_spacing", invalid } }));
+        QCOMPARE(session->layoutRevision(), revision);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        preferences = storage::readPreferences(paths.preferences()).object;
+        auto nextDefault = preferences.value(appearance::lastTextLayoutKey).toObject();
+        nextDefault["font_pixels"] = 40;
+        nextDefault["line_spacing"] = 250;
+        preferences[appearance::lastTextLayoutKey] = nextDefault;
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->state().value("line_spacing"), QJsonValue(100));
+        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(24));
+    }
+
     // Appearance-only saves preserve Blaze input and unknown source companions,
     // and finish through the shared writer before closing or reopening.
     void webKitAppearancePersistence()
@@ -839,7 +903,9 @@ private slots:
         auto preferences = storage::readJson(paths.preferences());
         preferences["new_book_text"] = "book";
         preferences[appearance::lastTextLayoutKey] =
-                QJsonObject{ { "font_face", "Keep last family" }, { "line_spacing", 175 } };
+                QJsonObject{ { "font_face", "Keep last family" },
+                             { "line_spacing", 175 },
+                             { "line_spacing_version", 1 } };
         QVERIFY(storage::writeJson(paths.preferences(), preferences));
         QTemporaryDir books;
         QVERIFY(books.isValid());
@@ -862,6 +928,7 @@ private slots:
                                  { "font_pixels", 128 },
                                  { "font_face", "Keep Blaze family" },
                                  { "line_spacing", 155 },
+                                 { "line_spacing_version", 1 },
                                  { "dictionary_id", "keep-dictionary" },
                                  { sourcePositionKey, futureSource } };
         QVERIFY(storage::writeBookState(paths, identity, saved));
@@ -879,6 +946,14 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
         host.window()->show();
         auto *session = host.session();
+        session->editAppearance(appearance::Patch(QJsonObject{ { "line_spacing", 200 } }));
+        QTRY_VERIFY(!session->busy() && session->state().value("line_spacing").toInt() == 200);
+        QTRY_COMPARE(storage::readBookState(paths, identity).object.value("line_spacing"),
+                     QJsonValue(200));
+        QCOMPARE(storage::readBookState(paths, identity).object.value("font_pixels"),
+                 QJsonValue(128));
+        session->editAppearance(appearance::Patch(QJsonObject{ { "line_spacing", 155 } }));
+        QTRY_VERIFY(!session->busy() && session->state().value("line_spacing").toInt() == 155);
         const auto anchor = session->sourceLocation();
         QVERIFY(session->adjustWebKitFont(-2));
         QVERIFY(session->adjustWebKitFont(-2));
@@ -904,7 +979,7 @@ private slots:
         const auto last = global.value(appearance::lastTextLayoutKey).toObject();
         QCOMPARE(last.value("font_pixels"), QJsonValue(92));
         QCOMPARE(last.value("font_face"), QJsonValue("Keep last family"));
-        QCOMPARE(last.value("line_spacing"), QJsonValue(175));
+        QCOMPARE(last.value("line_spacing"), QJsonValue(155));
         QCOMPARE(global.value(appearance::pageMarginsKey).toObject().value("margin_pixels"),
                  QJsonValue(36));
         QCOMPARE(global.value("two_columns_landscape"), QJsonValue(true));

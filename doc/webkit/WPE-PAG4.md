@@ -504,6 +504,40 @@ pass; unchanged Blaze quick-suite results from the persistence increment are reu
 Evidence is in `build/pag4/f1/count-identity/`. This changes only the in-memory cache
 and does not resolve the existing authoritative-count limitations.
 
+## Basic typography integration in progress
+
+Line spacing now travels through opening, reflow, confirmed frames, per-book
+storage, last-used defaults and reopening. The existing 100–300% range is validated
+on both sides of the socket. The retained renderer uses a locale-independent,
+unitless CSS ratio on ordinary text containers. Zero in the renderer's standalone
+appearance contract retains publisher spacing; the reader sends its resolved
+Kobalt setting. Font and spacing edits save independently, preserving an unchanged
+clamped font input and other unsupported text settings. Missing book fields capture
+inherited values, so changing global defaults later does not restyle that book.
+
+The book request header is now 68 bytes and the shared wire version is 3. Both
+host and renderer must be updated together. Version 2 peers are rejected rather
+than interpreting the new bytes. The transport's malformed-peer test derives its
+unsupported version from the current protocol instead of a fixed literal.
+No SDK library or saved-data format change is required. WPE has no serialized
+layout cache here, and confirmed appearance identity includes spacing; parser and
+Blaze cache policies remain unchanged.
+
+Alignment is not enabled by this increment: a blanket override would erase
+publisher-centered text, which the shared reader promises to preserve. Font
+discovery, the full font-size range, remaining typography and shared controls
+remain F2/F3 work.
+
+Actual-reader line-spacing, persistence, engine switching, margins and LTR/RTL
+spread regressions pass with native pagination, the body-column control and
+ASan/UBSan. Both reader and renderer frontends are instrumented; SDK libraries
+are unchanged. The inherited-default persistence check also passes normally and
+under sanitizers. Native and ARM retained fixtures, unchanged publisher-spacing
+pixels, socket rejection/recovery and pool checks pass. Quick native tests,
+affected Blaze appearance/close tests, Qt5 syntax and source guards pass.
+Evidence is in `build/pag4/f2/line-spacing/`. This does not establish new physical
+device acceptance.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

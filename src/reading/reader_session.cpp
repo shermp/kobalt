@@ -1132,6 +1132,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     opening.current = current;
     webKitPositionChanged_ = false;
     webKitFontChanged_ = false;
+    webKitLineSpacingChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     const auto renderer = selection.renderer;
     webKit_ = selection.backend == renderingEngine::Backend::WebKit;
@@ -1270,6 +1271,14 @@ int webKitGap(const QJsonObject &state, int fontPixels, int columns)
             : 0;
 }
 
+retained::Appearance webKitAppearance(const QJsonObject &state, QSize body)
+{
+    const auto pixels = state.value("font_pixels").toInt(18);
+    const auto columns = webKitColumns(state, body);
+    return { unsigned(pixels), unsigned(columns), unsigned(webKitGap(state, pixels, columns)),
+             uint16_t(state.value("line_spacing").toInt(defaultLineSpacing)) };
+}
+
 void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, int delta,
                      const QByteArray &fingerprint)
 {
@@ -1300,6 +1309,8 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     const auto column = page.pages.chapterPage.value();
     const auto columns = page.pages.chapterPages.value();
     frame.state["font_pixels"] = int(page.appearance.fontPixels);
+    frame.state["line_spacing"] = int(page.appearance.lineSpacing);
+    frame.state["line_spacing_version"] = 1;
     frame.state["page"] = column;
     frame.state["pages"] = columns;
     frame.state["chapter_page"] = column + 1;
@@ -1355,10 +1366,8 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
     }
     const auto lease = lease_;
     const auto job = revision;
-    const auto pixels = output.frame.state.value("font_pixels").toInt();
     const auto margins = webKitMargins(output.frame.state);
-    const auto columns = webKitColumns(output.frame.state, size);
-    const auto gap = webKitGap(output.frame.state, pixels, columns);
+    const auto renderAppearance = webKitAppearance(output.frame.state, size);
     webKitClient_ = new webkit::BookClient(renderer, std::move(output.webSource), capacity);
     const auto anchor = webKitClient_->contains(output.webStart) ? output.webStart : Location{};
     QPointer<ReaderSession> guard(this);
@@ -1381,7 +1390,7 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
             guard->completeOpening(std::move(output), identity, finished, lease, job);
     };
     webKitClient_->render(
-            size, { unsigned(pixels), unsigned(columns), unsigned(gap) }, 0, newestLayout->load(),
+            size, renderAppearance, 0, newestLayout->load(),
             [guard, lease, job](webkit::Page page) {
                 if (!guard || guard->revision != job || guard->lease_ != lease)
                     return;
@@ -1422,15 +1431,11 @@ void ReaderSession::dispatchWebKit()
     const auto anchor = webKitClient_->destination(target, fingerprint, &fragment);
     const auto lease = lease_;
     const auto job = revision;
-    const auto pixels = desired.value("font_pixels").toInt(18);
     const auto margins = webKitMargins(desired);
-    const auto columns = webKitColumns(desired, desiredSize);
-    const auto gap = webKitGap(desired, pixels, columns);
     const auto applied = appearance::Requested::fromResolvedState(desired);
     QPointer<ReaderSession> guard(this);
     webKitClient_->render(
-            desiredSize, { unsigned(pixels), unsigned(columns), unsigned(gap) }, delta,
-            newestLayout->load(),
+            desiredSize, webKitAppearance(desired, desiredSize), delta, newestLayout->load(),
             [guard, lease, job, delta, target, applied](webkit::Page result) {
                 if (!guard || guard->lease_ != lease)
                     return;
@@ -1450,6 +1455,9 @@ void ReaderSession::dispatchWebKit()
                     guard->webKitPositionChanged_ |= delta != 0 || !target.isEmpty();
                     guard->webKitFontChanged_ |= guard->frame.state.value("font_pixels").toInt()
                             != int(result.appearance.fontPixels);
+                    guard->webKitLineSpacingChanged_ |=
+                            guard->frame.state.value("line_spacing").toInt()
+                            != int(result.appearance.lineSpacing);
                     applied.replaceIn(guard->frame.state);
                     applyWebKitPage(guard->frame, result, job, delta, guard->fingerprint);
                 } else if (!result.boundary) {
@@ -1729,6 +1737,13 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
             settings.replaceIn(next);
         auto supported = desired;
         supported["font_pixels"] = qBound(8, next.value("font_pixels").toInt(18), 96);
+        const auto spacingValue = next.value("line_spacing");
+        const int lineSpacing = spacingValue.toInt(defaultLineSpacing);
+        if (!spacingValue.isDouble() || spacingValue.toDouble() != lineSpacing || lineSpacing < 100
+            || lineSpacing > maximumLineSpacing)
+            return;
+        supported["line_spacing"] = lineSpacing;
+        supported["line_spacing_version"] = 1;
         for (const auto *key : appearance::marginKeys) {
             const auto value = next.value(key);
             if (!value.isUndefined()) {
@@ -2714,10 +2729,8 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
             return;
         }
         webKitClient_->render(
-                imageBodySize(),
-                { unsigned(fontSize()), unsigned(frame.state.value("columns").toInt(1)),
-                  unsigned(frame.state.value("column_spacing").toInt()) },
-                direction, newestLayout->load(),
+                imageBodySize(), webKitAppearance(frame.state, imageBodySize()), direction,
+                newestLayout->load(),
                 [guard, job, request, bounds, bookmarkPositions, finished](webkit::Page page) {
                     if (!guard || !guard->currentSourceFrame(job)
                         || request != guard->newestPreview->load())

@@ -87,7 +87,7 @@ bool Smoke::start(const QString &program, QStringList args)
             return;
         auto hello = encode(Hello, 1);
         if (mode == QStringLiteral("version"))
-            hello[4] = 2;
+            hello[4] = char(version + 1);
         if (mode == QStringLiteral("oversize"))
             hello[9] = 0x20;
         if (mode == QStringLiteral("truncated"))

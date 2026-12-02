@@ -69,6 +69,7 @@ struct BookPage
         put(data, appearance.fontPixels, 4);
         put(data, appearance.columns, 1);
         put(data, appearance.gap, 2);
+        put(data, appearance.lineSpacing, 2);
         put(data, uri.size(), 2);
         put(data, href.size(), 2);
         put(data, fragment.size(), 2);
@@ -83,7 +84,7 @@ struct BookPage
 
     bool decode(const std::string &data)
     {
-        constexpr unsigned header = 66;
+        constexpr unsigned header = 68;
         if (data.size() < header || !FrameSpec::decode(data, frame) || frame.color)
             return false;
         const auto *p = data.data();
@@ -92,9 +93,10 @@ struct BookPage
         appearance.fontPixels = uint32_t(read(p + 52, 4));
         appearance.columns = uint32_t(read(p + 56, 1));
         appearance.gap = uint32_t(read(p + 57, 2));
-        const auto uriSize = read(p + 59, 2), hrefSize = read(p + 61, 2);
-        const auto fragmentSize = read(p + 63, 2);
-        const auto flag = read(p + 65, 1);
+        appearance.lineSpacing = uint16_t(read(p + 59, 2));
+        const auto uriSize = read(p + 61, 2), hrefSize = read(p + 63, 2);
+        const auto fragmentSize = read(p + 65, 2);
+        const auto flag = read(p + 67, 1);
         const auto end = header + uriSize + hrefSize + fragmentSize;
         if (!revision.document || !revision.layout || !revision.frame
             || !appearance.valid(frame.width) || (column > 65535 && column != lastColumn)

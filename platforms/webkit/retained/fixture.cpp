@@ -584,7 +584,22 @@ int main(int argc, char **argv)
     bytes[57] = 1;
     bytes[58] = 2; // 513px exceeds the protocol limit.
     g_assert_false(decoded.decode(bytes));
-    g_assert_false(decoded.decode(valid.substr(0, 65)));
+    g_assert_false(decoded.decode(valid.substr(0, 67)));
+    for (const auto spacing : { 99u, 301u, 65535u }) {
+        auto invalid = request;
+        invalid.appearance.lineSpacing = uint16_t(spacing);
+        g_assert_false(decoded.decode(invalid.encode()));
+    }
+    for (const auto spacing : { 0u, 100u, 300u }) {
+        auto boundary = request;
+        boundary.appearance.lineSpacing = uint16_t(spacing);
+        g_assert_true(decoded.decode(boundary.encode()));
+        g_assert_true(decoded.appearance == boundary.appearance);
+    }
+    auto previousProtocol = spike::encode(spike::Hello, 1);
+    previousProtocol[4] = 2;
+    spike::Message message;
+    g_assert_true(spike::take(previousProtocol, message) == spike::Parse::Invalid);
     request.appearance.columns = 1;
     request.appearance.gap = 0;
     g_assert_true(decoded.decode(request.encode()));

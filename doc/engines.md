@@ -30,6 +30,12 @@ The retained renderer uses native page pagination, including publisher page brea
 
 WebKit keeps one WebView, follows the shared reader's display refresh and damage rules, and uses shared bookmark, annotation and selection presentation. The reading menu exposes font size, contents, search and marks in Standard and Zen. Hold a word in ordinary reading to look it up in the dictionary. The reader can preview an adjacent page and return to the confirmed frame. Viewport margins and single/spread requests use the shared geometry, source position and font-relative spacing settings. The shared layout controls remain gated until appearance integration; each spine item begins a new spread.
 
+Confirmed font size and line spacing save per book without a page turn. Line spacing
+uses the shared 100–300% range and reflows around the current source location.
+The host and renderer require wire version 3 together; older renderer installations
+are rejected cleanly. Additional typography and shared editing controls are still
+being integrated.
+
 | Upstream behavior | WebKit integration |
 | --- | --- |
 | Publication metadata and cover preferences | Title, author and contents come from the admitted EPUB. A cover request honors host or embedded preference and uses the other available source as fallback. Embedded covers use the admitted manifest and the shared image decoder. |

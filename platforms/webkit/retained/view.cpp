@@ -792,9 +792,10 @@ void View::show(Page page, GCancellable *cancel, Completion done, bool preview)
     apply();
 }
 
-void View::installAppearance(unsigned fontSize)
+void View::installAppearance(const Appearance &settings)
 {
-    if (fontSize == appearanceFontSize)
+    if (appearance && settings.fontPixels == installedAppearance.fontPixels
+        && settings.lineSpacing == installedAppearance.lineSpacing)
         return;
     auto *content = webkit_web_view_get_user_content_manager(view);
     if (appearance) {
@@ -804,13 +805,21 @@ void View::installAppearance(unsigned fontSize)
     // Preserve the font used when WebKit first constructs broken-image placeholders.
     constexpr char textOnlyRoot[] =
             ":root:not(:has(img, svg, image, picture, video, canvas, object, embed, input))";
-    const auto css = std::string(textOnlyAppearance ? textOnlyRoot : ":root")
-            + " { --reader-font-size: " + std::to_string(fontSize) + "px; }";
+    auto css = std::string(textOnlyAppearance ? textOnlyRoot : ":root")
+            + " { --reader-font-size: " + std::to_string(settings.fontPixels) + "px; }";
+    if (settings.lineSpacing) {
+        // A unitless ratio follows each element's font size. CSS decimals must
+        // use a dot even when the device's process locale uses a comma.
+        const auto fraction = settings.lineSpacing % 100;
+        css += "body, p, li, dd, dt, blockquote { line-height: "
+                + std::to_string(settings.lineSpacing / 100) + "." + (fraction < 10 ? "0" : "")
+                + std::to_string(fraction) + " !important; }";
+    }
     appearance = webkit_user_style_sheet_new_for_world(
             css.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_STYLE_LEVEL_USER, world,
             nullptr, nullptr);
     webkit_user_content_manager_add_style_sheet(content, appearance);
-    appearanceFontSize = fontSize;
+    installedAppearance = settings;
 }
 
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
@@ -866,10 +875,10 @@ void View::apply(unsigned previewColumns)
     const auto *uri = webkit_web_view_get_uri(view);
     if (!uri || candidate.uri != uri) {
         if (earlyAppearance || textOnlyAppearance)
-            installAppearance(candidate.appearance.fontPixels);
+            installAppearance(candidate.appearance);
         loading = true;
         if (timing) {
-            layoutTiming().earlyFontSize = appearanceFontSize;
+            layoutTiming().earlyFontSize = appearance ? installedAppearance.fontPixels : 0;
             layoutTiming().loadStartUs = g_get_monotonic_time();
         }
         webkit_web_view_load_uri(view, candidate.uri.c_str());
@@ -880,6 +889,7 @@ void View::apply(unsigned previewColumns)
 
 void View::layout(unsigned previewColumns, bool freshDocument)
 {
+    installAppearance(candidate.appearance);
     GVariantBuilder args;
     g_variant_builder_init(&args, G_VARIANT_TYPE_VARDICT);
     g_variant_builder_add(&args, "{sv}", "width", g_variant_new_uint32(candidate.width));

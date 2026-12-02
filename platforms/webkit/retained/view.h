@@ -119,7 +119,7 @@ private:
     bool paginationRTL = false, retriedDirection = false, paginationFreshDocument = false;
     unsigned paginationPreviewColumns = 0;
 #endif
-    void installAppearance(unsigned fontSize);
+    void installAppearance(const Appearance &settings);
     void apply(unsigned previewColumns = 0);
     void layout(unsigned previewColumns, bool freshDocument = false);
     void snapshot(GAsyncResult *);
@@ -130,7 +130,7 @@ private:
 
     WebKitWebView *view = nullptr;
     WebKitUserStyleSheet *appearance = nullptr;
-    unsigned appearanceFontSize = 0;
+    Appearance installedAppearance;
     Page current, candidate;
     std::optional<PageInfo> confirmed, previewInfo;
     PageInfo measured;

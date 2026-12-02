@@ -558,8 +558,10 @@ void ReadingBook::rememberAppearance()
     const auto state = checkpointState();
     QJsonObject appearance;
     if (session_->usesWebKit()) {
-        appearance::rememberTextLayout(
-                appearance, qt::object({ { "font_pixels", state.value("font_pixels") } }));
+        appearance::rememberTextLayout(appearance,
+                                       qt::object({ { "font_pixels", state.value("font_pixels") },
+                                                    { "line_spacing", state.value("line_spacing") },
+                                                    { "line_spacing_version", 1 } }));
         for (const auto *key : { "two_columns_landscape", "column_spacing_percent" })
             if (state.contains(key))
                 appearance[key] = state.value(key);
@@ -590,16 +592,18 @@ void ReadingBook::writeAppearance(int attempt)
     const auto generation = appearanceGeneration;
     const bool webKit = session_->usesWebKit();
     const bool saveBookFont = webKit && session_->webKitFontChanged();
+    const bool saveBookSpacing = webKit && session_->webKitLineSpacingChanged();
     if (!appearanceWriter)
         appearanceWriter = std::make_unique<storage::RecordWriter>();
     const std::weak_ptr<ReadingBook *> guard = alive;
     appearanceWriter->post(
             [paths = paths_, identity = identity_, legacy = statePath, appearance, webKit,
-             saveBookFont, fingerprint = digest] {
-                // A WebKit appearance edit owns only its confirmed font size.
+             saveBookFont, saveBookSpacing, fingerprint = digest] {
+                // Freeze inherited text for this book. Existing supported input
+                // changes only after an explicit, confirmed edit.
                 // Read the latest record so Blaze-only settings and unknown
                 // source companions survive an appearance-only checkpoint.
-                if (saveBookFont) {
+                if (webKit) {
                     const auto read = storage::readBookState(paths, identity, legacy);
                     if (read.status != storage::ReadStatus::Ok
                         && read.status != storage::ReadStatus::Missing)
@@ -612,9 +616,13 @@ void ReadingBook::writeAppearance(int attempt)
                     }
                     if (record.value("book").toString() != identity)
                         return false;
-                    record["font_pixels"] = appearance.value(appearance::lastTextLayoutKey)
-                                                    .toObject()
-                                                    .value("font_pixels");
+                    const auto text = appearance.value(appearance::lastTextLayoutKey).toObject();
+                    if (saveBookFont || !record.contains("font_pixels"))
+                        record["font_pixels"] = text.value("font_pixels");
+                    if (saveBookSpacing || !record.contains("line_spacing")) {
+                        record["line_spacing"] = text.value("line_spacing");
+                        record["line_spacing_version"] = 1;
+                    }
                     if (record != read.object
                         && !storage::writeBookState(paths, identity, record, legacy))
                         return false;
