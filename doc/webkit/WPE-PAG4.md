@@ -358,7 +358,8 @@ staged in an excluded task-owned cache directory, with a private profile. Tempor
 application bind mount exposes the test profile and package. The bootstrap is a
 regular temporary file, with the original saved beside it: a single-file bind mount
 correctly prevented its required safety rename and was rejected as a test setup. A device-side deadline is installed to restore the original mounts, host and
-watchdog if the host agent disappears; restoration still needs verification. An owned Alice fixture, matching PAG3's chapter
+watchdog if the host agent disappears. The user restarted the device before that
+deadline, so this supervisor was not validated as a complete recovery mechanism. An owned Alice fixture, matching PAG3's chapter
 content, is imported through Nickel's normal workflow. No live profile is opened
 through an external SQLite connection.
 
@@ -379,12 +380,28 @@ and its original visible percentage was unchanged. The second occurred during
 spread setup; SSH connectivity was then lost before closure/restoration could be
 confirmed. The cause is not established. No spread samples were accepted.
 
-The original plugin remains saved at
-`/usr/local/Kobo/.libkobalt.pag44-original`; the original application/profile files
-remain beneath the application bind mount. The device-side restore supervisor and
-queued SSH recovery are pending verification. PAG4.4 remains open; do not treat
-this as successful physical spread acceptance or remove the comparison path yet.
-Host work on the independent engine-selection model can continue without further
+After the user restarted the Forma, the original profile/application directory was
+visible again and its original renderer-launcher hash matched. The bootstrap had
+safely declined the old package layout. The preserved original plugin was restored,
+then one clean restart loaded the original reader. Its hash matches the original,
+the normal watchdog runs, and no test renderer helpers remain. The test EPUB was
+removed and Nickel's normal full rescan restored the original library count and
+visible reading percentages. The task payload and temporary menu entry were removed.
+No live profile was inspected through SQLite.
+
+Recovered diagnostics continued after SSH was lost. They contain repeated firmware
+suspend failures for `mmc2:0001:1` (error -38), with no recorded memory-pressure or
+main-thread-guard violation. This does not establish the connection-loss cause.
+They also record later forward/back input returning the unintended book to column
+zero before a menu opened; native WebKit position writeback remained disabled.
+The private diagnostics archive and restoration checks are in `build/pag4/pag44/`.
+
+PAG4.4 remains open because controlled physical spread acceptance and the repeated
+performance cohort are unfinished. Do not remove the comparison path yet. Avoid
+restarting Nickel repeatedly or relying on an unchanged framebuffer as proof of UI
+readiness. Future temporary deployments must also restore the original installation
+on a reboot; the bootstrap's real safety rename rules out a single-file bind mount.
+Host work on the independent engine-selection model continues without further
 hardware inputs.
 
 ## Limits and next milestone
