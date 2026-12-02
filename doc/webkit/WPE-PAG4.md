@@ -329,25 +329,49 @@ results from the full run are reused; its original failure log and JUnit remain 
 `build/pag4/pag44/`. The passing area selection has its own validation record.
 Qt5.2 syntax and source guards pass for the correction.
 
-Initial Qt5 and Qt6 full SDK compile/link, Pewter and packaging checks pass for
-`87ebc3e4`. Host packages will be refreshed after the painter correction before final
-device acceptance. The native full run and SDK checks are distinct from the earlier
+Qt5 and Qt6 full SDK compile/link, Pewter and packaging checks pass, including
+refreshed host packages after the painter correction (`9df9011a`). The native full run and SDK checks are distinct from the earlier
 renderer-only ARM execution. No allowlist change or saved-data format change is needed.
 
-A fresh FW4 VirtualNickel device opens the packaged WebKit reader through its imported
-Type Tester cover and accepts page input. The virtual firmware ignores the file-open
-control event, so the check uses the visible cover. Initial Qt6 VirtualNickel falls back
-to Nickel before WebKit starts because an atomic session-marker commit fails. A minimal
-Qt-only reproducer, without the observer, reports `Invalid cross-device link` with the
-same two onboard mounts. It commits successfully with identical firmware libraries
-through a private QEMU prefix without the storage alias. This is isolated test-runtime
-evidence; it is not an application workaround or a successful Qt6 reader acceptance.
-A fresh instance with that private runtime prefix remains to be validated.
+Fresh private VirtualNickel instances pass book opening, forward/back navigation,
+font-size reflow, live landscape/portrait geometry, spread navigation, suspend/resume,
+renderer termination followed by recovery on input, and clean reader shutdown.
+The profiles are Sage FW4 4.38.23852 and Libra Colour Qt6 6.0.274403. A new accepted
+WebKit frame gates each render action; live widget geometry checks rotation because
+routine diagnostic state files are snapshots unless live reporting is enabled.
+The original timeout while waiting for stale geometry is retained as test-driver
+failure evidence, alongside the successful live checks.
 
-Both initial temporary virtual devices reached their bounded timeout, copied their
-evidence into this worktree and were deleted through VirtualNickel's own cleanup.
-Pre-existing virtual devices were preserved. Forma preflight confirms an idle original
-reader and the restored PAG3 launcher identity; no PAG4 physical deployment has occurred.
+Initial Qt6 startup failed before WebKit because a QSaveFile commit reported
+`Invalid cross-device link`. An isolated Qt-only probe reproduces this with
+VirtualNickel's duplicate onboard bind mounts. A small private QEMU prefix fixes the
+save but omits Nickel firmware configuration, so it is not acceptance evidence.
+The successful instance retains the normal firmware prefix and replaces only its
+private duplicate storage mount with a symlink to the same onboard mount. The
+isolated atomic-save probe and the complete reader checks then pass. No Kobalt,
+Qt SDK or tracked VirtualNickel source workaround was added. Shared firmware caches
+were unchanged. All task-created virtual devices and private system volumes were
+deleted through VirtualNickel's CLI, with evidence copied to this worktree.
+
+Physical Forma validation is in progress. The current host and renderer bundle are
+staged in an excluded task-owned cache directory, with a private profile. Temporary
+application bind mount exposes the test profile and package. The bootstrap is a
+regular temporary file, with the original saved beside it: a single-file bind mount
+correctly prevented its required safety rename and was rejected as a test setup. A device-side deadline restores the original mounts, host and watchdog if
+the host agent disappears. An owned Alice fixture, matching PAG3's chapter
+content, is imported through Nickel's normal workflow. No live profile is opened
+through an external SQLite connection.
+
+The first production single-page Forma scenario records complete accepted-input,
+paint and flush pairs. Controlled body/native and single/spread trials are still in
+progress. Early driver attempts were rejected before measurement for stale session
+cleanup, an unverified library transition, and a retired global columns preference.
+The library-transition mistake opened a user book without turning it; the identity
+assertion stopped the driver. It was closed normally, native position writeback is
+explicitly skipped for WebKit, and the visible original percentage was unchanged.
+Subsequent openings verify the owned fixture title in the captured library screen
+before tapping, then assert its active URI. Spread trials use the supported saved
+landscape orientation and automatic two-column preference.
 
 ## Limits and next milestone
 
