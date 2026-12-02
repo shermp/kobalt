@@ -12,8 +12,8 @@ namespace retained {
 namespace {
 bool sameLayout(const Page &a, const Page &b)
 {
-    return a.uri == b.uri && a.width == b.width && a.height == b.height && a.fontSize == b.fontSize
-            && a.columns == b.columns && a.gap == b.gap;
+    return a.uri == b.uri && a.width == b.width && a.height == b.height
+            && a.appearance == b.appearance;
 }
 
 bool coldBatchEnabled(const char *name)
@@ -742,20 +742,19 @@ void View::show(Page page, GCancellable *cancel, Completion done, bool preview)
     // Historical PAG3 controls are admitted only by explicit diagnostic builds.
     const auto *mode = g_getenv("KOBALT_WPE_SPREAD_PAGES");
     if (mode) {
-        page.columns =
+        page.appearance.columns =
                 !g_strcmp0(mode, "2") || (!g_strcmp0(mode, "auto") && page.width > page.height) ? 2
                                                                                                 : 1;
         const auto *gap = g_getenv("KOBALT_WPE_SPREAD_GAP");
         const auto value = gap ? g_ascii_strtoull(gap, nullptr, 10) : 24;
-        page.gap = page.columns == 2 ? unsigned(value <= 512 ? value : 24) : 0;
+        page.appearance.gap =
+                page.appearance.columns == 2 ? unsigned(value <= 512 ? value : 24) : 0;
     }
 #endif
 
     if (!healthy || completion || page.uri.compare(0, 19, "kobalt-epub://book-") != 0 || !page.width
-        || !page.height || page.width > 2048 || page.height > 2048 || page.fontSize < 8
-        || page.fontSize > 96 || page.columns < 1 || page.columns > 2 || page.gap > 512
-        || (page.columns == 1 && page.gap) || page.gap >= page.width
-        || page.width - page.gap < page.columns || (preview && !confirmed)) {
+        || !page.height || page.width > 2048 || page.height > 2048
+        || !page.appearance.valid(page.width) || (preview && !confirmed)) {
         needsFullLayout = true;
         done(nullptr, "Invalid retained view request");
         return;
@@ -840,9 +839,10 @@ void View::tracePagination(const char *stage, JSCValue *geometry) const
                restoring            ? "rollback"
                        : previewing ? "preview"
                                     : "foreground",
-               candidate.uri.c_str(), candidate.width, candidate.height, candidate.fontSize,
-               paginationRTL, webkit_web_view_get_pagination_page_count(view), measured[0],
-               measured[1], measured[2], measured[3]);
+               candidate.uri.c_str(), candidate.width, candidate.height,
+               candidate.appearance.fontPixels, paginationRTL,
+               webkit_web_view_get_pagination_page_count(view), measured[0], measured[1],
+               measured[2], measured[3]);
 }
 #endif
 
@@ -866,7 +866,7 @@ void View::apply(unsigned previewColumns)
     const auto *uri = webkit_web_view_get_uri(view);
     if (!uri || candidate.uri != uri) {
         if (earlyAppearance || textOnlyAppearance)
-            installAppearance(candidate.fontSize);
+            installAppearance(candidate.appearance.fontPixels);
         loading = true;
         if (timing) {
             layoutTiming().earlyFontSize = appearanceFontSize;
@@ -893,7 +893,8 @@ void View::layout(unsigned previewColumns, bool freshDocument)
     g_variant_builder_add(&args, "{sv}", "reuseLayout", g_variant_new_uint32(reuse));
     g_variant_builder_add(&args, "{sv}", "previewColumns", g_variant_new_uint32(previewColumns));
     g_variant_builder_add(&args, "{sv}", "column", g_variant_new_uint32(candidate.column));
-    g_variant_builder_add(&args, "{sv}", "fontSize", g_variant_new_uint32(candidate.fontSize));
+    g_variant_builder_add(&args, "{sv}", "fontSize",
+                          g_variant_new_uint32(candidate.appearance.fontPixels));
     g_variant_builder_add(&args, "{sv}", "skipImageDecode", g_variant_new_uint32(skipImageDecode));
     const bool cold = freshDocument && !restoring && !previewing;
     g_variant_builder_add(&args, "{sv}", "coldVisibleDecode",

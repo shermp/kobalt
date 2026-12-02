@@ -344,10 +344,8 @@ void BookRender::render(uint64_t id, BookPage request, long long received)
     renderId = id;
     cancellable = g_cancellable_new();
     retained::Page candidate{ page.uri,    page.frame.width, page.frame.height,
-                              page.column, page.fontPixels,  page.href };
+                              page.column, page.appearance,  page.href };
     candidate.fragment = page.fragment;
-    candidate.columns = page.columns;
-    candidate.gap = page.gap;
     if (page.restore)
         candidate.location =
                 retained::Location{ 1,

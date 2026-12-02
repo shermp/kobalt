@@ -3,6 +3,7 @@
 #include <wpe/webkit.h>
 
 #include "page-model.h"
+#include "appearance.h"
 
 #include <array>
 #include <functional>
@@ -12,11 +13,11 @@ namespace retained {
 struct Page
 {
     std::string uri;
-    unsigned width = 0, height = 0, column = 0, fontSize = 18;
+    unsigned width = 0, height = 0, column = 0;
+    Appearance appearance;
     std::string href = {};
     std::optional<Location> location = {};
     std::string fragment = {};
-    unsigned columns = 1, gap = 0;
 };
 
 struct Word
@@ -94,9 +95,9 @@ public:
     bool sawExternalResource() const { return externalResource; }
 
 private:
-    unsigned spreadColumns() const { return candidate.columns; }
+    unsigned spreadColumns() const { return candidate.appearance.columns; }
 
-    unsigned spreadGap() const { return candidate.gap; }
+    unsigned spreadGap() const { return candidate.appearance.gap; }
 
 #ifdef KOBALT_RELATED_VIEW_PROBE
     bool preparing = false;

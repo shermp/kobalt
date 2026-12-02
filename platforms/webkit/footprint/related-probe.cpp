@@ -227,7 +227,7 @@ struct Run
     retained::Page page(unsigned spine, unsigned column) const
     {
         const auto href = Publication::href(spine);
-        return { std::string(origin) + href, width, height, column, 24, href };
+        return { std::string(origin) + href, width, height, column, { 24 }, href };
     }
 
     void checkPage(unsigned view, unsigned spine, unsigned column)

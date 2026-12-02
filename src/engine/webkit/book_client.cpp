@@ -383,19 +383,19 @@ void BookClient::searchText(const QString &query, SearchCursor cursor, SearchSco
             Qt::QueuedConnection);
 }
 
-void BookClient::render(QSize size, int fontPixels, int direction, quint64 layout, Completion done,
-                        const Location &target, const QString &fragment, bool preview,
-                        QMargins margins, int columns, int gap)
+void BookClient::render(QSize size, retained::Appearance appearance, int direction, quint64 layout,
+                        Completion done, const Location &target, const QString &fragment,
+                        bool preview, QMargins margins)
 {
     if (!failed_ && !closing_ && complete_ && candidate_.preview) {
         if (!preview)
             cancelPreview();
         if (!preview || !queuedRender_) {
             auto &queued = preview ? queuedPreview_ : queuedRender_;
-            queued = [this, size, fontPixels, direction, layout, done, target, fragment, preview,
-                      margins, columns, gap] {
-                render(size, fontPixels, direction, layout, done, target, fragment, preview,
-                       margins, columns, gap);
+            queued = [this, size, appearance, direction, layout, done, target, fragment, preview,
+                      margins] {
+                render(size, appearance, direction, layout, done, target, fragment, preview,
+                       margins);
             };
         }
         return;
@@ -409,19 +409,16 @@ void BookClient::render(QSize size, int fontPixels, int direction, quint64 layou
         done(errorPage(QStringLiteral("Invalid WebKit content margins")));
         return;
     }
-    if (columns < 1 || columns > 2 || gap < 0 || gap > 512 || (columns == 1 && gap)
-        || gap >= viewport.content.width() || viewport.content.width() - gap < columns) {
-        done(errorPage(QStringLiteral("Invalid WebKit spread geometry")));
+    if (!appearance.valid(unsigned(viewport.content.width()))) {
+        done(errorPage(QStringLiteral("Invalid WebKit appearance")));
         return;
     }
     candidateViewport_ = viewport;
     size_ = viewport.content.size();
-    fontPixels_ = fontPixels;
     layout_ = layout;
     index_ = displayed_.spineIndex;
     candidate_ = {};
-    candidate_.columns = unsigned(columns);
-    candidate_.gap = unsigned(gap);
+    candidate_.appearance = appearance;
     candidate_.preview = preview;
     if (target.valid()) {
         index_ = source_.spine.indexOf(target.href);
@@ -485,7 +482,6 @@ void BookClient::submit()
     candidate_.uri.assign(uri.constData(), uri.size());
     candidate_.href.assign(href.constData(), href.size());
     candidate_.revision = { source_.lease->generation(), layout_, next_ + 1 };
-    candidate_.fontPixels = unsigned(fontPixels_);
     renderId_ = next_ + 1;
     const auto data = candidate_.encode();
     if (data.size() > spike::maxPayload)
@@ -640,8 +636,7 @@ bool BookClient::handle(const spike::Message &message)
         return false;
     Page page;
     page.viewport = candidateViewport_;
-    page.columns = int(candidate_.columns);
-    page.gap = int(candidate_.gap);
+    page.appearance = candidate_.appearance;
     page.revision = packet.revision;
     page.image = pool_->publish(candidate_.frame, message.payload.substr(0, 36));
     if (page.image.isNull())

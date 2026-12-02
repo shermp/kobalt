@@ -454,6 +454,30 @@ before the recovery UI was reached. Failed setup evidence is retained and all
 run-owned temporary devices were removed. The SDK and headless results do not
 establish on-device acceptance. The Forma was not changed during this increment.
 
+## Appearance infrastructure in progress
+
+The host, book wire and retained renderer now share one Qt-independent appearance
+snapshot for the currently supported font size, column count and inter-page gap.
+Opening, reflow, queued previews and confirmed frames carry that snapshot together.
+The host and renderer use the same bounds checks, and retained-layout identity
+compares the complete snapshot. Confirmed font size is read from the accepted
+frame's snapshot rather than a separate requested-value capture. Outer margins
+remain content-viewport geometry.
+
+This first F1 increment keeps the existing wire bytes and version, so it requires
+no WebKit SDK rebuild or rendering-cache invalidation. Future appearance fields
+will need an explicit protocol compatibility change. Appearance persistence,
+additional typography, presets and full settings access remain unfinished.
+
+Native and FW4 ARM retained fixtures pass, as does the body-column control. The
+retained renderer and actual reader pass ASan/UBSan checks; the actual reader also
+passes normally through engine switching, margins and LTR/RTL spreads. Quick native
+tests, Qt5 syntax and source guards pass. Historical RTL fixture hashes differ with
+the current fallback-font environment, including for the unmodified `b99b658e`.
+A paired run of that exact commit and the candidate has identical fixture pixels;
+the historical baseline is preserved. Logs and the paired comparison are in
+`build/pag4/f1/`. This increment does not establish new physical-device acceptance.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

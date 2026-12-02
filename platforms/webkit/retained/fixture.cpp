@@ -273,8 +273,10 @@ void Fixture::submit()
                                 : "chapter.xhtml";
     const bool resized = step >= 7 && step < 13;
     retained::Page page{ std::string(step < 18 ? origin : secondOrigin) + name,
-                         resized ? 208u : 160u, resized ? 136u : 120u, 0,
-                         step >= 3 && step < 13 ? 26u : 18u };
+                         resized ? 208u : 160u,
+                         resized ? 136u : 120u,
+                         0,
+                         { step >= 3 && step < 13 ? 26u : 18u } };
     page.href = step >= 9 && step < 16 ? std::string("OEBPS/") + name : name;
     if (step == 1 || step == 5 || step == 8)
         page.column = 1;
@@ -297,7 +299,7 @@ void Fixture::submit()
     if (step == 16 || step == 17) {
         page.location = retained::Location{ 1, "rtl.html", { 0 }, 2, true };
         if (step == 17)
-            page.fontSize = 26;
+            page.appearance.fontPixels = 26;
     }
     if (step == 19) {
         beforeFailure = view->pageInfo();
@@ -453,9 +455,11 @@ void Fixture::previewCheck(unsigned phase)
             : phase >= 10                       ? "animated.html"
                                                 : "fixture.html";
     const bool nextColumn = (preview && phase != 4) || phase == 7;
-    retained::Page page{ base + href, resize ? 208u : 160u, resize ? 136u : 120u,
+    retained::Page page{ base + href,
+                         resize ? 208u : 160u,
+                         resize ? 136u : 120u,
                          phase == 6 ? 65535u : unsigned(nextColumn),
-                         resize || phase == 4 || phase == 6 ? 26u : 18u };
+                         { resize || phase == 4 || phase == 6 ? 26u : 18u } };
     const auto before = view->pageInfo();
     g_autoptr(GCancellable) operation = g_cancellable_new();
     timing = {};
@@ -544,12 +548,30 @@ int main(int argc, char **argv)
     request.revision = { 1, 1, 1 };
     request.uri = "kobalt-epub://book-wire/one.xhtml";
     request.href = "one.xhtml";
-    request.columns = 2;
-    request.gap = 32;
+    request.appearance.columns = 2;
+    request.appearance.gap = 32;
     const auto valid = request.encode();
     g_assert_true(decoded.decode(valid));
-    g_assert_cmpuint(decoded.columns, ==, 2);
-    g_assert_cmpuint(decoded.gap, ==, 32);
+    g_assert_cmpuint(decoded.appearance.columns, ==, 2);
+    g_assert_cmpuint(decoded.appearance.gap, ==, 32);
+    g_assert_true(decoded.appearance == request.appearance);
+    // Both boundaries enforce the same complete appearance contract. Malformed
+    // snapshots never reach the retained WebView or replace confirmed pixels.
+    for (const auto pixels : { 7u, 97u, UINT32_MAX }) {
+        auto invalid = request;
+        invalid.appearance.fontPixels = pixels;
+        g_assert_false(invalid.appearance.valid(invalid.frame.width));
+        g_assert_false(decoded.decode(invalid.encode()));
+    }
+    for (const auto pixels : { 8u, 96u }) {
+        auto boundary = request;
+        boundary.appearance.fontPixels = pixels;
+        g_assert_true(decoded.decode(boundary.encode()));
+        g_assert_true(decoded.appearance == boundary.appearance);
+    }
+    auto changed = request.appearance;
+    ++changed.fontPixels;
+    g_assert_true(changed != request.appearance);
     for (const auto columns : { 0, 3 }) {
         auto bytes = valid;
         bytes[56] = char(columns);
@@ -563,8 +585,8 @@ int main(int argc, char **argv)
     bytes[58] = 2; // 513px exceeds the protocol limit.
     g_assert_false(decoded.decode(bytes));
     g_assert_false(decoded.decode(valid.substr(0, 65)));
-    request.columns = 1;
-    request.gap = 0;
+    request.appearance.columns = 1;
+    request.appearance.gap = 0;
     g_assert_true(decoded.decode(request.encode()));
     return Fixture(argv[1]).run();
 }

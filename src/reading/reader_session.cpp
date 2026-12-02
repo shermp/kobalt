@@ -1269,16 +1269,16 @@ int webKitGap(const QJsonObject &state, int fontPixels, int columns)
             : 0;
 }
 
-void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, int fontPixels,
-                     int delta, const QByteArray &fingerprint)
+void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, int delta,
+                     const QByteArray &fingerprint)
 {
     frame.image = page.image;
     frame.imageBodySize = page.viewport.body;
     frame.imageOrigin = page.viewport.content.topLeft();
     // WebKit's supported reading paper is opaque white until dark styling is integrated.
     frame.imagePaper = Qt::white;
-    frame.state["columns"] = page.columns;
-    frame.state["column_spacing"] = page.gap;
+    frame.state["columns"] = int(page.appearance.columns);
+    frame.state["column_spacing"] = int(page.appearance.gap);
     frame.state["margin_pixels"] = page.viewport.content.left();
     frame.state["top_margin_pixels"] = page.viewport.content.top();
     frame.state["bottom_margin_pixels"] = page.viewport.body.height() - page.viewport.content.y()
@@ -1298,7 +1298,7 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     frame.error.clear();
     const auto column = page.pages.chapterPage.value();
     const auto columns = page.pages.chapterPages.value();
-    frame.state["font_pixels"] = fontPixels;
+    frame.state["font_pixels"] = int(page.appearance.fontPixels);
     frame.state["page"] = column;
     frame.state["pages"] = columns;
     frame.state["chapter_page"] = column + 1;
@@ -1327,7 +1327,7 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
                { { "render_id", double(job) },
                  { "column", column },
                  { "spine", page.spineIndex },
-                 { "font_pixels", fontPixels },
+                 { "font_pixels", int(page.appearance.fontPixels) },
                  { "turn", delta } },
                false);
     if (page.requestId)
@@ -1361,7 +1361,7 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
     webKitClient_ = new webkit::BookClient(renderer, std::move(output.webSource), capacity);
     const auto anchor = webKitClient_->contains(output.webStart) ? output.webStart : Location{};
     QPointer<ReaderSession> guard(this);
-    pendingWebKitOpen_ = [guard, lease, job, pixels, identity, finished, progress,
+    pendingWebKitOpen_ = [guard, lease, job, identity, finished, progress,
                           output = std::move(output)](webkit::Page page) mutable {
         if (!guard || guard->revision != job || guard->lease_ != lease)
             return;
@@ -1372,7 +1372,7 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
             guard->closeWebKit();
         } else {
             guard->webKitClient_->accept(page);
-            applyWebKitPage(output.frame, page, job, pixels, 0, output.digest);
+            applyWebKitPage(output.frame, page, job, 0, output.digest);
             if (progress)
                 progress(OpeningStage::Ready, 100);
         }
@@ -1380,14 +1380,14 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
             guard->completeOpening(std::move(output), identity, finished, lease, job);
     };
     webKitClient_->render(
-            size, pixels, 0, newestLayout->load(),
+            size, { unsigned(pixels), unsigned(columns), unsigned(gap) }, 0, newestLayout->load(),
             [guard, lease, job](webkit::Page page) {
                 if (!guard || guard->revision != job || guard->lease_ != lease)
                     return;
                 if (auto finish = std::exchange(guard->pendingWebKitOpen_, {}))
                     finish(std::move(page));
             },
-            anchor, {}, false, margins, columns, gap);
+            anchor, {}, false, margins);
     if (progress && guard && guard->revision == job && guard->lease_ == lease
         && guard->pendingWebKitOpen_)
         progress(OpeningStage::Ready, 0);
@@ -1427,8 +1427,9 @@ void ReaderSession::dispatchWebKit()
     const auto gap = webKitGap(desired, pixels, columns);
     QPointer<ReaderSession> guard(this);
     webKitClient_->render(
-            desiredSize, pixels, delta, newestLayout->load(),
-            [guard, lease, job, pixels, delta, target](webkit::Page result) {
+            desiredSize, { unsigned(pixels), unsigned(columns), unsigned(gap) }, delta,
+            newestLayout->load(),
+            [guard, lease, job, delta, target](webkit::Page result) {
                 if (!guard || guard->lease_ != lease)
                     return;
                 guard->running = false;
@@ -1445,7 +1446,7 @@ void ReaderSession::dispatchWebKit()
                 if (!result.image.isNull()) {
                     guard->webKitClient_->accept(result);
                     guard->webKitPositionChanged_ |= delta != 0 || !target.isEmpty();
-                    applyWebKitPage(guard->frame, result, job, pixels, delta, guard->fingerprint);
+                    applyWebKitPage(guard->frame, result, job, delta, guard->fingerprint);
                 } else if (!result.boundary) {
                     guard->frame.error = result.error;
                     guard->cancelPendingTurn();
@@ -1471,7 +1472,7 @@ void ReaderSession::dispatchWebKit()
                         guard->turnBoundary(direction);
                 });
             },
-            anchor, fragment, false, margins, columns, gap);
+            anchor, fragment, false, margins);
 }
 #endif
 
@@ -2708,7 +2709,10 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
             return;
         }
         webKitClient_->render(
-                imageBodySize(), fontSize(), direction, newestLayout->load(),
+                imageBodySize(),
+                { unsigned(fontSize()), unsigned(frame.state.value("columns").toInt(1)),
+                  unsigned(frame.state.value("column_spacing").toInt()) },
+                direction, newestLayout->load(),
                 [guard, job, request, bounds, bookmarkPositions, finished](webkit::Page page) {
                     if (!guard || !guard->currentSourceFrame(job)
                         || request != guard->newestPreview->load())
@@ -2724,8 +2728,7 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
                                                   finished(std::move(image), marked);
                                               });
                 },
-                {}, {}, true, webKitMargins(frame.state), frame.state.value("columns").toInt(1),
-                frame.state.value("column_spacing").toInt());
+                {}, {}, true, webKitMargins(frame.state));
         return;
     }
 #endif

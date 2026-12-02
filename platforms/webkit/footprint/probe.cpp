@@ -238,19 +238,20 @@ public:
         request.frame = { 57, copyFrames ? 0u : slot, width, height, 0 };
         request.revision = { 57, layoutSequence ? next + 1 : font, next + 1 };
         request.column = page;
-        request.fontPixels = font;
+        request.appearance.fontPixels = font;
         if (const auto *mode = std::getenv("KOBALT_WPE_PROBE_COLUMNS")) {
             const std::string_view columns(mode);
             check(columns == "1" || columns == "2" || columns == "auto", "invalid probe columns");
-            request.columns = columns == "2" || (columns == "auto" && width > height) ? 2 : 1;
+            request.appearance.columns =
+                    columns == "2" || (columns == "auto" && width > height) ? 2 : 1;
         }
-        if (request.columns == 2) {
+        if (request.appearance.columns == 2) {
             const auto *gap = std::getenv("KOBALT_WPE_PROBE_GAP");
             char *end = nullptr;
             const auto value = gap ? std::strtoul(gap, &end, 10) : 24;
             check((!gap || (*gap && end && !*end)) && value <= 512 && value + 2 <= width,
                   "invalid probe gap");
-            request.gap = unsigned(value);
+            request.appearance.gap = unsigned(value);
         }
         request.preview = preview;
         request.href =
