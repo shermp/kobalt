@@ -357,21 +357,35 @@ Physical Forma validation is in progress. The current host and renderer bundle a
 staged in an excluded task-owned cache directory, with a private profile. Temporary
 application bind mount exposes the test profile and package. The bootstrap is a
 regular temporary file, with the original saved beside it: a single-file bind mount
-correctly prevented its required safety rename and was rejected as a test setup. A device-side deadline restores the original mounts, host and watchdog if
-the host agent disappears. An owned Alice fixture, matching PAG3's chapter
+correctly prevented its required safety rename and was rejected as a test setup. A device-side deadline is installed to restore the original mounts, host and
+watchdog if the host agent disappears; restoration still needs verification. An owned Alice fixture, matching PAG3's chapter
 content, is imported through Nickel's normal workflow. No live profile is opened
 through an external SQLite connection.
 
 The first production single-page Forma scenario records complete accepted-input,
-paint and flush pairs. Controlled body/native and single/spread trials are still in
-progress. Early driver attempts were rejected before measurement for stale session
+paint and flush pairs. A controlled single-page body/native pair also completes:
+median input-to-paint is 204.604 ms for body columns and 204.175 ms for native;
+p95 is 227.679 and 252.890 ms respectively. This is one trial, with the same
+46-pixel font and explicit margins, not the planned repeated performance cohort.
+These are software paint/flush timings, not optical panel completion.
+
+Early driver attempts were rejected before measurement for asynchronous session
 cleanup, an unverified library transition, and a retired global columns preference.
-The library-transition mistake opened a user book without turning it; the identity
-assertion stopped the driver. It was closed normally, native position writeback is
-explicitly skipped for WebKit, and the visible original percentage was unchanged.
-Subsequent openings verify the owned fixture title in the captured library screen
-before tapping, then assert its active URI. Spread trials use the supported saved
-landscape orientation and automatic two-column preference.
+A title check against framebuffer pixels also proved insufficient: Nickel can
+retain an earlier screen during restart. Two setup attempts opened the same user
+book without turning it; the URI assertion stopped both before measurement.
+The first was closed normally, WebKit explicitly skips native position writeback,
+and its original visible percentage was unchanged. The second occurred during
+spread setup; SSH connectivity was then lost before closure/restoration could be
+confirmed. The cause is not established. No spread samples were accepted.
+
+The original plugin remains saved at
+`/usr/local/Kobo/.libkobalt.pag44-original`; the original application/profile files
+remain beneath the application bind mount. The device-side restore supervisor and
+queued SSH recovery are pending verification. PAG4.4 remains open; do not treat
+this as successful physical spread acceptance or remove the comparison path yet.
+Host work on the independent engine-selection model can continue without further
+hardware inputs.
 
 ## Limits and next milestone
 
