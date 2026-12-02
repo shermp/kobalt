@@ -8,6 +8,7 @@
 #include "reading/remaining_time.h"
 #include "reading/header_footer.h"
 #include "reading/rendering_mode.h"
+#include "reading/rendering_engine.h"
 #include "support/qt_compat.h"
 #include "check.h"
 #include <QJsonArray>
@@ -330,6 +331,49 @@ int main()
                 "Invalid time format did not fall back to detailed estimates");
     }
 
+    {
+        // Engine choice is global, independent of Blaze mode and installation availability.
+        using renderingEngine::Backend;
+        require(renderingEngine::fromPreferences({}) == Backend::Blaze,
+                "An older profile must open with Blaze");
+        for (const auto backend : { Backend::Blaze, Backend::WebKit }) {
+            const auto preferences = appearance::cleanPreferences(
+                    { { renderingEngine::preferenceKey, renderingEngine::value(backend) },
+                      { renderingMode::preferenceKey, "accurate" },
+                      { "future_option", 42 } });
+            require(renderingEngine::fromPreferences(preferences) == backend
+                            && preferences.value(renderingMode::preferenceKey) == "accurate"
+                            && preferences.value("future_option").toInt() == 42,
+                    "Engine cleanup changed Blaze mode or another saved field");
+            require(appearance::same({}, preferences),
+                    "A next-opening engine choice invalidated the current appearance");
+        }
+        for (const auto &invalid : { QJsonValue("unknown"), QJsonValue(true), QJsonValue(1) }) {
+            const auto preferences =
+                    appearance::cleanPreferences({ { renderingEngine::preferenceKey, invalid } });
+            require(renderingEngine::fromPreferences(preferences) == Backend::Blaze,
+                    "An invalid engine choice must fall back to Blaze");
+        }
+        const auto installed = renderingEngine::resolve(Backend::Blaze, "/installed/run", {}, true);
+        require(installed.backend == Backend::Blaze && installed.renderer.isEmpty()
+                        && !installed.unavailable,
+                "Installing a renderer must not activate it");
+        const auto selected = renderingEngine::resolve(Backend::WebKit, "/installed/run", {}, true);
+        require(selected.backend == Backend::WebKit && selected.renderer == "/installed/run"
+                        && !selected.unavailable,
+                "The selected engine did not use its discovered renderer");
+        const auto forced =
+                renderingEngine::resolve(Backend::Blaze, "/installed/run", "/override/run", true);
+        require(forced.backend == Backend::WebKit && forced.renderer == "/override/run"
+                        && !forced.unavailable,
+                "The explicit developer renderer override did not win");
+        require(renderingEngine::resolve(Backend::WebKit, {}, {}, true).unavailable
+                        && renderingEngine::resolve(Backend::WebKit, "/installed/run", {}, false)
+                                   .unavailable
+                        && renderingEngine::resolve(Backend::Blaze, {}, "/override/run", false)
+                                   .unavailable,
+                "An unavailable or unsupported WebKit selection silently chose another engine");
+    }
     {
         // Rendering is Hybrid without a choice. The test override wins, then
         // KOBALT_CHAPTER_MODE, then the preference.

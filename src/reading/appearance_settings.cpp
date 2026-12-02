@@ -6,6 +6,7 @@
 #include "header_footer.h"
 #include "sleep_screen.h"
 #include "rendering_mode.h"
+#include "rendering_engine.h"
 #include "render/screen_refresh.h"
 #include "session_timeout.h"
 #include "text_presets.h"
@@ -217,6 +218,7 @@ QJsonObject cleanPreferences(QJsonObject preferences)
     choice(secondaryNumberKey, secondaryNumberStyles());
     choice(headerfooter::percentageFormatKey, { "whole", "decimal" });
     choice(renderingMode::preferenceKey, { "hybrid", "fast", "accurate" });
+    choice(renderingEngine::preferenceKey, { "blaze", "webkit" });
     if (preferences.contains(sessionTimeout::preferenceKey)
         && !sessionTimeout::valid(preferences.value(sessionTimeout::preferenceKey)))
         preferences.remove(sessionTimeout::preferenceKey);

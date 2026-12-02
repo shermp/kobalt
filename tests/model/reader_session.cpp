@@ -1008,6 +1008,12 @@ int run(int argc, char **argv)
         };
         for (bool keyMode : { false, true }) {
             strings::showKeys(keyMode);
+            auto missingRenderer = request(path, std::make_shared<SourceLease>(), unavailable);
+            missingRenderer.backend = renderingEngine::Backend::WebKit;
+            reject(std::move(missingRenderer), OpeningFailureKind::HostUnavailable,
+                   "error.webkit_unavailable");
+            require(factoryCalls == 0,
+                    "A missing renderer read publication resources or rejected the book");
             auto cancelled = std::make_shared<SourceLease>();
             cancelled->cancel();
             cancelled->revoke();

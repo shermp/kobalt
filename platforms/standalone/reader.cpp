@@ -261,6 +261,7 @@ void ReaderController::begin(BookOpen book)
     request.customPinsPath = paths.customPins();
 #endif
     request.appearanceDefaults = appearance::bookDefaults(settings);
+    request.backend = renderingEngine::fromPreferences(settings);
     opening->setPublisherPageNumbers(settings.value("publisher_page_numbers").toBool());
     std::function<void(QImage)> openingCover;
     if (settings.value("show_opening_cover").toBool(true)) {

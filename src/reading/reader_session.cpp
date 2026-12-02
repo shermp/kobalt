@@ -1110,28 +1110,37 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
         };
     opening.current = current;
     webKitPositionChanged_ = false;
+    const auto selection =
+            renderingEngine::resolve(request.backend, std::move(request.webKitRenderer),
+                                     QFile::decodeName(qgetenv("KOBALT_WPE_RENDERER")),
 #ifdef KOBALT_WITH_WEBKIT
-    auto renderer = QFile::decodeName(qgetenv("KOBALT_WPE_RENDERER"));
-    if (renderer.isEmpty())
-        renderer = std::move(request.webKitRenderer);
-    webKit_ = !renderer.isEmpty();
+                                     true);
+    const auto renderer = selection.renderer;
+    webKit_ = selection.backend == renderingEngine::Backend::WebKit;
 #else
+                                     false);
     webKit_ = false;
 #endif
     kobalt::qt::invoke(
             engineWorker(),
-            [guard, opening = std::move(opening), identity, finished, lease, job
+            [guard, opening = std::move(opening), identity, finished, lease, job, selection
 #ifdef KOBALT_WITH_WEBKIT
              ,
              renderer, progress
 #endif
     ]() mutable {
                 EngineJob activity;
+                OpeningOutput output;
+                if (selection.unavailable) {
+                    output.outcome = OpeningResult::failed(OpeningFailureKind::HostUnavailable,
+                                                           "error.webkit_unavailable");
+                } else {
 #ifdef KOBALT_WITH_WEBKIT
-                auto output = renderer.isEmpty() ? runOpening(opening) : runWebKitOpening(opening);
+                    output = renderer.isEmpty() ? runOpening(opening) : runWebKitOpening(opening);
 #else
-                auto output = runOpening(opening);
+                    output = runOpening(opening);
 #endif
+                }
                 kobalt::qt::invoke(
                         qApp,
                         [guard, output = std::move(output), identity, finished, lease, job

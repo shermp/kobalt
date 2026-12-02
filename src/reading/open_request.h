@@ -2,6 +2,7 @@
 #include "publication/resource_source.h"
 #include "publication/source_lease.h"
 #include "platform/api/position_codec.h"
+#include "rendering_engine.h"
 #include <QMap>
 
 namespace kobalt {
@@ -39,7 +40,8 @@ struct OpenRequest
     QString dictionariesPath{};
     // The Kobo host reuses its original parsed-book cache path.
     bool migrateKoboDocumentCache = false;
-    // Optional out-of-process WPE launcher, supplied by an explicit host opt-in.
+    // Discovered launcher availability is separate from the profile's choice.
     QString webKitRenderer{};
+    renderingEngine::Backend backend = renderingEngine::Backend::Blaze;
 };
 } // namespace kobalt

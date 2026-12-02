@@ -161,7 +161,8 @@ The text values of a book (`font_face`, `font_pixels`, `line_spacing`, `text_ali
 
 ## Rendering, debugging and power
 
-- `rendering_mode` is `hybrid`, `fast` or `accurate`. Default Hybrid.
+- `rendering_engine` is `blaze` or `webkit`. Missing or invalid values use Blaze. It belongs to the active profile and is resolved once at book opening. Installing or temporarily losing a WebKit renderer does not change the preference. It is independent of `rendering_mode` and is not a book appearance field.
+- `rendering_mode` is `hybrid`, `fast` or `accurate`. Default Hybrid. This is Blaze's rendering mode; selecting WebKit preserves it.
   - Settings offers Hybrid and More accurate, and Fast only in debug mode. Without debug mode, a saved `fast` stays saved and opens as Hybrid.
   - A changed mode reopens the book on the engine worker with fresh source and resource caches. The position and session stay. That opening skips the parsed-book cache but does not delete it.
   - Older builds ignore the key and keep it.

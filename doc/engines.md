@@ -18,7 +18,9 @@ Some content needs whole-book layout even in chapter mode, including linked foot
 
 ## Experimental WebKit reader
 
-Blaze is the default. To select the experimental WPE renderer on Linux desktop, set `KOBALT_WPE_RENDERER` to the executable launcher. Kobo detects an executable `wpe/run` at the Kobalt installation root. [Kobo build and packaging](building.md#kobo)
+Blaze is the default. The profile preference `rendering_engine` selects `blaze` or `webkit` for the next book opening; missing or invalid values use Blaze. It is independent of Blaze's `rendering_mode`. Kobo discovers an executable `wpe/run` at the Kobalt installation root, but installing it does not activate WebKit. A selected renderer that is missing, or a build without WebKit support, reports an installation error without rejecting the publication or changing the saved preference. [Kobo build and packaging](building.md#kobo)
+
+`KOBALT_WPE_RENDERER` is an explicit developer override and takes precedence over the profile choice. On Linux desktop, point it to the executable renderer launcher. The opening resolves this choice once. To recover through the configuration file, set `rendering_engine` to `blaze` and reopen the book; remove any developer override as well. The packaged Kobo profile uses `.adds/kobalt/userdata/settings.json`. The settings selector and opening recovery controls are still being integrated.
 
 The retained renderer uses native page pagination, including publisher page breaks and `(overflow-block: paged)`. The selected SDK patches and known count, fragmentation and writing-mode limits are documented in [native pagination adoption](webkit/WPE-PAG4.md).
 

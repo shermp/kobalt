@@ -617,8 +617,9 @@ void ReaderCoordinator::prepareOpeningControls()
     }
     // Each step until the book work starts, to find time spent outside Kobalt.
     const auto step = [this](const char *name) {
-        diagnostic("opening-step", { { "step", QString::fromLatin1(name) },
-                                     { "elapsed_ms", double(run.openingTimer.elapsed()) } });
+        diagnostic("opening-step",
+                   { { "step", QString::fromLatin1(name) },
+                     { "elapsed_ms", double(run.openingTimer.elapsed()) } });
     };
     step("fonts");
     const bool armed = writeJson(activePath, kobalt::qt::object({ { "book", run.identity } }));
@@ -1226,7 +1227,8 @@ void ReaderCoordinator::load(const QJsonObject &globalPreferences)
               environment_.paths.customPins(),
               QStringLiteral(KOBALT_CONFIG_DIR "/dictionaries"),
               true,
-              QFileInfo(renderer).isExecutable() ? renderer : QString() },
+              QFileInfo(renderer).isExecutable() ? renderer : QString(),
+              kobalt::renderingEngine::fromPreferences(preferences) },
             [this](const kobalt::OpeningResult &outcome) {
                 run.openingTimings["load_and_layout_ms"] =
                         run.openingTimer.elapsed() - run.layoutStarted;

@@ -511,6 +511,7 @@
 "error.no_section_to_preview" = "No section to preview";
 "error.no_supported_native_reading_position" = "No supported native reading position";
 "error.opening_interrupted" = "Opening interrupted";
+"error.webkit_unavailable" = "WebKit is unavailable in this installation. Select Blaze to open this book.";
 "error.position_has_no_source_chapter" = "Position has no source chapter";
 "error.position_has_no_source_path" = "Position has no source path";
 "error.profile_already_in_use" = "This profile is open in another Kobalt app. Close it there and try again.";

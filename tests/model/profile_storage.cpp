@@ -5,6 +5,7 @@
 #include "storage/bookmark_store.h"
 #include "reading/sleep_screen.h"
 #include "reading/rendering_mode.h"
+#include "reading/rendering_engine.h"
 #ifndef KOBALT_TEST_NO_LIBRARY
 #  include "library/library_index.h"
 #endif
@@ -60,7 +61,8 @@ void documentCacheMigration()
     require(QFile::link(saved, retired + "/outside"), "Create a cache symlink");
     const auto prepare = [&](const std::function<bool()> &cancelled = [] { return false; }) {
         bool ready = false;
-        storage::runOnWriterThread([&] { ready = storage::prepareDocumentCache(paths, cancelled); });
+        storage::runOnWriterThread(
+                [&] { ready = storage::prepareDocumentCache(paths, cancelled); });
         return ready;
     };
     int checks = 0;
@@ -69,7 +71,8 @@ void documentCacheMigration()
     require(prepare(), "Resume document cache migration");
     require(QFile::link(saved, retired) && prepare() && !QFileInfo(retired).isSymLink(),
             "Retire a legacy cache symlink without following it");
-    require(!QFileInfo::exists(active) && !QFileInfo::exists(retired) && bytes(saved) == "saved-data",
+    require(!QFileInfo::exists(active) && !QFileInfo::exists(retired)
+                    && bytes(saved) == "saved-data",
             "Both cache trees must retire without touching the linked file");
     require(QDir().mkpath(active), "Recreate the active cache directory");
     write(active + "/new.cr3", "current-cache");
@@ -77,7 +80,8 @@ void documentCacheMigration()
             "Restart must preserve initialized cache");
     require(QDir().mkpath(retired), "Recreate the beta 9 cache after a downgrade");
     write(retired + "/old.cr3", "beta9-downgrade");
-    require(prepare() && !QFileInfo::exists(retired) && bytes(active + "/new.cr3") == "current-cache",
+    require(prepare() && !QFileInfo::exists(retired)
+                    && bytes(active + "/new.cr3") == "current-cache",
             "Upgrade after a downgrade must only retire its obsolete cache");
     require(QDir(active).removeRecursively() && QFile::link(root.path(), active),
             "Replace the initialized cache with a symlink");
@@ -381,7 +385,7 @@ int main(int argc, char **argv)
     require(!storage::readPreferences(paths.preferences()).object.contains("turn_off_wifi_on_open")
                     && !storage::readJson(paths.preferences()).contains("turn_off_wifi_on_open"),
             "Saved Wi-Fi power saver setting was not removed");
-    // Rendering: a file from an older build has no choice and opens as Fast.
+    // Rendering: a file from an older build has no choice and opens as Hybrid.
     // A saved choice survives the round trip with the other preferences.
     require(storage::writeJson(paths.preferences(),
                                qt::object({ { "schema", 1 }, { "dark_mode", true } })),
@@ -411,6 +415,25 @@ int main(int argc, char **argv)
     require(!storage::readPreferences(paths.preferences())
                      .object.contains(renderingMode::preferenceKey),
             "Invalid Rendering value was kept");
+    for (const auto backend :
+         { renderingEngine::Backend::Blaze, renderingEngine::Backend::WebKit }) {
+        auto next = older.object;
+        next[renderingEngine::preferenceKey] = renderingEngine::value(backend);
+        next[renderingMode::preferenceKey] = "accurate";
+        require(storage::writePreferences(paths.preferences(), next),
+                "Engine choice was not saved");
+        const auto saved = storage::readPreferences(paths.preferences()).object;
+        require(renderingEngine::fromPreferences(saved) == backend
+                        && saved.value(renderingMode::preferenceKey) == "accurate"
+                        && saved.value("dark_mode") == true,
+                "Engine choice did not round-trip independently of Blaze mode");
+        require(renderingEngine::resolve(backend, {}, {}, true).unavailable
+                                == (backend == renderingEngine::Backend::WebKit)
+                        && storage::readPreferences(paths.preferences())
+                                        .object.value(renderingEngine::preferenceKey)
+                                == renderingEngine::value(backend),
+                "Missing renderer availability overwrote the saved engine choice");
+    }
     write(paths.preferences(), "{\"schema\":99,\"new_option\":true}");
     const auto settingsBytes = bytes(paths.preferences());
     require(storage::readPreferences(paths.preferences()).status == ReadStatus::Unsupported
