@@ -48,6 +48,11 @@ These keys are global. When a book opens, they replace stale values in its book 
 
 The text values of a book (`font_face`, `font_pixels`, `line_spacing`, `text_alignment`, `weight_steps`, `font_weight`, `font_optical_size`, `hyphenation`) live in its book state. `last_text_layout` keeps the last values used, for `new_book_text: "last"`, with `line_spacing_version` and the `reading_ppi` they were saved at. Sizes are converted when the density differs.
 
+WebKit updates only the supported font-size fields in `last_text_layout`, preserving
+the other text settings. Confirmed margins, automatic landscape spreads and column
+spacing use the existing global keys. These writes run through the shared appearance
+writer without requiring a page turn; temporary typography does not update them.
+
 | Key | Values | Default | Notes |
 | --- | --- | --- | --- |
 | `default_font_face` | font name | `Libron` | The reading font for books without their own choice. |

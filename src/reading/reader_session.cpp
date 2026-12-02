@@ -1131,6 +1131,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
         };
     opening.current = current;
     webKitPositionChanged_ = false;
+    webKitFontChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     const auto renderer = selection.renderer;
     webKit_ = selection.backend == renderingEngine::Backend::WebKit;
@@ -1425,11 +1426,12 @@ void ReaderSession::dispatchWebKit()
     const auto margins = webKitMargins(desired);
     const auto columns = webKitColumns(desired, desiredSize);
     const auto gap = webKitGap(desired, pixels, columns);
+    const auto applied = appearance::Requested::fromResolvedState(desired);
     QPointer<ReaderSession> guard(this);
     webKitClient_->render(
             desiredSize, { unsigned(pixels), unsigned(columns), unsigned(gap) }, delta,
             newestLayout->load(),
-            [guard, lease, job, delta, target](webkit::Page result) {
+            [guard, lease, job, delta, target, applied](webkit::Page result) {
                 if (!guard || guard->lease_ != lease)
                     return;
                 guard->running = false;
@@ -1446,6 +1448,9 @@ void ReaderSession::dispatchWebKit()
                 if (!result.image.isNull()) {
                     guard->webKitClient_->accept(result);
                     guard->webKitPositionChanged_ |= delta != 0 || !target.isEmpty();
+                    guard->webKitFontChanged_ |= guard->frame.state.value("font_pixels").toInt()
+                            != int(result.appearance.fontPixels);
+                    applied.replaceIn(guard->frame.state);
                     applyWebKitPage(guard->frame, result, job, delta, guard->fingerprint);
                 } else if (!result.boundary) {
                     guard->frame.error = result.error;

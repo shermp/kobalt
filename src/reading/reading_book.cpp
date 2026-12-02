@@ -165,8 +165,8 @@ bool ReadingBook::discardQueuedWrites()
     deferredCheckpointEpoch = 0;
     deferredCloses.clear();
     bool idle = !history || history->discardQueuedWrites();
-    for (const auto *slot : { &writer, &activityWriter, &appearanceWriter, &speedWriter,
-                              &dictionaryWriter }) {
+    for (const auto *slot :
+         { &writer, &activityWriter, &appearanceWriter, &speedWriter, &dictionaryWriter }) {
         if (*slot && !(*slot)->discardQueued())
             idle = false;
     }
@@ -175,8 +175,7 @@ bool ReadingBook::discardQueuedWrites()
 
 bool ReadingBook::savesPending() const
 {
-    return activityPending || appearancePending
-            || deferredCheckpointEpoch
+    return activityPending || appearancePending || deferredCheckpointEpoch
             || !deferredCloses.isEmpty() || (activityWriter && !activityWriter->idle())
             || (appearanceWriter && !appearanceWriter->idle()) || closeCheckpointPending
             || !pendingCheckpoint.isEmpty() || (writer && !writer->idle())
@@ -321,10 +320,12 @@ ReadingActivity ReadingBook::readingActivity() const
 
 ReadingEstimates ReadingBook::estimates(bool wholeVolume) const
 {
-    const int remaining = wholeVolume ? qMax(0, session_->bookPages() - session_->bookPage())
+    const int remaining = wholeVolume
+            ? qMax(0, session_->bookPages() - session_->bookPage())
             : qBound(0, session_->mainPages() - session_->mainPage(), session_->mainPages());
     const auto mainTime = [&](ReadingEstimates estimate) {
-        if (!wholeVolume && estimate.bookMilliseconds >= 0 && session_->mainPages() != session_->bookPages()) {
+        if (!wholeVolume && estimate.bookMilliseconds >= 0
+            && session_->mainPages() != session_->bookPages()) {
             const int wholeRemaining = qMax(1, session_->bookPages() - session_->bookPage());
             estimate.bookMilliseconds =
                     qint64(double(estimate.bookMilliseconds) * remaining / wholeRemaining);
@@ -552,13 +553,19 @@ void ReadingBook::resumeDeferredCheckpoints()
 
 void ReadingBook::rememberAppearance()
 {
-    if (session_->usesWebKit())
-        return;
     if (session_->temporaryTypography())
         return;
     const auto state = checkpointState();
     QJsonObject appearance;
-    appearance::rememberTextLayout(appearance, state);
+    if (session_->usesWebKit()) {
+        appearance::rememberTextLayout(
+                appearance, qt::object({ { "font_pixels", state.value("font_pixels") } }));
+        for (const auto *key : { "two_columns_landscape", "column_spacing_percent" })
+            if (state.contains(key))
+                appearance[key] = state.value(key);
+    } else {
+        appearance::rememberTextLayout(appearance, state);
+    }
     appearance::rememberPageMargins(appearance, state);
     if (appearance == rememberedAppearance && !appearanceDirty)
         return;
@@ -581,19 +588,61 @@ void ReadingBook::writeAppearance(int attempt)
 {
     const auto appearance = rememberedAppearance;
     const auto generation = appearanceGeneration;
+    const bool webKit = session_->usesWebKit();
+    const bool saveBookFont = webKit && session_->webKitFontChanged();
     if (!appearanceWriter)
         appearanceWriter = std::make_unique<storage::RecordWriter>();
     const std::weak_ptr<ReadingBook *> guard = alive;
     appearanceWriter->post(
-            [path = paths_.preferences(), appearance] {
+            [paths = paths_, identity = identity_, legacy = statePath, appearance, webKit,
+             saveBookFont, fingerprint = digest] {
+                // A WebKit appearance edit owns only its confirmed font size.
+                // Read the latest record so Blaze-only settings and unknown
+                // source companions survive an appearance-only checkpoint.
+                if (saveBookFont) {
+                    const auto read = storage::readBookState(paths, identity, legacy);
+                    if (read.status != storage::ReadStatus::Ok
+                        && read.status != storage::ReadStatus::Missing)
+                        return false;
+                    auto record = read.object;
+                    if (record.isEmpty()) {
+                        record["schema"] = 1;
+                        record["book"] = identity;
+                        record["fingerprint"] = QString::fromLatin1(fingerprint);
+                    }
+                    if (record.value("book").toString() != identity)
+                        return false;
+                    record["font_pixels"] = appearance.value(appearance::lastTextLayoutKey)
+                                                    .toObject()
+                                                    .value("font_pixels");
+                    if (record != read.object
+                        && !storage::writeBookState(paths, identity, record, legacy))
+                        return false;
+                }
+                const auto path = paths.preferences();
                 const auto previous = storage::readPreferences(path);
                 if (previous.status != storage::ReadStatus::Ok
                     && previous.status != storage::ReadStatus::Missing)
                     return false;
                 auto next = previous.object;
-                for (auto it = appearance.begin(); it != appearance.end(); ++it)
-                    next[it.key()] = it.value();
-                return next == previous.object || storage::writePreferences(path, next);
+                for (auto it = appearance.begin(); it != appearance.end(); ++it) {
+                    if (webKit
+                        && (it.key() == appearance::lastTextLayoutKey
+                            || it.key() == appearance::pageMarginsKey)) {
+                        auto fields = next.value(it.key()).toObject();
+                        const auto patch = it.value().toObject();
+                        for (auto field = patch.begin(); field != patch.end(); ++field)
+                            fields[field.key()] = field.value();
+                        next[it.key()] = fields;
+                    } else {
+                        next[it.key()] = it.value();
+                    }
+                }
+                if (next != previous.object && !storage::writePreferences(path, next))
+                    return false;
+                if (webKit && storage::profileHasUnsyncedWrites())
+                    storage::checkpointProfile();
+                return !webKit || !storage::profileHasUnsyncedWrites();
             },
             [guard, appearance, generation, attempt](bool ok) {
                 qt::invoke(
@@ -1248,15 +1297,17 @@ struct ReadingBook::CloseCheckpoint
 
 void ReadingBook::checkpointWebKit(std::function<void(bool)> done)
 {
+    rememberAppearance();
     const auto location = session_->sourceLocation();
     const auto fingerprint = session_->sourceHash();
     if (!session_->webKitPositionChanged() || !location.valid() || fingerprint.isEmpty()) {
         if (done)
-            done(true);
+            done(!appearanceDirty);
         return;
     }
     if (!writer)
         writer = std::make_unique<storage::RecordWriter>();
+    const std::weak_ptr<ReadingBook *> guard = alive;
     writer->post(
             [paths = paths_, identity = identity_, legacy = statePath, location, fingerprint,
              observed = baseline] {
@@ -1284,29 +1335,39 @@ void ReadingBook::checkpointWebKit(std::function<void(bool)> done)
                     storage::checkpointProfile();
                 return !storage::profileHasUnsyncedWrites();
             },
-            [done = std::move(done)](bool saved) {
+            [guard, done = std::move(done)](bool saved) {
                 if (done)
                     qt::invoke(
-                            QCoreApplication::instance(), [done, saved] { done(saved); },
+                            QCoreApplication::instance(),
+                            [guard, done, saved] {
+                                const auto owner = guard.lock();
+                                done(saved && owner && !(*owner)->appearanceDirty);
+                            },
                             Qt::QueuedConnection);
             });
 }
 
 void ReadingBook::checkpointForClose(std::function<void(bool)> done)
 {
+    // An explicit close retries a failed appearance save. Deferred continuations
+    // use the overload below, retaining cooldown if that retry also fails.
+    if (session_->usesWebKit() && appearanceDirty && !appearancePending)
+        appearanceFailed.invalidate();
     checkpointForClose(std::move(done), positionSaveEpoch);
 }
 
 void ReadingBook::checkpointForClose(std::function<void(bool)> done, quint64 epoch)
 {
-    if (session_->usesWebKit()) {
-        checkpointWebKit(std::move(done));
-        return;
-    }
+    if (session_->usesWebKit())
+        rememberAppearance();
     if (activityPending || appearancePending || closeCheckpointPending
         || !deferredCloses.isEmpty()) {
         deferredCheckpointEpoch = epoch;
         deferredCloses.append(std::move(done));
+        return;
+    }
+    if (session_->usesWebKit()) {
+        checkpointWebKit(std::move(done));
         return;
     }
     if (sleepingReading) {

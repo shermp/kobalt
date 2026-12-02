@@ -9,6 +9,7 @@
 #include "storage/highlight_store.h"
 #include "storage/sleep_snapshot.h"
 #include "reading/session_timeout.h"
+#include "publication/source_position.h"
 #include "platforms/kobo/common/last_read_book.h"
 #include "tests/pewter/database_formats.h"
 #include "platforms/kobo/common/reader_coordinator.h"
@@ -405,6 +406,7 @@ public:
     ReadingHistory::UtcClock utc;
     ReadingTimer::Clock readingClock;
     std::function<void(ReaderHostServices &)> configureServices;
+    QJsonObject temporaryAppearance;
 
     void open(const QString &path, QSize size = nativeSize,
               std::unique_ptr<ReaderSession> kept = {})
@@ -437,6 +439,8 @@ public:
                              lease,
                              source->resources(lease) };
         request.appearanceDefaults = appearance::bookDefaults(preferences);
+        request.temporaryAppearance = temporaryAppearance;
+        request.originalAppearance = saved;
         request.positions = positions;
         session_->open(
                 std::move(request),
@@ -825,6 +829,161 @@ private slots:
     }
 
     // Checks confirmed margins, body placement, margin hit testing and preview rollback.
+    // Appearance-only saves preserve Blaze input and unknown source companions,
+    // and finish through the shared writer before closing or reopening.
+    void webKitAppearancePersistence()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readJson(paths.preferences());
+        preferences["new_book_text"] = "book";
+        preferences[appearance::lastTextLayoutKey] =
+                QJsonObject{ { "font_face", "Keep last family" }, { "line_spacing", 175 } };
+        QVERIFY(storage::writeJson(paths.preferences(), preferences));
+        QTemporaryDir books;
+        QVERIFY(books.isValid());
+        QVERIFY(test::writeBook(books.path(), "appearance.epub", test::lookupBook()));
+        const auto path = books.filePath("appearance.epub");
+        const auto identity = QUrl::fromLocalFile(path).toString();
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        const auto fingerprint = host.session()->sourceHash();
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        const QJsonObject futureSource{ { "version", 999 }, { "future", "keep" } };
+        const QJsonObject saved{ { "schema", 1 },
+                                 { "book", identity },
+                                 { "fingerprint", QString::fromLatin1(fingerprint) },
+                                 { "font_pixels", 128 },
+                                 { "font_face", "Keep Blaze family" },
+                                 { "line_spacing", 155 },
+                                 { "dictionary_id", "keep-dictionary" },
+                                 { sourcePositionKey, futureSource } };
+        QVERIFY(storage::writeBookState(paths, identity, saved));
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        host.window()->show();
+        QCOMPARE(host.session()->state().value("font_pixels").toInt(), 96);
+        QVERIFY(!host.session()->webKitFontChanged());
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QCOMPARE(storage::readBookState(paths, identity).object.value("font_pixels"),
+                 QJsonValue(128));
+
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        const auto anchor = session->sourceLocation();
+        QVERIFY(session->adjustWebKitFont(-2));
+        QVERIFY(session->adjustWebKitFont(-2));
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "margin_pixels", readingPixels(36) },
+                                               { "top_margin_pixels", readingPixels(18) },
+                                               { "bottom_margin_pixels", readingPixels(54) },
+                                               { "two_columns_landscape", true },
+                                               { "column_spacing_percent", 200 } }));
+        QTRY_VERIFY_WITH_TIMEOUT(
+                !session->busy() && session->state().value("font_pixels").toInt() == 92, 10000);
+        QVERIFY(session->sourceLocation() == anchor);
+        QVERIFY(!session->webKitPositionChanged());
+        QTRY_COMPARE(storage::readBookState(paths, identity).object.value("font_pixels"),
+                     QJsonValue(92));
+        QTRY_VERIFY(!host.book()->savesPending());
+        const auto persisted = storage::readBookState(paths, identity).object;
+        QCOMPARE(persisted.value("font_face"), saved.value("font_face"));
+        QCOMPARE(persisted.value("line_spacing"), saved.value("line_spacing"));
+        QCOMPARE(persisted.value("dictionary_id"), saved.value("dictionary_id"));
+        QCOMPARE(persisted.value(sourcePositionKey).toObject(), futureSource);
+        const auto global = storage::readPreferences(paths.preferences()).object;
+        const auto last = global.value(appearance::lastTextLayoutKey).toObject();
+        QCOMPARE(last.value("font_pixels"), QJsonValue(92));
+        QCOMPARE(last.value("font_face"), QJsonValue("Keep last family"));
+        QCOMPARE(last.value("line_spacing"), QJsonValue(175));
+        QCOMPARE(global.value(appearance::pageMarginsKey).toObject().value("margin_pixels"),
+                 QJsonValue(36));
+        QCOMPARE(global.value("two_columns_landscape"), QJsonValue(true));
+        QCOMPARE(global.value("column_spacing_percent"), QJsonValue(200));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 4, 10000);
+        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(92));
+        QCOMPARE(host.session()->imageOrigin(), QPoint(readingPixels(36), readingPixels(18)));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        QVERIFY(test::writeBook(books.path(), "new-book.epub", test::lookupBook()));
+        host.open(books.filePath("new-book.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 5, 10000);
+        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(92));
+        host.window()->show();
+        QTRY_VERIFY(!host.book()->savesPending());
+
+        // A storage failure leaves confirmed pixels usable and reports failure
+        // to closing. An explicit retry can save after storage is restored.
+        const auto preferencesPath = paths.preferences();
+        const auto backup = preferencesPath + ".webkit-save-test";
+        QVERIFY(QFile::rename(preferencesPath, backup));
+        const auto restorePreferences = qScopeGuard([&] {
+            QDir().rmdir(preferencesPath);
+            QFile::rename(backup, preferencesPath);
+        });
+        QVERIFY(QDir().mkpath(preferencesPath));
+        QVERIFY(host.session()->adjustWebKitFont(-2));
+        QTRY_VERIFY(!host.session()->busy()
+                    && host.session()->state().value("font_pixels").toInt() == 90);
+        QTRY_VERIFY(!host.book()->savesPending());
+        const auto confirmed = host.session()->image().cacheKey();
+        bool completed = false, savedClose = true;
+        host.book()->checkpointForClose([&](bool ok) {
+            savedClose = ok;
+            completed = true;
+        });
+        QTRY_VERIFY(completed);
+        QVERIFY(!savedClose);
+        QCOMPARE(host.session()->image().cacheKey(), confirmed);
+        QVERIFY(QDir().rmdir(preferencesPath));
+        QVERIFY(QFile::rename(backup, preferencesPath));
+        completed = false;
+        host.book()->checkpointForClose([&](bool ok) {
+            savedClose = ok;
+            completed = true;
+        });
+        QTRY_VERIFY(completed);
+        QVERIFY(savedClose);
+        QCOMPARE(storage::readPreferences(preferencesPath)
+                         .object.value(appearance::lastTextLayoutKey)
+                         .toObject()
+                         .value("font_pixels"),
+                 QJsonValue(90));
+        auto temporary = host.session()->state();
+        temporary["font_pixels"] = 28;
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        const auto newIdentity = QUrl::fromLocalFile(books.filePath("new-book.epub")).toString();
+        const auto beforeTemporary = storage::readBookState(paths, newIdentity).object;
+        const auto beforePreferences = storage::readPreferences(preferencesPath).object;
+        host.temporaryAppearance = appearance::Requested::fromResolvedState(temporary).fields();
+        host.open(books.filePath("new-book.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 6, 10000);
+        host.window()->show();
+        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(28));
+        QVERIFY(host.session()->temporaryTypography());
+        QVERIFY(!host.session()->adjustWebKitFont(2));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QCOMPARE(storage::readBookState(paths, newIdentity).object, beforeTemporary);
+        QCOMPARE(storage::readPreferences(preferencesPath).object, beforePreferences);
+    }
+
     void webKitViewportMargins()
     {
         if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))

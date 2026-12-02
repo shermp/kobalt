@@ -295,6 +295,10 @@ void Reader::syncFrameState()
 
 void Reader::finishAppearanceApply()
 {
+    // The temporary WebKit font controls do not use the shared apply panel.
+    // Save only settled, confirmed settings, through the same queued writer.
+    if (session->usesWebKit() && !session->busy() && session->error().isEmpty())
+        book->rememberAppearance();
     if (appearanceEdit.applying() && !session->busy()) {
         const bool switchingAppearance = appearanceEdit.appearanceDestination();
         const bool returnToReading = appearanceEdit.destination() == AppearanceDestination::Reading;

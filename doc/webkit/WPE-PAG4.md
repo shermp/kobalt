@@ -466,8 +466,8 @@ remain content-viewport geometry.
 
 This first F1 increment keeps the existing wire bytes and version, so it requires
 no WebKit SDK rebuild or rendering-cache invalidation. Future appearance fields
-will need an explicit protocol compatibility change. Appearance persistence,
-additional typography, presets and full settings access remain unfinished.
+will need an explicit protocol compatibility change. Additional typography,
+preset editing and full settings access remain unfinished.
 
 Native and FW4 ARM retained fixtures pass, as does the body-column control. The
 retained renderer and actual reader pass ASan/UBSan checks; the actual reader also
@@ -477,6 +477,25 @@ the current fallback-font environment, including for the unmodified `b99b658e`.
 A paired run of that exact commit and the candidate has identical fixture pixels;
 the historical baseline is preserved. Logs and the paired comparison are in
 `build/pag4/f1/`. This increment does not establish new physical-device acceptance.
+
+Confirmed WebKit font edits now save through the shared appearance writer without
+a page turn. Only an explicit confirmed font change updates the book's font size;
+an opening clamp alone leaves the saved input intact. Global margins, automatic
+landscape spreads, column spacing and last-used font size use the same coalescing,
+retry and asynchronous close-draining path. Partial last-used text updates retain
+Blaze-only settings, and book writes preserve unknown source companions and other
+saved fields. Temporary typography does not enter either saved appearance.
+Confirmed frames also keep the requested settings that produced them, including
+layout choices whose immediate effect depends on orientation.
+
+The actual-reader persistence regression passes normally and under ASan/UBSan,
+including reopening, last-used defaults, storage failure and explicit retry.
+Affected Blaze appearance/close checks, quick native tests, Qt5 syntax and source
+guards pass. These results reuse the unchanged renderer validation above; no SDK
+or saved-data format changes were needed. Evidence is in
+`build/pag4/f1/persistence/`. Count invalidation still follows the request's layout
+revision; avoiding invalidation for preferences that leave current geometry
+unchanged is the next F1 refinement.
 
 ## Limits and next milestone
 

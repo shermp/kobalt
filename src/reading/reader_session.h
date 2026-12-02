@@ -245,6 +245,8 @@ public:
 
     bool webKitPositionChanged() const { return webKitPositionChanged_; }
 
+    bool webKitFontChanged() const { return webKitFontChanged_; }
+
     const Location &sourceLocation() const { return frame.sourceLocation; }
 
     // Addressable source positions can be selected before their page is known.
@@ -681,6 +683,7 @@ private:
     Location deferredOpeningSource_;
     bool webKit_ = false;
     bool webKitPositionChanged_ = false;
+    bool webKitFontChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     webkit::BookClient *webKitClient_ = nullptr;
     std::function<void(webkit::Page)> pendingWebKitOpen_;
