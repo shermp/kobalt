@@ -910,7 +910,8 @@ void ReadingPage::refreshContent(bool reading, bool now, PageTurnRefreshStrength
 {
     const auto colors = palette();
     const bool geometryChanged = renderedSize != size() || renderedTop != topHeight()
-            || renderedBottom != bottomHeight() || renderedBodySize != imageBodySize();
+            || renderedBottom != bottomHeight();
+    const bool bodyChanged = renderedBodySize != imageBodySize();
     const bool placementChanged =
             renderedOrigin != imageOrigin || renderedBody.size() != image.size();
     const bool paperChanged = renderedPaper != imagePaper;
@@ -931,8 +932,9 @@ void ReadingPage::refreshContent(bool reading, bool now, PageTurnRefreshStrength
             && (platform::screenCleanupPending(screen)
                 || pageContent.needsFullUpdate(screen->rect(), colourPreview));
     const bool animatedTurn = !changingViewport && softwareAnimation && reading
-            && animationDirection && !geometryChanged && !placementChanged && !paperChanged
-            && renderedPalette == colors.cacheKey() && !animationFrame.isNull() && !fullUpdate;
+            && animationDirection && !geometryChanged && !bodyChanged && !placementChanged
+            && !paperChanged && renderedPalette == colors.cacheKey() && !animationFrame.isNull()
+            && !fullUpdate;
     QImage outgoing;
     if (animatedTurn) {
         if (einkPreview)
@@ -942,12 +944,13 @@ void ReadingPage::refreshContent(bool reading, bool now, PageTurnRefreshStrength
         else
             outgoing = animationFrame;
     }
-    if (geometryChanged || placementChanged || paperChanged || renderedPalette != colors.cacheKey()
+    if (geometryChanged || bodyChanged || placementChanged || paperChanged
+        || renderedPalette != colors.cacheKey()
         || (!animatedTurn
             && (renderedBody.cacheKey() != image.cacheKey() || !annotationFrameDamage.isEmpty())))
         stopPageAnimation();
     using kobalt::platform::RefreshIntent;
-    const bool pageTurn = reading && !geometryChanged && !placementChanged && !paperChanged;
+    const bool pageTurn = reading && !geometryChanged;
     const bool textTurn = pageTurn && renderedPalette == colors.cacheKey()
             && pageTextOnly(renderedBody) && pageTextOnly(image);
 

@@ -6,15 +6,14 @@ PAG4 follows the approved [PAG3 recommendation](WPE-PAG3.md#pag37-architectural-
 on `feature/webkit-pag3`, which descends from `feature/webkit-snapshot-engine`
 and contains the approved PAG3 commits through `0f9f5dbf`.
 PAG4.0 is committed as `34526901`, PAG4.1 as `4b4cb92e` and PAG4.2 as `44654f02`.
-PAG4.3 promotes spread geometry into the reader request and validates single-page
-and automatic landscape layouts. The user authorized
+PAG4.3 is committed as `87ebc3e4` and promotes spread geometry into the reader
+request. PAG4.4 regression and device validation is in progress. The user authorized
 continuing and committing validated milestones without further approval stops.
 The production retained renderer now defaults to native page semantics.
 Blaze remains the default engine.
 
-The subsequent milestones integrate native reader pagination, viewport margins
-and spreads, validate regressions and device behavior, then remove the body-column
-production implementation after the regression milestone passes. Engine selection and the remaining
+Native pagination, viewport margins and spreads are integrated. Regression and
+device validation precede removing the body-column production implementation. Engine selection and the remaining
 appearance/reader features follow those milestones. No device deployment or
 profile mutation is needed for PAG4.0.
 
@@ -317,9 +316,43 @@ host-side values alongside its historical overrides. Summarize a production/cont
 cohort with `summarize-performance.mjs DIR --variants=control,pages`; the default
 still requires every historical variant and fails on an incomplete cohort.
 
+## PAG4.4 regression validation in progress
+
+The full native suite ran with `KOBALT_TEST_ALL_VARIANTS=1`. It exposed a shared
+painter regression: a full-page image dimension change was incorrectly treated as a
+reader-geometry change, suppressing a requested strong refresh. Viewport/body changes
+still suppress page animation, but reader geometry now keeps its original role in
+refresh classification. The existing strong-refresh regression passes normally and
+under ASan/UBSan. All affected UI, display and viewport checks pass with all variants,
+and actual WebKit margin/spread checks pass normally and under sanitizers. Unaffected
+results from the full run are reused; its original failure log and JUnit remain in
+`build/pag4/pag44/`. The passing area selection has its own validation record.
+Qt5.2 syntax and source guards pass for the correction.
+
+Initial Qt5 and Qt6 full SDK compile/link, Pewter and packaging checks pass for
+`87ebc3e4`. Host packages will be refreshed after the painter correction before final
+device acceptance. The native full run and SDK checks are distinct from the earlier
+renderer-only ARM execution. No allowlist change or saved-data format change is needed.
+
+A fresh FW4 VirtualNickel device opens the packaged WebKit reader through its imported
+Type Tester cover and accepts page input. The virtual firmware ignores the file-open
+control event, so the check uses the visible cover. Initial Qt6 VirtualNickel falls back
+to Nickel before WebKit starts because an atomic session-marker commit fails. A minimal
+Qt-only reproducer, without the observer, reports `Invalid cross-device link` with the
+same two onboard mounts. It commits successfully with identical firmware libraries
+through a private QEMU prefix without the storage alias. This is isolated test-runtime
+evidence; it is not an application workaround or a successful Qt6 reader acceptance.
+A fresh instance with that private runtime prefix remains to be validated.
+
+Both initial temporary virtual devices reached their bounded timeout, copied their
+evidence into this worktree and were deleted through VirtualNickel's own cleanup.
+Pre-existing virtual devices were preserved. Forma preflight confirms an idle original
+reader and the restored PAG3 launcher identity; no PAG4 physical deployment has occurred.
+
 ## Limits and next milestone
 
-These results establish dependency readiness, not reader feature completion.
+These results establish backend integration readiness, not completion of the shared
+appearance and everyday-reader features.
 The matching frames do not resolve PAG3's nested-source, table, orphan,
 `vertical-lr` or authoritative-count limitations. The FW4 runtime check is
 emulated; no new physical performance or panel-refresh claim is made.
@@ -332,9 +365,7 @@ paint change and promotes patch selection; it changes neither parsed content
 nor saved data. The new dependency identity separates binaries. No user data
 or disposable cache is cleared.
 
-Full Blaze/application suites, Qt5/Qt6 integration, VirtualNickel and physical
-Forma acceptance belong to PAG4.4 after the actual reader path is integrated.
-PAG4.4 follows with full regression, Qt5/Qt6, VirtualNickel and physical Forma
-validation, including a production-reader performance comparison. Continue through the milestones under
+PAG4.4 continues with refreshed host packages, VirtualNickel and physical Forma
+acceptance, including a production-reader performance comparison. Continue under
 the user’s unattended approval, recording validation and unresolved limits at
 each completed increment.
