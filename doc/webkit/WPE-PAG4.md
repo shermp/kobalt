@@ -449,7 +449,10 @@ Complete settings access from WebKit and later appearance/features remain
 unfinished; physical spread validation is still pending.
 Android and Kindle host bindings use the same retry API; their platform builds
 have not been run for this increment. Firmware runtime recovery checks remain
-pending, so the SDK and headless results do not establish on-device acceptance.
+pending: fresh firmware runs remained in an empty native Library after import,
+before the recovery UI was reached. Failed setup evidence is retained and all
+run-owned temporary devices were removed. The SDK and headless results do not
+establish on-device acceptance. The Forma was not changed during this increment.
 
 ## Limits and next milestone
 
