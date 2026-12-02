@@ -12,7 +12,8 @@ struct Appearance
 
     bool valid(uint32_t width) const
     {
-        return fontPixels >= 8 && fontPixels <= 96 && columns >= 1 && columns <= 2 && gap <= 512
+        // The host applies the shared physical size range at its screen density.
+        return fontPixels >= 1 && fontPixels <= 1024 && columns >= 1 && columns <= 2 && gap <= 3072
                 && (columns == 2 || gap == 0) && gap < width && width - gap >= columns
                 && (lineSpacing == 0 || (lineSpacing >= 100 && lineSpacing <= 300));
     }

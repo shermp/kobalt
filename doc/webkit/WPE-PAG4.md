@@ -525,7 +525,7 @@ Blaze cache policies remain unchanged.
 
 Alignment is not enabled by this increment: a blanket override would erase
 publisher-centered text, which the shared reader promises to preserve. Font
-discovery, the full font-size range, remaining typography and shared controls
+discovery, remaining typography and shared controls
 remain F2/F3 work.
 
 Actual-reader line-spacing, persistence, engine switching, margins and LTR/RTL
@@ -537,6 +537,28 @@ pixels, socket rejection/recovery and pool checks pass. Quick native tests,
 affected Blaze appearance/close tests, Qt5 syntax and source guards pass.
 Evidence is in `build/pag4/f2/line-spacing/`. This does not establish new physical
 device acceptance.
+
+Text size now follows the shared density-aware 6–48 pt limits when opening,
+editing and using the temporary size buttons. At 300 ppi this is 25–200 pixels.
+The former fixed 8–96 pixel cap also clipped valid saved sizes. An out-of-range
+saved input is still preserved until an explicit confirmed edit.
+
+The wire header remains 68 bytes. Version 4 raises the transport ceilings to
+1024-pixel text and 3072-pixel gaps, with the existing viewport-fit checks retained.
+The host applies its narrower physical size range. A 48 pt font's 300% spread gap
+is 600 pixels at 300 ppi, beyond the old 512-pixel limit. Host and renderer must
+be updated together; older peers reject the handshake. Automatic landscape
+spreads and gap preferences retain their existing global storage ownership.
+
+The actual-reader regression covers opening a saved 128-pixel font, both shared
+size boundaries, the largest gap, source restoration, persistence and reopening.
+It passes with native pagination, the body-column control and both frontends under
+ASan/UBSan. Existing line-spacing, persistence, engine-switching, margin and spread
+checks pass in those runs. Native/control/sanitized and FW4 ARM retained fixtures,
+wire-version rejection, transport recovery and frame-pool checks pass. Quick native
+tests, Qt5 syntax and source guards pass. Evidence is in
+`build/pag4/f2/text-size/`. A bounded read-only Forma SSH command timed out after
+its password prompt; no new package was deployed or physically accepted.
 
 ## Limits and next milestone
 

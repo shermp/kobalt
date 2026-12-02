@@ -460,8 +460,9 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             if (!state.restart)
                 output.webStart = sourceStart;
             output.savedMatches = state.savedMatches;
-            output.frame.state["font_pixels"] =
-                    qBound(8, job.saved.value("font_pixels").toInt(18), 96);
+            output.frame.state["font_pixels"] = qBound(
+                    minimumFontPixels(), job.saved.value("font_pixels").toInt(defaultFontPixels()),
+                    maximumFontPixels());
             output.frame.state["line_spacing"] =
                     qBound(100, job.saved.value("line_spacing").toInt(defaultLineSpacing),
                            maximumLineSpacing);

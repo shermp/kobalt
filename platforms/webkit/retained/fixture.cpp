@@ -557,13 +557,13 @@ int main(int argc, char **argv)
     g_assert_true(decoded.appearance == request.appearance);
     // Both boundaries enforce the same complete appearance contract. Malformed
     // snapshots never reach the retained WebView or replace confirmed pixels.
-    for (const auto pixels : { 7u, 97u, UINT32_MAX }) {
+    for (const auto pixels : { 0u, 1025u, UINT32_MAX }) {
         auto invalid = request;
         invalid.appearance.fontPixels = pixels;
         g_assert_false(invalid.appearance.valid(invalid.frame.width));
         g_assert_false(decoded.decode(invalid.encode()));
     }
-    for (const auto pixels : { 8u, 96u }) {
+    for (const auto pixels : { 1u, 1024u }) {
         auto boundary = request;
         boundary.appearance.fontPixels = pixels;
         g_assert_true(decoded.decode(boundary.encode()));
@@ -580,10 +580,12 @@ int main(int argc, char **argv)
     auto bytes = valid;
     bytes[56] = 1; // Single pages cannot carry an exposed inter-page gap.
     g_assert_false(decoded.decode(bytes));
-    bytes = valid;
-    bytes[57] = 1;
-    bytes[58] = 2; // 513px exceeds the protocol limit.
-    g_assert_false(decoded.decode(bytes));
+    auto wide = request;
+    wide.frame.width = 4096;
+    wide.appearance.gap = 3072;
+    g_assert_true(decoded.decode(wide.encode()));
+    ++wide.appearance.gap;
+    g_assert_false(decoded.decode(wide.encode()));
     g_assert_false(decoded.decode(valid.substr(0, 67)));
     for (const auto spacing : { 99u, 301u, 65535u }) {
         auto invalid = request;
@@ -597,7 +599,7 @@ int main(int argc, char **argv)
         g_assert_true(decoded.appearance == boundary.appearance);
     }
     auto previousProtocol = spike::encode(spike::Hello, 1);
-    previousProtocol[4] = 2;
+    previousProtocol[4] = spike::version - 1;
     spike::Message message;
     g_assert_true(spike::take(previousProtocol, message) == spike::Parse::Invalid);
     request.appearance.columns = 1;

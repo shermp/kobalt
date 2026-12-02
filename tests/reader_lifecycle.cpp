@@ -828,7 +828,52 @@ private slots:
         QTRY_VERIFY(firstResources.expired());
     }
 
-    // Checks confirmed margins, body placement, margin hit testing and preview rollback.
+    void webKitTextSize()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] =
+                QJsonObject{ { "font_pixels", 128 }, { "reading_ppi", readingPpi.load() } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "sizes.epub", test::lookupBook()));
+        const auto path = books.filePath("sizes.epub");
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path, { 1920, 1440 });
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        QCOMPARE(session->state().value("font_pixels"), QJsonValue(128));
+        const auto anchor = session->sourceLocation();
+        for (int pixels : { minimumFontPixels(), maximumFontPixels() }) {
+            session->editAppearance(appearance::Patch(QJsonObject{ { "font_pixels", pixels } }));
+            QTRY_VERIFY(!session->busy()
+                        && session->state().value("font_pixels").toInt() == pixels);
+            QVERIFY(session->sourceLocation() == anchor);
+        }
+        // At 300 ppi, 48 pt is 200 px and its largest shared gap is 600 px.
+        // Neither may be rejected by the former 96 px / 512 px socket limits.
+        session->editAppearance(appearance::Patch(QJsonObject{
+                { "two_columns_landscape", true }, { "column_spacing_percent", 300 } }));
+        QTRY_VERIFY(!session->busy() && session->state().value("columns").toInt() == 2);
+        QVERIFY(session->sourceLocation() == anchor);
+        QVERIFY(!session->adjustWebKitFont(2));
+        const auto identity = QUrl::fromLocalFile(path).toString();
+        QTRY_COMPARE(storage::readBookState(paths, identity).object.value("font_pixels"),
+                     QJsonValue(maximumFontPixels()));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(path, { 1920, 1440 });
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(maximumFontPixels()));
+        QCOMPARE(host.session()->state().value("columns"), QJsonValue(2));
+    }
+
     // User spacing overrides paragraph CSS, reflows at the source anchor and
     // returns to the original pixels when restored.
     void webKitLineSpacing()
@@ -839,7 +884,7 @@ private slots:
         auto preferences = storage::readPreferences(paths.preferences()).object;
         preferences["new_book_text"] = "last";
         preferences[appearance::lastTextLayoutKey] =
-                QJsonObject{ { "font_pixels", 24 },
+                QJsonObject{ { "font_pixels", minimumFontPixels() },
                              { "reading_ppi", readingPpi.load() },
                              { "line_spacing", 100 },
                              { "line_spacing_version", 1 } };
@@ -869,7 +914,7 @@ private slots:
         QTRY_COMPARE(storage::readBookState(paths, identity).object.value("line_spacing"),
                      QJsonValue(200));
         QCOMPARE(storage::readBookState(paths, identity).object.value("font_pixels"),
-                 QJsonValue(24));
+                 QJsonValue(minimumFontPixels()));
         session->editAppearance(appearance::Patch(QJsonObject{ { "line_spacing", 100 } }));
         QTRY_VERIFY(!session->busy() && session->state().value("line_spacing").toInt() == 100);
         QCOMPARE(session->pages(), pages);
@@ -890,7 +935,7 @@ private slots:
         host.open(path);
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
         QCOMPARE(host.session()->state().value("line_spacing"), QJsonValue(100));
-        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(24));
+        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(minimumFontPixels()));
     }
 
     // Appearance-only saves preserve Blaze input and unknown source companions,
@@ -922,10 +967,12 @@ private slots:
         host.shutdown();
         QTRY_VERIFY(host.idle());
         const QJsonObject futureSource{ { "version", 999 }, { "future", "keep" } };
+        const int openingFont = maximumFontPixels() + 28;
+        const int editedFont = maximumFontPixels() - 4;
         const QJsonObject saved{ { "schema", 1 },
                                  { "book", identity },
                                  { "fingerprint", QString::fromLatin1(fingerprint) },
-                                 { "font_pixels", 128 },
+                                 { "font_pixels", openingFont },
                                  { "font_face", "Keep Blaze family" },
                                  { "line_spacing", 155 },
                                  { "line_spacing_version", 1 },
@@ -935,12 +982,12 @@ private slots:
         host.open(path);
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
         host.window()->show();
-        QCOMPARE(host.session()->state().value("font_pixels").toInt(), 96);
+        QCOMPARE(host.session()->state().value("font_pixels").toInt(), maximumFontPixels());
         QVERIFY(!host.session()->webKitFontChanged());
         host.shutdown();
         QTRY_VERIFY(host.idle());
         QCOMPARE(storage::readBookState(paths, identity).object.value("font_pixels"),
-                 QJsonValue(128));
+                 QJsonValue(openingFont));
 
         host.open(path);
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
@@ -951,7 +998,7 @@ private slots:
         QTRY_COMPARE(storage::readBookState(paths, identity).object.value("line_spacing"),
                      QJsonValue(200));
         QCOMPARE(storage::readBookState(paths, identity).object.value("font_pixels"),
-                 QJsonValue(128));
+                 QJsonValue(openingFont));
         session->editAppearance(appearance::Patch(QJsonObject{ { "line_spacing", 155 } }));
         QTRY_VERIFY(!session->busy() && session->state().value("line_spacing").toInt() == 155);
         const auto anchor = session->sourceLocation();
@@ -964,11 +1011,12 @@ private slots:
                                                { "two_columns_landscape", true },
                                                { "column_spacing_percent", 200 } }));
         QTRY_VERIFY_WITH_TIMEOUT(
-                !session->busy() && session->state().value("font_pixels").toInt() == 92, 10000);
+                !session->busy() && session->state().value("font_pixels").toInt() == editedFont,
+                10000);
         QVERIFY(session->sourceLocation() == anchor);
         QVERIFY(!session->webKitPositionChanged());
         QTRY_COMPARE(storage::readBookState(paths, identity).object.value("font_pixels"),
-                     QJsonValue(92));
+                     QJsonValue(editedFont));
         QTRY_VERIFY(!host.book()->savesPending());
         const auto persisted = storage::readBookState(paths, identity).object;
         QCOMPARE(persisted.value("font_face"), saved.value("font_face"));
@@ -977,7 +1025,7 @@ private slots:
         QCOMPARE(persisted.value(sourcePositionKey).toObject(), futureSource);
         const auto global = storage::readPreferences(paths.preferences()).object;
         const auto last = global.value(appearance::lastTextLayoutKey).toObject();
-        QCOMPARE(last.value("font_pixels"), QJsonValue(92));
+        QCOMPARE(last.value("font_pixels"), QJsonValue(editedFont));
         QCOMPARE(last.value("font_face"), QJsonValue("Keep last family"));
         QCOMPARE(last.value("line_spacing"), QJsonValue(155));
         QCOMPARE(global.value(appearance::pageMarginsKey).toObject().value("margin_pixels"),
@@ -988,7 +1036,7 @@ private slots:
         QTRY_VERIFY(host.idle());
         host.open(path);
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 4, 10000);
-        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(92));
+        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(editedFont));
         QCOMPARE(host.session()->imageOrigin(), QPoint(readingPixels(36), readingPixels(18)));
         host.shutdown();
         QTRY_VERIFY(host.idle());
@@ -998,7 +1046,7 @@ private slots:
         QVERIFY(test::writeBook(books.path(), "new-book.epub", test::lookupBook()));
         host.open(books.filePath("new-book.epub"));
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 5, 10000);
-        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(92));
+        QCOMPARE(host.session()->state().value("font_pixels"), QJsonValue(editedFont));
         host.window()->show();
         QTRY_VERIFY(!host.book()->savesPending());
 
@@ -1014,7 +1062,7 @@ private slots:
         QVERIFY(QDir().mkpath(preferencesPath));
         QVERIFY(host.session()->adjustWebKitFont(-2));
         QTRY_VERIFY(!host.session()->busy()
-                    && host.session()->state().value("font_pixels").toInt() == 90);
+                    && host.session()->state().value("font_pixels").toInt() == editedFont - 2);
         QTRY_VERIFY(!host.book()->savesPending());
         const auto confirmed = host.session()->image().cacheKey();
         bool completed = false, savedClose = true;
@@ -1038,7 +1086,7 @@ private slots:
                          .object.value(appearance::lastTextLayoutKey)
                          .toObject()
                          .value("font_pixels"),
-                 QJsonValue(90));
+                 QJsonValue(editedFont - 2));
         auto temporary = host.session()->state();
         temporary["font_pixels"] = 28;
         host.shutdown();
@@ -1059,6 +1107,7 @@ private slots:
         QCOMPARE(storage::readPreferences(preferencesPath).object, beforePreferences);
     }
 
+    // Checks confirmed margins, body placement, margin hit testing and preview rollback.
     void webKitViewportMargins()
     {
         if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))

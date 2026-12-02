@@ -1496,7 +1496,7 @@ bool ReaderSession::adjustWebKitFont(int delta)
         return false;
 #ifdef KOBALT_WITH_WEBKIT
     const auto old = desired.value("font_pixels").toInt(18);
-    return setWebKitFontPixels(qBound(8, old + delta, 96));
+    return setWebKitFontPixels(qBound(minimumFontPixels(), old + delta, maximumFontPixels()));
 #else
     Q_UNUSED(delta);
     return false;
@@ -1736,7 +1736,9 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
         if (!temporaryTypography())
             settings.replaceIn(next);
         auto supported = desired;
-        supported["font_pixels"] = qBound(8, next.value("font_pixels").toInt(18), 96);
+        supported["font_pixels"] =
+                qBound(minimumFontPixels(), next.value("font_pixels").toInt(defaultFontPixels()),
+                       maximumFontPixels());
         const auto spacingValue = next.value("line_spacing");
         const int lineSpacing = spacingValue.toInt(defaultLineSpacing);
         if (!spacingValue.isDouble() || spacingValue.toDouble() != lineSpacing || lineSpacing < 100
