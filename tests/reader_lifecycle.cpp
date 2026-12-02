@@ -1201,11 +1201,25 @@ private slots:
             QTRY_VERIFY(!session->busy());
         }
         QVERIFY(session->sourceLocation() == anchors[2]);
+        const auto knownPages = session->bookPages();
+        QVERIFY(knownPages > session->pages());
+        // Changing automatic layout leaves this landscape spread unchanged.
+        // Keep the counts learned from both spine items across those requests.
+        for (const bool automatic : { false, true }) {
+            const auto before = session->layoutRevision();
+            session->editAppearance(
+                    appearance::Patch(QJsonObject{ { "two_columns_landscape", automatic } }));
+            QTRY_VERIFY(!session->busy() && session->layoutRevision() > before);
+            QCOMPARE(session->state().value("two_columns_landscape"), QJsonValue(automatic));
+            QCOMPARE(session->bookPages(), knownPages);
+            QVERIFY(session->sourceLocation() == anchors[2]);
+        }
         const auto layout = session->layoutRevision();
         session->editAppearance(
                 appearance::Patch(QJsonObject{ { "column_spacing_percent", 300 } }));
         QTRY_VERIFY(!session->busy() && session->layoutRevision() > layout);
         QCOMPARE(session->state().value("column_spacing").toInt(), session->fontSize() * 3);
+        QCOMPARE(session->bookPages(), 0);
         QVERIFY(session->sourceLocation() == anchors[2]);
         const auto spacingLayout = session->layoutRevision();
         host.window()->resize(nativeSize);

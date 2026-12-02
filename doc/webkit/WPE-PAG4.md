@@ -493,9 +493,16 @@ including reopening, last-used defaults, storage failure and explicit retry.
 Affected Blaze appearance/close checks, quick native tests, Qt5 syntax and source
 guards pass. These results reuse the unchanged renderer validation above; no SDK
 or saved-data format changes were needed. Evidence is in
-`build/pag4/f1/persistence/`. Count invalidation still follows the request's layout
-revision; avoiding invalidation for preferences that leave current geometry
-unchanged is the next F1 refinement.
+`build/pag4/f1/persistence/`.
+
+The count cache now follows the confirmed content size, supported appearance and
+publication generation. Request revisions alone do not discard previously observed
+spine counts. A real font, gap, column or viewport-size change still invalidates
+them. The LTR/RTL regression reproduces the lost count with the old rule, then
+passes normally and under ASan/UBSan with the fix. Qt5 syntax and source guards
+pass; unchanged Blaze quick-suite results from the persistence increment are reused.
+Evidence is in `build/pag4/f1/count-identity/`. This changes only the in-memory cache
+and does not resolve the existing authoritative-count limitations.
 
 ## Limits and next milestone
 

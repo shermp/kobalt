@@ -786,10 +786,13 @@ void BookClient::resourceChunk(quint64 id, unsigned offset)
 void BookClient::accept(Page &page)
 {
     const auto generation = page.pages.chapterPages.generation();
-    if (observedLayout_ != generation) {
-        observedLayout_ = generation;
+    // Request revisions also change for preferences whose effect is deferred
+    // until another orientation. Counts belong to the confirmed layout inputs.
+    if (observedLayout_.session != generation.session || displayed_.appearance != page.appearance
+        || displayed_.viewport.content.size() != page.viewport.content.size()) {
         chapterPages_.fill(0, source_.spine.size());
     }
+    observedLayout_ = generation;
     chapterPages_[page.spineIndex] = page.pages.chapterPages.value();
     qint64 prefix = page.pages.chapterPage.value();
     for (int i = 0; i < page.spineIndex; ++i) {
