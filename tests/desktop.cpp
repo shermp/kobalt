@@ -3587,6 +3587,12 @@ void tour(Fixture &fixture, const QString &name, bool screenshots)
         QVERIFY(scene("settings-time-remaining-format"));
         QVERIFY(fixture.press("settingsTimeRemainingFormat_detailed"));
         QTRY_VERIFY(!fixture.visible("settingsTimeRemainingFormatPopup"));
+        QVERIFY(revealSettingsOption(fixture, "settingsEngine"));
+        QVERIFY(fixture.press("settingsEngine"));
+        QTRY_VERIFY(fixture.visible("settingsEnginePopup"));
+        QVERIFY(scene("settings-engine"));
+        QVERIFY(fixture.press("settingsEngine_blaze"));
+        QTRY_VERIFY(!fixture.visible("settingsEnginePopup"));
         QVERIFY(revealSettingsOption(fixture, "settingsRendering"));
         QVERIFY(fixture.press("settingsRendering"));
         QTRY_VERIFY(fixture.visible("settingsRenderingPopup"));
@@ -5908,8 +5914,9 @@ void checkAndroidBrightness(int preset, bool dark, bool supportsWarmth, bool scr
     QVERIFY(revealSettingsOption(fixture, "settingsEdgeLight"));
     auto *edge = qobject_cast<QCheckBox *>(fixture.widget("settingsEdgeLight"));
     QVERIFY(edge && edge->isEnabled());
-    QCOMPARE(edge->text(), supportsWarmth ? QString("Adjust light with edge swipes")
-                                         : QString("Swipe along the left edge to adjust brightness"));
+    QCOMPARE(edge->text(),
+             supportsWarmth ? QString("Adjust light with edge swipes")
+                            : QString("Swipe along the left edge to adjust brightness"));
     if (screenshots)
         capturePages(fixture, name + "-android-brightness-controls", "settingsOptions");
     QVERIFY(fixture.press("settingsSystem"));
@@ -9760,6 +9767,7 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
     void dictionaryNestedLookup()
     {
         const bool webKit = !qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER");
+
         class NestedDictionary final : public DictionaryService
         {
         public:
@@ -12226,6 +12234,59 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
         QCOMPARE(page->chrome.slotFields[2], Field::BatteryPercentOnly);
         QTRY_COMPARE(page->slotContents[2].text, strings::percentage(percent));
+    }
+
+    void settingsRenderingEngine_data() { settingsRendering_data(); }
+
+    // Engine choice saves for the next opening and leaves the active book and Blaze mode intact.
+    void settingsRenderingEngine()
+    {
+        QFETCH(int, preset);
+        Fixture fixture(false);
+        QVERIFY(fixture.prepared);
+        selectPreview(fixture, preset);
+        QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
+        fixture.window.openBook(book);
+        QTRY_COMPARE(opened.count(), 1);
+        QTRY_VERIFY(!fixture.state().value("busy").toBool());
+        const auto save = [&](const QString &name) {
+            const auto folder = qEnvironmentVariable("KOBALT_ENGINE_CAPTURES");
+            if (folder.isEmpty())
+                return true;
+            auto *surface = fixture.window.readerWindow();
+            QImage pixels(surface->size(), QImage::Format_ARGB32_Premultiplied);
+            pixels.fill(Qt::transparent);
+            surface->render(&pixels);
+            pixels.setDotsPerMeterX(qRound(300 / 0.0254));
+            pixels.setDotsPerMeterY(qRound(300 / 0.0254));
+            return QDir().mkpath(folder)
+                    && pixels.save(folder + '/' + screenshotVariant(preset, false) + '-' + name
+                                   + ".png");
+        };
+        const auto choose = [&](const char *engine, bool blazeEnabled) {
+            QVERIFY(fixture.press("readingPage"));
+            QVERIFY(fixture.press("readingMenuSettings"));
+            QVERIFY(fixture.press("settingsSystem"));
+            QVERIFY(revealSettingsOption(fixture, "settingsEngine"));
+            auto *mode = static_cast<ui::CaptionButton *>(fixture.widget("settingsRendering"));
+            const auto caption = mode->caption();
+            QVERIFY(blazeEnabled || save("engine-entry"));
+            QVERIFY(fixture.press("settingsEngine"));
+            QTRY_VERIFY(fixture.visible("settingsEnginePopup"));
+            QVERIFY(blazeEnabled || save("engine-popup"));
+            QVERIFY(fixture.press(qPrintable(QString("settingsEngine_%1").arg(engine))));
+            QTRY_VERIFY(!fixture.visible("settingsEnginePopup"));
+            QCOMPARE(mode->isEnabled(), blazeEnabled);
+            QCOMPARE(mode->caption(), caption);
+            QVERIFY(blazeEnabled || save("engine-webkit"));
+            QVERIFY(fixture.press("settingsClose"));
+            QTRY_VERIFY(!fixture.visible("settingsPanel"));
+            QTRY_COMPARE(storage::readJson(fixture.paths.preferences()).value("rendering_engine"),
+                         QJsonValue(engine));
+            QCOMPARE(opened.count(), 1);
+        };
+        choose("webkit", false);
+        choose("blaze", true);
     }
 
     // The six-inch reader in the light theme, at 100% and at 150% interface
@@ -15390,7 +15451,7 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QVERIFY(close());
         QVERIFY(open(true));
         QCOMPARE(fixture.state().value("position").toString(), accuratePosition);
-        // Faster is not offered for now.
+        // Fast is independently available and survives reopening without Debug mode.
         QVERIFY(fixture.press("readingPage"));
         QVERIFY(fixture.press("readingMenuSettings"));
         QVERIFY(fixture.press("settingsSystem"));
@@ -15399,7 +15460,16 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QTRY_VERIFY(fixture.visible("settingsRenderingPopup"));
         QVERIFY(fixture.widget("settingsRendering_hybrid")
                 && fixture.widget("settingsRendering_accurate"));
-        QVERIFY(!fixture.window.findChild<QWidget *>("settingsRendering_fast"));
+        QVERIFY(fixture.press("settingsRendering_fast"));
+        QTRY_VERIFY(!fixture.visible("settingsRenderingPopup"));
+        QVERIFY(fixture.press("settingsClose"));
+        QTRY_COMPARE(storage::readJson(fixture.paths.preferences()).value("rendering_mode"),
+                     QJsonValue("fast"));
+        QTRY_VERIFY(!fixture.state().value("busy").toBool());
+        QCOMPARE(fixture.state().value("position").toString(), accuratePosition);
+        QVERIFY(close());
+        QVERIFY(open(true));
+        QCOMPARE(fixture.state().value("position").toString(), accuratePosition);
     }
 
     void settingsAndroidBrightness_data() { screenshotVariants(); }
@@ -16819,18 +16889,18 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QVERIFY2(fields.contains("headerFooterField_time"), qPrintable(fields.join(", ")));
         QVERIFY2(!debugFields(fields), qPrintable(fields.join(", ")));
 
-        // Debug mode is off: no Debug tab, and Faster is not an engine choice.
+        // Fast remains available independently of the Debug tab.
         QVERIFY(openSettings());
         QVERIFY(fixture.widget("settingsDebug")->isHidden());
         QVERIFY(fixture.press("settingsSystem"));
         QVERIFY(revealSettingsOption(fixture, "settingsRendering"));
         QVERIFY(fixture.press("settingsRendering"));
         QTRY_VERIFY(fixture.visible("settingsRendering_hybrid"));
-        QVERIFY(!fixture.widget("settingsRendering_fast"));
+        QVERIFY(fixture.visible("settingsRendering_fast"));
         QVERIFY(fixture.press("settingsRendering_hybrid"));
         QTRY_VERIFY(!fixture.visible("settingsRendering_hybrid"));
 
-        // The checkbox shows the tab at once, and Faster becomes a choice.
+        // The checkbox shows the tab at once without changing mode availability.
         QVERIFY(setDebugMode(true));
         QVERIFY(revealSettingsOption(fixture, "settingsRendering"));
         QVERIFY(fixture.press("settingsRendering"));
@@ -16839,9 +16909,9 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QTRY_VERIFY(!fixture.visible("settingsRendering_fast"));
         auto *rendering = static_cast<ui::CaptionButton *>(fixture.widget("settingsRendering"));
         QCOMPARE(rendering->caption(), strings::get("settings.rendering_fast").toUpper());
-        // Leaving debug mode takes Faster back to Hybrid.
+        // Leaving debug mode preserves the independently selected Blaze mode.
         QVERIFY(setDebugMode(false));
-        QCOMPARE(rendering->caption(), strings::get("settings.rendering_hybrid").toUpper());
+        QCOMPARE(rendering->caption(), strings::get("settings.rendering_fast").toUpper());
         QVERIFY(setDebugMode(true));
         QVERIFY(fixture.press("settingsDebug"));
         QTRY_VERIFY(fixture.visible("settingsDebugEvictCache"));
@@ -16869,7 +16939,7 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QCOMPARE(storage::readJson(fixture.paths.preferences())
                          .value(renderingMode::preferenceKey)
                          .toString(),
-                 QString("hybrid"));
+                 QString("fast"));
 
         // In debug mode the picker offers the performance fields.
         fields = pickerFields();

@@ -2089,12 +2089,6 @@ void Reader::connectSettingsPage(SettingsPage section)
         hideBookOnSleepOption.bind(settings->hideBookOnSleepOption);
         openingCoverOption.bind(settings->openingCoverOption);
         debugModeOption.bind(settings->debugModeOption);
-        connect(settings->debugModeOption, &QCheckBox::toggled, this, [this](bool on) {
-            if (!on && settingsRenderingMode == QLatin1String("fast")) {
-                settingsRenderingMode = renderingMode::value(renderingMode::Mode::Hybrid);
-                showSettingsFonts();
-            }
-        });
         sleepScreenButton = settings->sleepScreenButton;
         sessionTimeoutButton = settings->sessionTimeoutButton;
         automaticOpeningOption.bind(settings->automaticOpeningOption);
@@ -2144,6 +2138,12 @@ void Reader::connectSettingsPage(SettingsPage section)
         connect(settings->renderingButton, &QPushButton::clicked, this, [this, settings] {
             settings->showRenderingModes(settingsRenderingMode, [this](const QString &mode) {
                 settingsRenderingMode = mode;
+                showSettingsFonts();
+            });
+        });
+        connect(settings->renderingEngineButton, &QPushButton::clicked, this, [this, settings] {
+            settings->showRenderingEngines(settingsRenderingEngine, [this](const QString &engine) {
+                settingsRenderingEngine = engine;
                 showSettingsFonts();
             });
         });

@@ -401,9 +401,7 @@ int main(int argc, char **argv)
         require(storage::writePreferences(paths.preferences(), next),
                 "Rendering choice was not saved");
         const auto saved = storage::readPreferences(paths.preferences()).object;
-        // A saved Fast opens as Hybrid: Settings does not offer it for now.
-        const auto opens = mode == renderingMode::Mode::Fast ? renderingMode::Mode::Hybrid : mode;
-        require(renderingMode::fromPreferences(saved) == opens
+        require(renderingMode::fromPreferences(saved) == mode
                         && saved.value(renderingMode::preferenceKey).toString()
                                 == renderingMode::value(mode)
                         && saved.value("dark_mode") == true,

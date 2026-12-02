@@ -805,11 +805,11 @@ ReaderFrame capture(Engine &engine, const PositionCodec &positions, bool neighbo
     return result;
 }
 
-ReaderSession::ReaderSession(EngineFontInputs fonts, QString placeholderFamily)
-    : fonts_(std::move(fonts)), placeholderFamily_(std::move(placeholderFamily))
+namespace {
+std::shared_ptr<Engine> sessionEngine(const EngineFontInputs &fonts)
 {
     const auto worker = engineWorkerState();
-    engine_ = std::shared_ptr<Engine>(createEngine(fonts_).release(), [worker](Engine *value) {
+    return std::shared_ptr<Engine>(createEngine(fonts).release(), [worker](Engine *value) {
         // Session owners live on the GUI thread; queued jobs own the other
         // references. After the GUI has joined the worker, it can destroy a
         // retained document directly without touching either deleted Qt object.
@@ -822,6 +822,14 @@ ReaderSession::ReaderSession(EngineFontInputs fonts, QString placeholderFamily)
         auto release = std::make_shared<std::unique_ptr<Engine, DocumentDeleter>>(value);
         kobalt::qt::invoke(worker->object, [release] { release->reset(); }, Qt::QueuedConnection);
     });
+}
+} // namespace
+
+ReaderSession::ReaderSession(EngineFontInputs fonts, QString placeholderFamily)
+    : fonts_(std::move(fonts)),
+      placeholderFamily_(std::move(placeholderFamily)),
+      engine_(sessionEngine(fonts_))
+{
 }
 
 ReaderSession::ReaderSession(std::shared_ptr<Engine> retainedEngine, QString placeholderFamily)
@@ -979,6 +987,14 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
                          OpeningProgress progress, std::function<void(QImage)> coverReady,
                          std::function<void()> reusing)
 {
+    const auto selection =
+            renderingEngine::resolve(request.backend, std::move(request.webKitRenderer),
+                                     QFile::decodeName(qgetenv("KOBALT_WPE_RENDERER")),
+#ifdef KOBALT_WITH_WEBKIT
+                                     true);
+#else
+                                     false);
+#endif
     quietTurns_ = 0;
     background_->count.store(false);
     fullDocumentPending_ = false;
@@ -990,6 +1006,11 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     if (ownsLease_)
         cancelSource();
     ++revision;
+    // A retained Blaze document cannot supply WebKit's opening. Drop this
+    // facade's cached document through its existing worker-owned deleter.
+    if (selection.backend == renderingEngine::Backend::WebKit && !selection.unavailable
+        && !fingerprint.isEmpty())
+        engine_ = sessionEngine(fonts_);
     layoutReady_ = false;
     newestLayout->fetch_add(1);
     layoutClock_.start();
@@ -1110,15 +1131,10 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
         };
     opening.current = current;
     webKitPositionChanged_ = false;
-    const auto selection =
-            renderingEngine::resolve(request.backend, std::move(request.webKitRenderer),
-                                     QFile::decodeName(qgetenv("KOBALT_WPE_RENDERER")),
 #ifdef KOBALT_WITH_WEBKIT
-                                     true);
     const auto renderer = selection.renderer;
     webKit_ = selection.backend == renderingEngine::Backend::WebKit;
 #else
-                                     false);
     webKit_ = false;
 #endif
     kobalt::qt::invoke(

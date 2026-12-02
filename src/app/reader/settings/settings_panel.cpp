@@ -1238,6 +1238,10 @@ void SettingsPanel::buildSystem(QWidget *systemPage)
     systemRows->addWidget(dictionaryFontSizeButton);
     section(systemPage, systemRows, "settingsSystemEngineHeading",
             strings::get("settings.section_engine"));
+    renderingEngineButton = listAction(
+            systemPage, systemRows, "settingsEngine", strings::get("settings.rendering_engine"),
+            [] { }, true);
+    renderingEngineButton->setDescription(strings::get("settings.rendering_engine_description"));
     renderingButton = listAction(
             systemPage, systemRows, "settingsRendering", strings::get("settings.rendering"), [] { },
             true);
@@ -1277,7 +1281,8 @@ void SettingsPanel::buildSystem(QWidget *systemPage)
            std::pair{ themingButton, ui::ControlIcon::Palette },
            std::pair{ dictionaryFontButton, ui::ControlIcon::TextT },
            std::pair{ dictionaryFontSizeButton, ui::ControlIcon::Typography },
-           std::pair{ renderingButton, ui::ControlIcon::Cpu } }) {
+           std::pair{ renderingButton, ui::ControlIcon::Cpu },
+           std::pair{ renderingEngineButton, ui::ControlIcon::Cpu } }) {
         button->setIconVisible(true);
         ui::buttonIcon(button, icon);
     }
@@ -2507,15 +2512,34 @@ QString SettingsPanel::renderingModeLabel(const QString &mode)
                                                  : "settings.rendering_hybrid");
 }
 
+QString SettingsPanel::renderingEngineLabel(const QString &engine)
+{
+    return strings::get(engine == "webkit" ? "settings.engine_webkit" : "settings.engine_blaze");
+}
+
+void SettingsPanel::showRenderingEngines(const QString &current,
+                                         std::function<void(const QString &)> chosen)
+{
+    if (sheet)
+        return;
+    const QStringList engines{ "blaze", "webkit" };
+    auto *choices = openChoiceSheet("settingsEngine", strings::get("settings.rendering_engine"),
+                                    strings::get("settings.rendering_engine_description"));
+    if (choices->options().isEmpty())
+        for (const auto &engine : engines)
+            choices->add(QString("settingsEngine_%1").arg(engine), renderingEngineLabel(engine),
+                         strings::get(engine == "webkit" ? "settings.engine_webkit_description"
+                                                         : "settings.engine_blaze_description"));
+    presentChoices(engines.indexOf(current),
+                   [chosen, engines](int index) { chosen(engines[index]); });
+}
+
 void SettingsPanel::showRenderingModes(const QString &current,
                                        std::function<void(const QString &)> chosen)
 {
     if (sheet)
         return;
-    // Hybrid replaces Fast. Debug mode still offers it.
-    QStringList modes{ "hybrid", "accurate" };
-    if (debugModeOption && debugModeOption->isChecked())
-        modes.insert(1, "fast");
+    const QStringList modes{ "hybrid", "accurate", "fast" };
     auto *choices = openChoiceSheet("settingsRendering", strings::get("settings.rendering"),
                                     strings::get("settings.rendering_description"), {}, { modes });
     if (choices->options().isEmpty())

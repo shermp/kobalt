@@ -404,6 +404,29 @@ on a reboot; the bootstrap's real safety rename rules out a single-file bind mou
 Host work on the independent engine-selection model continues without further
 hardware inputs.
 
+## Engine selection integration in progress
+
+`4426761c` separates renderer availability from the profile's engine preference.
+The shared System > Engine section now offers Blaze and experimental WebKit, with
+the existing row and choice-sheet typography. Engine changes apply at the next
+opening. Selecting WebKit disables the separate Blaze mode control while retaining
+its value. Blaze's Hybrid, More accurate and Fast modes are available independently
+of Debug mode, as requested by the adoption plan.
+
+The new real-renderer lifecycle check opens a default Blaze session even when a
+renderer is available, retains it, then explicitly opens WebKit and verifies that
+the old publication resources are released. It passes normally and under ASan/UBSan,
+alongside margin and spread checks. The quick native suite, targeted opening and
+settings checks, Qt5 syntax and source guards pass. These checks use prepared SDKs;
+Qt and WebKit libraries remain uninstrumented by the application sanitizer build.
+
+The original System page and mode sheet were captured before UI edits. The new
+selector reuses their font, caption alignment, padding, divider and modal controls.
+Normal and large interface captures and a focused screen-review round are in
+`build/pag4/f0/` and `build/review/`. Earlier captures and feedback are preserved;
+no user review verdict is inferred. Opening recovery controls, complete settings
+access from WebKit and later appearance/features remain unfinished.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

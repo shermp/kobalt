@@ -155,13 +155,14 @@ System starts with System integration, which contains Open books automatically i
   - The separate Show frontlight gesture pop-up checkbox is on by default. Turn it off to keep adjusting brightness and warmth without showing or clearing the pop-up. Successful gestures still save the level, and cancellation still restores the original level and automatic setting. This choice does not disable the gestures or change platform support.
   - The Light panel changes brightness and warmth through Nickel's own settings. Moving the warmth slider turns automatic warmth off, like Nickel's slider does. Follow the device’s warmth schedule turns it back on. The device settings control bedtime.
 
-- System > Engine contains Rendering engine.
-  - Its Hybrid and More accurate choices are layout modes of Blaze. Closing Settings after a change reloads the publication at the current reading position.
+- System > Engine contains Rendering engine and Blaze rendering mode.
+  - Rendering engine selects Blaze or experimental WebKit for the next book opening, including reopening the current book. Installing a WebKit renderer does not select it.
+  - Blaze rendering mode preserves its saved value and is disabled while WebKit is selected. Its Hybrid, More accurate and Fast choices apply to Blaze. Closing Settings after a mode change reloads the publication at the current reading position.
   - Hybrid opens with the current part laid out, lays out the whole book while you read and then shows it; More accurate lays out the whole book before it opens.
   - In Hybrid, the debug header gives the initial page estimate a small share of the percentage. Most of the range follows the work of laying out the whole book.
-  - Faster, which never lays out the whole book, is offered only in debug mode. Turning debug mode off changes a Faster choice back to Hybrid, and a saved Faster opens as Hybrid. Saved bookmarks and annotations stay in the open session.
+  - Fast never lays out the whole book. Its page numbers remain estimates. Saved bookmarks and annotations stay in the open session.
 
-- System > Developer > Debug mode is off by default. On Kobo, Disable standby follows it. Checking it shows the Debug tab after About at once. Closing Settings saves the choice. Debug mode also offers Faster in Rendering engine and the Page turn time, Chapter load time and Book status fields in the header and footer picker.
+- System > Developer > Debug mode is off by default. On Kobo, Disable standby follows it. Checking it shows the Debug tab after About at once. Closing Settings saves the choice. Debug mode also offers the Page turn time, Chapter load time and Book status fields in the header and footer picker.
 
 The Debug tab has three sections:
 

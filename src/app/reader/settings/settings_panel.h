@@ -133,6 +133,8 @@ public:
     static QString percentageFormatLabel(const QString &format);
     void showRenderingModes(const QString &current, std::function<void(const QString &)> chosen);
     static QString renderingModeLabel(const QString &mode);
+    void showRenderingEngines(const QString &current, std::function<void(const QString &)> chosen);
+    static QString renderingEngineLabel(const QString &engine);
     void showUpdateSettings();
     void showColumns(bool landscape, bool alignChapters, int spacing,
                      std::function<void(bool, bool, int)> chosen);
@@ -241,6 +243,7 @@ public:
     ui::CaptionButton *timeRemainingFormatButton = nullptr, *percentageFormatButton = nullptr,
                       *secondaryNumbersButton = nullptr;
     ui::CaptionButton *renderingButton = nullptr;
+    ui::CaptionButton *renderingEngineButton = nullptr;
     ui::CaptionButton *verticalSpacingButton = nullptr;
     ui::CaptionButton *wordSpacingButton = nullptr, *trackingButton = nullptr,
                       *hangingPunctuationButton = nullptr, *widowsOrphansButton = nullptr;

@@ -749,6 +749,81 @@ private slots:
         directory.reset();
     }
 
+    // Opening a retained Blaze facade with WebKit releases the unused document and preserves identity.
+    void webKitEngineSwitch()
+    {
+        const auto renderer = qgetenv("KOBALT_WPE_RENDERER");
+        if (renderer.isEmpty())
+            QSKIP("Requires the standalone WebKit renderer");
+        qunsetenv("KOBALT_WPE_RENDERER");
+        renderingMode::setOverride(0);
+        const auto restoreMode = qScopeGuard([] { renderingMode::setOverride(-1); });
+        const auto restoreEnvironment =
+                qScopeGuard([renderer] { qputenv("KOBALT_WPE_RENDERER", renderer); });
+        auto firstSource = native::openLocalPublication(fixture());
+        auto secondSource = native::openLocalPublication(fixture());
+        QVERIFY(firstSource && secondSource);
+        auto firstLease = std::make_shared<SourceLease>();
+        auto secondLease = std::make_shared<SourceLease>();
+        auto reader = std::make_unique<ReaderSession>(testFonts, testPlaceholder);
+        std::unique_ptr<ReaderSession> retained;
+        std::weak_ptr<ResourceCache> firstResources;
+        bool firstOpened = false, secondOpened = false;
+        OpeningResult firstResult, secondResult;
+        const auto cleanup = qScopeGuard([&] {
+            reader.reset();
+            retained.reset();
+            firstLease->cancel();
+            secondLease->cancel();
+            bool drained = false;
+            ReaderSession::drain([&] { drained = true; });
+            if (!QTest::qWaitFor([&] { return drained; }, 10000))
+                qFatal("Engine switch did not drain");
+        });
+        const auto firstFactory = firstSource->resources(firstLease);
+        ResourceFactory observed = [firstFactory, &firstResources](
+                                           const QMap<QString, qint64> &sizes, const QString &font,
+                                           std::shared_ptr<std::atomic_bool> rejected) {
+            auto resources = firstFactory(sizes, font, std::move(rejected));
+            firstResources = resources;
+            return resources;
+        };
+        OpenRequest first{ fixture(), fixture(), nativeSize, {}, {}, firstLease, observed };
+        // Availability must not activate WebKit in a default Blaze opening.
+        first.webKitRenderer = QFile::decodeName(renderer);
+        reader->open(std::move(first), [&](OpeningResult result) {
+            firstResult = result;
+            firstOpened = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(firstOpened, 30000);
+        QVERIFY(firstResult.ready());
+        QVERIFY(!reader->usesWebKit());
+        QVERIFY(!firstResources.expired());
+        const auto fingerprint = reader->sourceHash();
+        retained = reader->retained();
+        QVERIFY(retained);
+        reader.reset();
+        OpenRequest second{ fixture(),
+                            fixture(),
+                            nativeSize,
+                            {},
+                            {},
+                            secondLease,
+                            secondSource->resources(secondLease) };
+        second.webKitRenderer = QFile::decodeName(renderer);
+        second.backend = renderingEngine::Backend::WebKit;
+        retained->open(std::move(second), [&](OpeningResult result) {
+            secondResult = result;
+            secondOpened = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(secondOpened, 10000);
+        QVERIFY(secondResult.ready());
+        QVERIFY(retained->usesWebKit());
+        QVERIFY(!retained->image().isNull());
+        QCOMPARE(retained->sourceHash(), fingerprint);
+        QTRY_VERIFY(firstResources.expired());
+    }
+
     // Checks confirmed margins, body placement, margin hit testing and preview rollback.
     void webKitViewportMargins()
     {

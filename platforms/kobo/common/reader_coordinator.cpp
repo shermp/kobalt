@@ -1654,6 +1654,11 @@ void ReaderCoordinator::startPreload(const QString &identity, const QString &pat
     // Nickel's progress and the current preferences.
     const auto originalAppearance = saved;
     const auto preferences = appearance::readerPreferences(stored, saved);
+    if (renderingEngine::resolve(renderingEngine::fromPreferences(preferences), {},
+                                 QFile::decodeName(qgetenv("KOBALT_WPE_RENDERER")), true)
+                .backend
+        == renderingEngine::Backend::WebKit)
+        return; // Only Blaze currently has a reusable closed-document session.
     renderingMode::apply(preferences);
     saved["dark_mode"] = preferences.value("dark_mode").toBool(false);
     saved["bold_reading"] = preferences.value("bold_reading").toString("off");

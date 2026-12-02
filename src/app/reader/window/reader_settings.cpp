@@ -2,6 +2,7 @@
 #include "reading/remaining_time.h"
 #include "render/page_content.h"
 #include "reading/rendering_mode.h"
+#include "reading/rendering_engine.h"
 #include "reading/sleep_screen.h"
 #include "ui/controls/buttons.h"
 #include "ui/controls/icons.h"
@@ -547,6 +548,7 @@ void Reader::openSettings()
     settingsSecondaryNumbers = secondaryNumberStyle();
     settingsPercentageFormat = headerfooter::decimalPercentages(preferences) ? "decimal" : "whole";
     settingsRenderingMode = renderingMode::value(renderingMode::fromPreferences(preferences));
+    settingsRenderingEngine = renderingEngine::value(renderingEngine::fromPreferences(preferences));
     panel->selectTheme(interfaceTheme(), themeDraft);
     publisherPageOption.set(preferences.value("publisher_page_numbers").toBool());
     sideloadedFontsFirstOption.set(preferences.value("sideloaded_fonts_first").toBool());
@@ -1094,6 +1096,7 @@ void Reader::applySettings()
     next[secondaryNumberKey] = settingsSecondaryNumbers;
     next[headerfooter::percentageFormatKey] = settingsPercentageFormat;
     next[renderingMode::preferenceKey] = settingsRenderingMode;
+    next[renderingEngine::preferenceKey] = settingsRenderingEngine;
     for (const auto *key : appearance::fallbackFontKeys)
         next[key] = settingsFontFaces.value(key).toString();
     next["bold_reading"] = bionicOption.checked() ? QStringLiteral("bold") : QStringLiteral("off");
@@ -1879,6 +1882,9 @@ void Reader::showSettingsFonts(SettingsPage section)
                 SettingsPanel::timeRemainingFormatLabel(settingsTimeRemainingFormat).toUpper());
         panel->renderingButton->setCaption(
                 SettingsPanel::renderingModeLabel(settingsRenderingMode).toUpper());
+        panel->renderingButton->setEnabled(settingsRenderingEngine != "webkit");
+        panel->renderingEngineButton->setCaption(
+                SettingsPanel::renderingEngineLabel(settingsRenderingEngine).toUpper());
         const auto dictionaryDefault = bookFace();
         const auto dictionaryFace = settingsDictionaryFontFace.isEmpty()
                 ? dictionaryDefault

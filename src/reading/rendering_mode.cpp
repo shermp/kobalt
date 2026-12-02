@@ -1,6 +1,5 @@
 #include "rendering_mode.h"
 #include "engine/engine.h"
-#include "features.h"
 #include <atomic>
 
 namespace kobalt::renderingMode {
@@ -22,12 +21,8 @@ void select()
 
 Mode fromPreferences(const QJsonObject &preferences)
 {
-    // Settings offers Fast only in debug mode: Hybrid opens as fast and ends
-    // with exact pages. Without debug mode, a saved "fast" stays in the
-    // preferences and opens as Hybrid. Fast also remains for the override
-    // and the environment.
     const auto value = preferences.value(preferenceKey).toString();
-    if (value == QLatin1String("fast") && features::debugMode(preferences))
+    if (value == QLatin1String("fast"))
         return Mode::Fast;
     return value == QLatin1String("accurate") ? Mode::Accurate : Mode::Hybrid;
 }
