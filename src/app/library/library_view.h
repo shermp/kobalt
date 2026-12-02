@@ -46,7 +46,8 @@ public:
     void setScanning(bool scanning, int found);
     void setDark(bool dark);
     void setKeyboardFactory(KeyboardFactory factory);
-    void showNotice(const QString &title, const QString &message);
+    void showNotice(const QString &title, const QString &message,
+                    std::function<void()> openWithBlaze = {});
     // The system back action: closes the topmost layer. False when only the
     // library itself is left.
     bool dismiss();

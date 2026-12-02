@@ -12,7 +12,7 @@ The Rendering engine setting selects how Blaze lays out the book.
 | --- | --- |
 | Hybrid (default) | Blaze opens at the saved passage using chapter layout, then prepares the whole book in the background. The reader adopts the completed layout on a page turn. Another appearance or a rotation goes back to the chapter, and the whole book follows again. |
 | More accurate | Blaze lays out the whole book before it opens. The reader has exact page numbers from the start. |
-| Fast (debug override) | Blaze keeps using chapter layout. This exercises reading, search and navigation while whole-book pages are unavailable. |
+| Fast | Blaze keeps using chapter layout. This exercises reading, search and navigation while whole-book pages are unavailable. |
 
 Some content needs whole-book layout even in chapter mode, including linked footnotes when the reader shows them below the text. See [reader settings](reader/settings.md), [navigation](reader/navigation.md) and [layout validation](validation/layout.md).
 
@@ -20,9 +20,11 @@ Some content needs whole-book layout even in chapter mode, including linked foot
 
 Blaze is the default. The profile preference `rendering_engine` selects `blaze` or `webkit` for the next book opening; missing or invalid values use Blaze. It is independent of Blaze's `rendering_mode`. Kobo discovers an executable `wpe/run` at the Kobalt installation root, but installing it does not activate WebKit. A selected renderer that is missing, or a build without WebKit support, reports an installation error without rejecting the publication or changing the saved preference. [Kobo build and packaging](building.md#kobo)
 
-`KOBALT_WPE_RENDERER` is an explicit developer override and takes precedence over the profile choice. On Linux desktop, point it to the executable renderer launcher. The opening resolves this choice once. Settings > System > Engine saves the preference; full settings access from an active WebKit session and dedicated opening recovery controls are still being integrated. To recover through the configuration file, set `rendering_engine` to `blaze` and reopen the book; remove any developer override as well. The packaged Kobo profile uses `.adds/kobalt/userdata/settings.json`.
+`KOBALT_WPE_RENDERER` is an explicit developer override and takes precedence over the profile choice. On Linux desktop, point it to the executable renderer launcher. The opening resolves this choice once. Settings > System > Engine saves the preference; full settings access from an active WebKit session is still being integrated. A failed WebKit opening offers **Open with Blaze**, which retries that book and requested passage once while preserving the profile's WebKit choice. This option is unavailable while a developer override forces WebKit. The packaged Kobo profile uses `.adds/kobalt/userdata/settings.json`.
 
 Only Blaze currently keeps a reusable closed document. A WebKit choice skips background Blaze preloading. Switching a retained Blaze session to WebKit drops the unused document through its existing worker-owned deleter.
+
+For configuration-file recovery, close the reader, set `rendering_engine` to `blaze` in the profile settings and reopen the book. Remove any `KOBALT_WPE_RENDERER` override as well.
 
 The retained renderer uses native page pagination, including publisher page breaks and `(overflow-block: paged)`. The selected SDK patches and known count, fragmentation and writing-mode limits are documented in [native pagination adoption](webkit/WPE-PAG4.md).
 

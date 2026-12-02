@@ -4,6 +4,7 @@
 #include <QPushButton>
 #include "platforms/kobo/common/native_light.h"
 #include "platforms/kobo/common/native_ui.h"
+#include "platforms/kobo/common/native_fallback.h"
 #include "platforms/kobo/common/reader_host_services.h"
 #include "platform/api/display_refresh.h"
 #include "platform/api/reader_refresh.h"
@@ -21,6 +22,41 @@
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
+#include <memory>
+
+// Accepting a fallback may immediately replace the opening; retained requests
+// must be consumed once, and cancellation must release them without opening.
+static void checkOpeningContinuation()
+{
+    for (bool accept : { false, true }) {
+        QObject owner;
+        QDialog dialog;
+        int calls = 0;
+        auto request = std::make_shared<int>(1);
+        std::weak_ptr<int> retained = request;
+        kobalt::bindReaderFallback(&owner, &dialog, [&, request] {
+            ++calls;
+            dialog.accept();
+        });
+        request.reset();
+        require(!retained.expired(), "fallback retains its opening until the user chooses");
+        if (accept)
+            dialog.accept();
+        else
+            dialog.reject();
+        require(calls == (accept ? 1 : 0), "fallback acceptance runs exactly once");
+        require(retained.expired(), "finished fallback releases its opening");
+        dialog.accept();
+        require(calls == (accept ? 1 : 0), "finished fallback cannot run again");
+    }
+    QDialog dialog;
+    auto owner = std::make_unique<QObject>();
+    bool opened = false;
+    kobalt::bindReaderFallback(owner.get(), &dialog, [&] { opened = true; });
+    owner.reset();
+    dialog.accept();
+    require(!opened, "destroyed opening cannot invoke its fallback");
+}
 
 extern "C" void nh_log(const char *, ...) { }
 
@@ -398,7 +434,8 @@ static void checkUpdateChannels()
                 return item;
         return static_cast<QPushButton *>(nullptr);
     };
-    require(button->height() == scheduleRow->height(), "all update actions have the same row height");
+    require(button->height() == scheduleRow->height(),
+            "all update actions have the same row height");
     button->click();
     require(pending && action("cancelUpdateCheck") && !button->isVisible(),
             "checking opens a cancellable modal");
@@ -422,7 +459,8 @@ static void checkUpdateChannels()
     require(!installed && checked == UpdateChannel::Nightly && saved == checked,
             "changing channel discards the earlier offer and checks the selected channel");
     pending("v1.0-beta.12", [&] { installed = true; });
-    require(action("updateNotNow") && action("updateNow"), "manual and automatic offers use the same actions");
+    require(action("updateNotNow") && action("updateNow"),
+            "manual and automatic offers use the same actions");
     action("updateNotNow")->click();
     require(!installed && button->isVisible(), "Not Now returns without installing");
     button->click();
@@ -443,6 +481,7 @@ static void checkUpdateChannels()
 int main(int argc, char **argv)
 {
     QApplication application(argc, argv);
+    checkOpeningContinuation();
     checkUpdateChannels();
     checkSleepRefresh();
     checkReaderRefresh();

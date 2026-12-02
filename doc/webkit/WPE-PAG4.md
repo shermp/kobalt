@@ -424,8 +424,32 @@ The original System page and mode sheet were captured before UI edits. The new
 selector reuses their font, caption alignment, padding, divider and modal controls.
 Normal and large interface captures and a focused screen-review round are in
 `build/pag4/f0/` and `build/review/`. Earlier captures and feedback are preserved;
-no user review verdict is inferred. Opening recovery controls, complete settings
-access from WebKit and later appearance/features remain unfinished.
+no user review verdict is inferred.
+
+Failed WebKit openings now offer **Open with Blaze** in the shared Library error
+dialog and Kobo opening dialog. Acceptance retries the retained book request once,
+including a requested passage, without rewriting the selected engine. Cancelling
+does not open the book. The next ordinary opening still uses the saved selection.
+The explicit developer renderer override retains precedence and does not offer
+this retry. Interface resizing keeps an already recovered Blaze document rather
+than applying the profile's WebKit selection mid-session. Configuration-file
+recovery remains documented in [Engines](../engines.md#experimental-webkit-reader).
+
+Headless checks pass normally and under ASan/UBSan for Library actions, passage
+restoration, resize and the opening dialog. Library bookkeeping is restored when a
+failed opening has already drained. The quick native suite and source guards pass;
+the final bookkeeping adjustment reuses unaffected results and reruns the recovery
+and Library checks. Pewter covers the Kobo callback's single-consumption and
+cancellation contract. Both prepared Kobo
+SDKs compile and pass Pewter. The ordinary Library gallery passes with the new
+error scene. Scene-filtered runs hit the existing scanning-animation assertion;
+the focused review reuses the successful case captures with unchanged filenames
+and verified checksums. Failure logs are preserved in `build/pag4/f0/`.
+Complete settings access from WebKit and later appearance/features remain
+unfinished; physical spread validation is still pending.
+Android and Kindle host bindings use the same retry API; their platform builds
+have not been run for this increment. Firmware runtime recovery checks remain
+pending, so the SDK and headless results do not establish on-device acceptance.
 
 ## Limits and next milestone
 

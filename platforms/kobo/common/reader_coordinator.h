@@ -78,7 +78,7 @@ public:
     bool clearBenchmarkReader();
     bool benchmarkCommand(const QString &identity, int command, int argument);
 #endif
-    bool begin(const RetainOpening &retainOpening);
+    bool begin(const RetainOpening &retainOpening, bool useBlaze = false);
     bool handleHomeKey(QKeyEvent *event);
     void forgetSleepScreen();
     // Opens the book that Kobalt showed last in the background, when it is
@@ -135,6 +135,7 @@ private:
         qint64 layoutStarted = 0;
         kobalt::OpeningStage openingStage = kobalt::OpeningStage::Content;
         int openingPercent = -1;
+        bool useBlaze = false;
         qint64 progressPainted = -1000;
     } run;
 
@@ -167,7 +168,8 @@ private:
     void status(const QString &value, const QString &reason = {});
     void hideLoading();
     void drainReadingJobs(std::function<void()> finished);
-    void disposeForTransition(std::function<void()> finished, bool nativeAllowed = true, bool usb = false);
+    void disposeForTransition(std::function<void()> finished, bool nativeAllowed = true,
+                              bool usb = false);
     void finishDisposal(const QString &finalStatus, bool nativeAllowed);
     void release(bool endAuthorization = true);
     void cancelOpening();

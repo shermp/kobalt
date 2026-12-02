@@ -1133,13 +1133,30 @@ void LibraryView::setDark(bool value)
     QWidget::update();
 }
 
-void LibraryView::showNotice(const QString &title, const QString &message)
+void LibraryView::showNotice(const QString &title, const QString &message,
+                             std::function<void()> openWithBlaze)
 {
     closeOverlay();
-    auto *notice = new ui::NoticeModal(this, { message, title, {} },
-                                       { strings::get("common.ok"), "libraryNoticeOk" });
+    ui::ModalOverlay *notice;
+    if (openWithBlaze) {
+        auto *choice = new ui::ChoiceModal(this, { message, title, {} },
+                                           { strings::get("common.cancel"), "libraryNoticeCancel" },
+                                           { strings::get("opening.try_blaze"), "libraryBlaze" });
+        connect(choice->primaryButton(), &QPushButton::clicked, this,
+                [this, action = std::move(openWithBlaze)] {
+                    closeOverlay();
+                    action();
+                });
+        connect(choice->secondaryButton(), &QPushButton::clicked, this, &LibraryView::closeOverlay);
+        notice = choice;
+    } else {
+        auto *messageBox = new ui::NoticeModal(this, { message, title, {} },
+                                               { strings::get("common.ok"), "libraryNoticeOk" });
+        connect(messageBox->primaryButton(), &QPushButton::clicked, this,
+                &LibraryView::closeOverlay);
+        notice = messageBox;
+    }
     overlay = notice;
-    connect(notice->primaryButton(), &QPushButton::clicked, this, &LibraryView::closeOverlay);
     notice->dismissed = [this] { closeOverlay(); };
     setDark(dark);
     notice->setGeometry(rect());

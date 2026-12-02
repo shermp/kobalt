@@ -288,6 +288,7 @@ inline QMap<QString, QString> makeScreenshotTitles()
         { "library-license", "License from the Library" },
         { "library-new-book-menu", "New book actions" },
         { "library-opening-error", "Book could not be opened" },
+        { "library-webkit-error", "Open with Blaze after a WebKit failure" },
         { "library-pressed", "Pressed book cover" },
         { "library-reading-book-menu", "Reading book actions" },
         { "library-remove-confirmation", "Remove a book" },

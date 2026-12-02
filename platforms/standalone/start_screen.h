@@ -70,7 +70,7 @@ public:
     void setLibraryScale(QSize pixels, qreal scale, bool nativePixels, qreal rasterScale,
                          int topInset = 0);
     // An opening error for a book chosen in the library, shown over the library.
-    void showLibraryError(const QString &error);
+    void showLibraryError(const QString &error, std::function<void()> openWithBlaze = {});
     // On Android a book opened from the library on its own is Kobalt's copy,
     // which removal deletes. The confirmation says so.
     void setSingleBooksAreCopies(bool value);
@@ -95,6 +95,8 @@ protected:
 
 private:
     std::unique_ptr<ReaderOpeningView> opening;
+    QString openingBookKey;
+    bool openingShowCover = true;
     PresentationFactory presentation;
     library::Store &store;
     WidgetCanvas *canvas = nullptr, *openingSurface = nullptr;

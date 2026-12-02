@@ -229,10 +229,18 @@ void StartScreen::showLibrary()
                          strings::get("error.saved_data_unavailable"));
 }
 
-void StartScreen::showLibraryError(const QString &error)
+void StartScreen::showLibraryError(const QString &error, std::function<void()> openWithBlaze)
 {
     showLibrary();
-    view->showNotice(strings::get("library.open_failed"), error);
+    std::function<void()> retry;
+    if (openWithBlaze) {
+        retry = [this, key = openingBookKey, cover = openingShowCover,
+                 action = std::move(openWithBlaze)] {
+            showOpening(key, cover);
+            action();
+        };
+    }
+    view->showNotice(strings::get("library.open_failed"), error, std::move(retry));
 }
 
 void StartScreen::setSingleBooksAreCopies(bool value)
@@ -378,6 +386,8 @@ StartScreen::~StartScreen()
 
 void StartScreen::showOpening(const QString &bookKey, bool showCover)
 {
+    openingBookKey = bookKey;
+    openingShowCover = showCover;
     releaseOpening();
     openingSurface = new WidgetCanvas(this);
     openingSurface->setObjectName("androidOpeningCanvas");

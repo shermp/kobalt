@@ -163,7 +163,15 @@ Window::Window(storage::Paths paths, EngineFontInputs fonts, QString placeholder
     });
     connect(&controller, &standalone::ReaderController::failed, this, [this](const QString &error) {
         failed = true;
-        start->showLibraryError(error);
+        std::function<void()> openWithBlaze;
+        if (controller.canRetryWithBlaze()) {
+            openWithBlaze = [this] {
+                failed = false;
+                if (!controller.retryWithBlaze(readerPixels()))
+                    start->showLibrary();
+            };
+        }
+        start->showLibraryError(error, std::move(openWithBlaze));
         stack->setCurrentWidget(start);
         emit bookFailed(error);
     });

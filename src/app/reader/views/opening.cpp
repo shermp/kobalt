@@ -327,6 +327,7 @@ public:
         fallback = true;
         automatic = state == OpeningFallback::Protected || state == OpeningFallback::Remembered;
         storageFailure = state == OpeningFallback::Storage;
+        webKitFailure = state == OpeningFallback::WebKit;
         const bool protectedBook = state == OpeningFallback::Protected;
         hintTimer.stop();
         progress->setVisible(automatic);
@@ -542,17 +543,19 @@ private:
     {
         if (failureDialog)
             return failureDialog;
-        const auto detail = brand.isEmpty()
-                ? strings::get("opening.failed_detail")
-                : strings::get("opening.failed_detail_brand").arg(brand);
+        const auto detail = webKitFailure ? strings::get("opening.webkit_failed_detail")
+                : brand.isEmpty()         ? strings::get("opening.failed_detail")
+                                          : strings::get("opening.failed_detail_brand").arg(brand);
         failureDialog = new ui::ChoiceModal(
                 this,
                 { storageFailure ? strings::get("opening.storage_failed_detail") : detail,
-                  storageFailure ? strings::get("opening.storage_failed")
-                                 : strings::get("opening.failed"),
+                  webKitFailure            ? strings::get("opening.webkit_failed")
+                          : storageFailure ? strings::get("opening.storage_failed")
+                                           : strings::get("opening.failed"),
                   {} },
                 { strings::get("opening.go_back"), "openingBack" },
-                { strings::get("opening.try_native"), "openingNative" });
+                { strings::get(webKitFailure ? "opening.try_blaze" : "opening.try_native"),
+                  webKitFailure ? "openingBlaze" : "openingNative" });
         failureDialog->setObjectName("openingFailure");
         connect(failureDialog->primaryButton(), &QPushButton::clicked, this, &QDialog::accept);
         connect(failureDialog->secondaryButton(), &QPushButton::clicked, this, &QDialog::reject);
@@ -629,6 +632,7 @@ private:
     OpeningRedirect *redirect = nullptr;
     ui::ChoiceModal *failureDialog = nullptr;
     bool storageFailure = false;
+    bool webKitFailure = false;
     bool fallback = false, automatic = false;
     std::unique_ptr<WindowPresentation> presentation;
     const bool embedded;

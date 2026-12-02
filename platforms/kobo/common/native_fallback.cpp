@@ -23,12 +23,12 @@ QDialog *showMissingAssetsAlert(const QString &installedVersion, bool filesystem
                 : nullptr;
 }
 
-void bindReaderFallback(QObject *owner, QDialog *dialog, std::function<void()> openStock,
+void bindReaderFallback(QObject *owner, QDialog *dialog, std::function<void()> continueOpening,
                         int automaticDelay)
 {
     // Qt 5.2 copies the functor when invoking it. Keep the consumed state shared
     // so acceptance runs once and cancellation releases the retained request.
-    const auto pending = std::make_shared<std::function<void()>>(std::move(openStock));
+    const auto pending = std::make_shared<std::function<void()>>(std::move(continueOpening));
     QObject::connect(dialog, &QDialog::finished, owner, [pending](int result) {
         auto action = std::exchange(*pending, {});
         if (result == QDialog::Accepted && action)

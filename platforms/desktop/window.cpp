@@ -1033,7 +1033,16 @@ Window::Window(storage::Paths paths, EngineFontInputs fonts, QString placeholder
         failed = true;
         reloadFrame->hide();
         reloadFrame->clear();
-        start->showLibraryError(error);
+        std::function<void()> openWithBlaze;
+        if (controller.canRetryWithBlaze()) {
+            openWithBlaze = [this, key = openedKey] {
+                failed = false;
+                openedKey = key;
+                if (!controller.retryWithBlaze(pixels()))
+                    start->showLibrary();
+            };
+        }
+        start->showLibraryError(error, std::move(openWithBlaze));
         stack->setCurrentWidget(start);
         emit bookFailed(error);
     });

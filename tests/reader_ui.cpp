@@ -4609,6 +4609,30 @@ private slots:
         }
     }
 
+    // WebKit failure offers an explicit engine retry without a timed handoff.
+    void openingWebKitRecovery()
+    {
+        {
+            QWidget owner;
+            owner.resize(600, 800);
+            auto opening = createOpening(&owner, {}, test::makeHostPresentation);
+            auto *view = opening->window();
+            view->show();
+            opening->showFallback(OpeningFallback::WebKit);
+            auto *retry = view->findChild<QPushButton *>("openingBlaze");
+            QVERIFY(retry && retry->isVisible());
+            QVERIFY(!view->findChild<QPushButton *>("openingNative"));
+            auto *failure =
+                    dynamic_cast<ui::ChoiceModal *>(view->findChild<QWidget *>("openingFailure"));
+            QVERIFY(failure);
+            QCOMPARE(failure->descriptionLabel()->text(),
+                     strings::get("opening.webkit_failed_detail"));
+            QSignalSpy accepted(view, &QDialog::accepted);
+            retry->click();
+            QCOMPARE(accepted.count(), 1);
+        }
+    }
+
     // Disabling the cover keeps the logo through cached and late images, progress and handoff.
     void openingCoverDisabled()
     {

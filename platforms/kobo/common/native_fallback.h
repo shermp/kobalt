@@ -8,7 +8,7 @@ namespace kobalt {
 // Nickel owns the modal styling and OK button; no bundled assets are needed.
 QDialog *showMissingAssetsAlert(const QString &installedVersion, bool filesystemRecovery = false);
 
-// Close the opening view before invoking Nickel, so its dialogs stay visible.
-void bindReaderFallback(QObject *owner, QDialog *dialog, std::function<void()> openStock,
+// Consume the retained opening only after acceptance; cancellation releases it.
+void bindReaderFallback(QObject *owner, QDialog *dialog, std::function<void()> continueOpening,
                         int automaticDelay = -1);
 } // namespace kobalt

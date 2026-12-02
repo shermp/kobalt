@@ -129,6 +129,8 @@ void ReaderController::open(const QString &path, QSize pixels, QString sourceKey
 
 void ReaderController::begin(BookOpen book)
 {
+    retryOpening = book;
+    retryBlazeAvailable = false;
     const auto &path = book.path;
     const auto pixels = book.pixels;
     restartAtStart = book.restartAtStart;
@@ -261,7 +263,10 @@ void ReaderController::begin(BookOpen book)
     request.customPinsPath = paths.customPins();
 #endif
     request.appearanceDefaults = appearance::bookDefaults(settings);
-    request.backend = renderingEngine::fromPreferences(settings);
+    request.backend = book.useBlaze ? renderingEngine::Backend::Blaze
+                                    : renderingEngine::fromPreferences(settings);
+    const bool recoverWithBlaze = request.backend == renderingEngine::Backend::WebKit
+            && qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER");
     opening->setPublisherPageNumbers(settings.value("publisher_page_numbers").toBool());
     std::function<void(QImage)> openingCover;
     if (settings.value("show_opening_cover").toBool(true)) {
@@ -272,11 +277,12 @@ void ReaderController::begin(BookOpen book)
     }
     opening->open(
             std::move(request),
-            [guard, identity, statePath, pixels](const OpeningResult &result) {
+            [guard, identity, statePath, pixels, recoverWithBlaze](const OpeningResult &result) {
                 if (!guard || guard->phase != Phase::Opening)
                     return;
                 mainthread::AllowBlocking allow("library opening");
                 if (!result.ready()) {
+                    guard->retryBlazeAvailable = recoverWithBlaze;
                     emit guard->failed(openingMessage(result));
                     guard->retire();
                     return;
@@ -396,18 +402,39 @@ void ReaderController::begin(BookOpen book)
             });
 }
 
+bool ReaderController::retryWithBlaze(QSize pixels)
+{
+    if (!retryBlazeAvailable || retryOpening.path.isEmpty())
+        return false;
+    auto request = retryOpening;
+    if (pixels.isValid())
+        request.pixels = pixels;
+    request.useBlaze = true;
+    retryBlazeAvailable = false;
+    if (!idle()) {
+        pending = std::move(request);
+        retire();
+    } else {
+        begin(std::move(request));
+    }
+    return true;
+}
+
 bool ReaderController::reload(QSize pixels)
 {
     if (phase != Phase::Reading || !window_ || !window_->canReload())
         return false;
     reloading = true;
-    pending = { current, currentSourceKey, {}, pixels, false };
+    // Only Blaze currently retains a reloadable document. A display-scale
+    // reload must not apply a new engine preference to this open book.
+    pending = { current, currentSourceKey, {}, pixels, false, true };
     window_->close();
     return true;
 }
 
 void ReaderController::close()
 {
+    retryBlazeAvailable = false;
     pending = {};
     reloading = false;
     kept.reset();

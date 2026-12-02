@@ -298,7 +298,23 @@ public:
                     layout->setStackingMode(QStackedLayout::StackOne);
                     applyLibraryTheme();
                     setReadingMode(false);
-                    start->showLibraryError(error);
+                    std::function<void()> openWithBlaze;
+                    if (controller.canRetryWithBlaze()) {
+                        openWithBlaze = [this, key = openedKey] {
+                            failedOpening = false;
+                            openedKey = key;
+                            libraryHandoff.stop();
+                            layout->setStackingMode(QStackedLayout::StackAll);
+                            setReadingMode(true);
+                            layout->activate();
+                            if (!controller.retryWithBlaze(pixels())) {
+                                setReadingMode(false);
+                                layout->setStackingMode(QStackedLayout::StackOne);
+                                start->showLibrary();
+                            }
+                        };
+                    }
+                    start->showLibraryError(error, std::move(openWithBlaze));
                     layout->setCurrentWidget(start);
                     syncPageButtons();
                     qWarning() << "Kobalt reader error:" << error;

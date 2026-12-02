@@ -8246,6 +8246,68 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         formattingWarningTour(fixture);
     }
 
+    // A failed WebKit opening can retry once with Blaze without changing the profile choice.
+    void webKitOpeningRecovery()
+    {
+        const auto renderer = qgetenv("KOBALT_WPE_RENDERER");
+        qunsetenv("KOBALT_WPE_RENDERER");
+        const auto restore = qScopeGuard([renderer] {
+            if (!renderer.isNull())
+                qputenv("KOBALT_WPE_RENDERER", renderer);
+        });
+        Fixture fixture(false);
+        QVERIFY(fixture.prepared);
+        auto preferences = storage::readJson(fixture.paths.preferences());
+        preferences["rendering_engine"] = "webkit";
+        QVERIFY(storage::writeJson(fixture.paths.preferences(), preferences));
+        QSignalSpy failed(&fixture.window, &desktop::Window::bookFailed);
+        QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
+        auto *start = fixture.window.findChild<standalone::StartScreen *>();
+        QVERIFY(start);
+        const auto button = [&](const char *name) {
+            return start->library()->findChild<QPushButton *>(name);
+        };
+        const auto visible = [&](const char *name) {
+            auto *item = button(name);
+            return item && item->isVisible();
+        };
+        const auto press = [&](const char *name) {
+            auto *target = button(name);
+            if (!target || !target->isVisible())
+                return false;
+            auto *view = start->library();
+            auto *canvas = start->libraryCanvas();
+            QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                              canvas->mapFromScene(target->mapTo(view, target->rect().center())));
+            return true;
+        };
+        fixture.window.openBook(book);
+        QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 30000);
+        QTRY_VERIFY(visible("libraryBlaze"));
+        QCOMPARE(opened.count(), 0);
+        QVERIFY(press("libraryNoticeCancel"));
+        QTRY_VERIFY(!visible("libraryBlaze"));
+        QCOMPARE(opened.count(), 0);
+        fixture.window.openBook(book);
+        QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 2, 10000);
+        QTRY_VERIFY(visible("libraryBlaze"));
+        QVERIFY(press("libraryBlaze"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 30000);
+        QTRY_VERIFY(!fixture.state().value("busy").toBool());
+        QCOMPARE(storage::readJson(fixture.paths.preferences()).value("rendering_engine"),
+                 QJsonValue("webkit"));
+        library::Index recoveredLibrary;
+        QTRY_VERIFY(recoveredLibrary.loadDatabase(fixture.directory.path())
+                    && recoveredLibrary.books.value(QFileInfo(book).absoluteFilePath()).opened > 0);
+        fixture.window.readerWindow()->close();
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 30000);
+        fixture.window.openBook(book);
+        QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 3, 10000);
+        QTRY_VERIFY(visible("libraryBlaze"));
+        QCOMPARE(opened.count(), 1);
+    }
+
     void errors()
     {
         Fixture fixture;
@@ -20393,6 +20455,30 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
         QCOMPARE(controller.path(), skipped);
         QTRY_COMPARE(position(), beginning);
+
+        // Retrying WebKit's failed request preserves its explicit passage and
+        // source key. A later interface resize also keeps the recovered engine.
+        controller.close();
+        QTRY_VERIFY(controller.idle());
+        auto preferences = storage::readJson(paths.preferences());
+        preferences["rendering_engine"] = "webkit";
+        QVERIFY(storage::writeJson(paths.preferences(), preferences));
+        QSignalSpy failed(&controller, &standalone::ReaderController::failed);
+        controller.open(replacement, pixels, "recovery-source", false, requested);
+        QTRY_COMPARE(failed.count(), 1);
+        QTRY_VERIFY(controller.idle());
+        QVERIFY(controller.canRetryWithBlaze());
+        QVERIFY(controller.retryWithBlaze(pixels));
+        QVERIFY(!controller.retryWithBlaze(pixels));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 4, 10000);
+        QTRY_COMPARE(position(), requested);
+        QVERIFY(controller.reload(QSize(650, 850)));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 5, 10000);
+        QTRY_COMPARE(position(), requested);
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(storage::readJson(paths.preferences()).value("rendering_engine"),
+                 QJsonValue("webkit"));
+        QCOMPARE(controller.lastBook().value("path"), QJsonValue(replacement));
     }
 
     // Checks that a controller recovers an interrupted earlier session and records each opened book under its source key.
@@ -25135,6 +25221,10 @@ private slots:
                     "This EPUB could not be opened. Choose another book or try again.");
             QTRY_VERIFY(view->findChild<QPushButton *>("libraryNoticeOk")->isVisible());
             QVERIFY(capture(fixture, name + "-opening-error"));
+            press("libraryNoticeOk");
+            start->showLibraryError(strings::get("error.webkit_unavailable"), [] { });
+            QTRY_VERIFY(view->findChild<QPushButton *>("libraryBlaze")->isVisible());
+            QVERIFY(capture(fixture, name + "-webkit-error"));
         }
     }
 };

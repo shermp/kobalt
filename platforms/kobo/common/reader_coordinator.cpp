@@ -530,7 +530,7 @@ bool ReaderCoordinator::available() const
             && kobalt::NativeReadingSession::available();
 }
 
-bool ReaderCoordinator::begin(const RetainOpening &retainOpening)
+bool ReaderCoordinator::begin(const RetainOpening &retainOpening, bool useBlaze)
 {
     QElapsedTimer openingStarted;
     openingStarted.start();
@@ -554,6 +554,7 @@ bool ReaderCoordinator::begin(const RetainOpening &retainOpening)
     // One that finished is the kept book in run.session.
     cancelPreload();
     run.opening = std::move(request);
+    run.useBlaze = useBlaze;
     busy = true;
     watch();
     run.openingTimer = openingStarted;
@@ -1028,14 +1029,15 @@ void ReaderCoordinator::fail(const QString &reason, kobalt::OpeningFallback stat
     if (fallback && run.loading && !lifecycle->blocked() && !lifecycle->draining
         && !kobalt::NativeLifecycle::suspended()) {
         const auto epoch = generation;
-        const std::shared_ptr<kobalt::NativeOpening> retained(std::move(fallback));
+        const auto retained =
+                std::make_shared<std::unique_ptr<kobalt::NativeOpening>>(std::move(fallback));
         busy = true;
         watch();
         run.loading->showFallback(state, readerBrandName(readerBrand()));
         run.fallbackAlert = run.loading->window();
         kobalt::bindReaderFallback(
                 this, run.fallbackAlert,
-                [this, epoch, retained, publicationRejected] {
+                [this, epoch, retained, publicationRejected, state] {
                     if (epoch != generation)
                         return;
                     busy = false;
@@ -1044,10 +1046,14 @@ void ReaderCoordinator::fail(const QString &reason, kobalt::OpeningFallback stat
                     const bool allowed = !lifecycle->blocked() && !lifecycle->draining
                             && !kobalt::NativeLifecycle::suspended() && authorization->checkNow();
                     authorization->end();
-                    if (allowed) {
+                    if (allowed && *retained) {
+                        if (state == OpeningFallback::WebKit) {
+                            begin([retained] { return std::move(*retained); }, true);
+                            return;
+                        }
                         if (publicationRejected)
                             kobalt::rememberNativeBook(run.identity, run.filePath, false);
-                        retained->openStock();
+                        (*retained)->openStock();
                     }
                 },
                 automatic ? 3000 : -1);
@@ -1207,6 +1213,8 @@ void ReaderCoordinator::load(const QJsonObject &globalPreferences)
     // The optional renderer stays with the installation across profile changes
     // and reader package activation or rollback.
     const auto renderer = QStringLiteral(KOBALT_CONFIG_DIR "/wpe/run");
+    const auto backend = run.useBlaze ? renderingEngine::Backend::Blaze
+                                      : renderingEngine::fromPreferences(preferences);
     run.session->open(
             { run.identity,
               run.filePath,
@@ -1228,13 +1236,16 @@ void ReaderCoordinator::load(const QJsonObject &globalPreferences)
               QStringLiteral(KOBALT_CONFIG_DIR "/dictionaries"),
               true,
               QFileInfo(renderer).isExecutable() ? renderer : QString(),
-              kobalt::renderingEngine::fromPreferences(preferences) },
-            [this](const kobalt::OpeningResult &outcome) {
+              backend },
+            [this, backend](const kobalt::OpeningResult &outcome) {
                 run.openingTimings["load_and_layout_ms"] =
                         run.openingTimer.elapsed() - run.layoutStarted;
                 if (!outcome.ready()) {
-                    fail(kobalt::openingMessage(outcome), kobalt::OpeningFallback::Failure,
-                         outcome.rememberRejection());
+                    const auto fallback = backend == renderingEngine::Backend::WebKit
+                                    && qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER")
+                            ? OpeningFallback::WebKit
+                            : OpeningFallback::Failure;
+                    fail(kobalt::openingMessage(outcome), fallback, outcome.rememberRejection());
                     return;
                 }
                 if (!sameBook()) {

@@ -23,6 +23,11 @@ public:
     void open(const QString &path, QSize pixels, QString sourceKey = {},
               bool restartAtStart = false, QString position = {});
 
+    bool canRetryWithBlaze() const { return retryBlazeAvailable; }
+
+    // Retry the failed request once, without changing its profile preference.
+    bool retryWithBlaze(QSize pixels = {});
+
     void close();
     // Builds a new reader window for the open book, for example after the
     // interface text size changed. The old window closes and saves as when
@@ -71,7 +76,10 @@ private:
         QString path, sourceKey, position;
         QSize pixels;
         bool restartAtStart = false;
-    } pending;
+        bool useBlaze = false;
+    } pending, retryOpening;
+
+    bool retryBlazeAvailable = false;
 
     std::shared_ptr<ReadingHistory::Profile> historyProfile;
     bool restartAtStart = false;
