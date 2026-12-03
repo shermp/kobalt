@@ -620,6 +620,13 @@ transport rejection/recovery and frame-pool checks pass. SDK libraries remain
 uninstrumented. Evidence is in `build/pag4/f2/font-family/`; physical acceptance
 remains pending.
 
+Read-only Forma checks work through an authenticated login shell with a PTY and
+script input. Direct SSH exec requests authenticate and are accepted but do not
+return output or an exit status before the timeout. The login-shell preflight
+confirms FW4 4.38.23852 and the unchanged original plugin and launcher checksums.
+No candidate was deployed. Connection diagnostics and the preflight output are
+kept with the family evidence; no password is stored there.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared
