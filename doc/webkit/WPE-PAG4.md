@@ -515,18 +515,16 @@ Kobalt setting. Font and spacing edits save independently, preserving an unchang
 clamped font input and other unsupported text settings. Missing book fields capture
 inherited values, so changing global defaults later does not restyle that book.
 
-The book request header is now 68 bytes and the shared wire version is 3. Both
-host and renderer must be updated together. Version 2 peers are rejected rather
-than interpreting the new bytes. The transport's malformed-peer test derives its
-unsupported version from the current protocol instead of a fixed literal.
+The transport's malformed-peer test derives its unsupported version from the
+current protocol instead of a fixed literal. The current family contract is
+described below.
 No SDK library or saved-data format change is required. WPE has no serialized
 layout cache here, and confirmed appearance identity includes spacing; parser and
 Blaze cache policies remain unchanged.
 
 Alignment is not enabled by this increment: a blanket override would erase
-publisher-centered text, which the shared reader promises to preserve. Font
-discovery, remaining typography and shared controls
-remain F2/F3 work.
+publisher-centered text, which the shared reader promises to preserve. Remaining
+typography and shared controls remain F2/F3 work.
 
 Actual-reader line-spacing, persistence, engine switching, margins and LTR/RTL
 spread regressions pass with native pagination, the body-column control and
@@ -543,7 +541,7 @@ editing and using the temporary size buttons. At 300 ppi this is 25–200 pixels
 The former fixed 8–96 pixel cap also clipped valid saved sizes. An out-of-range
 saved input is still preserved until an explicit confirmed edit.
 
-The wire header remains 68 bytes. Version 4 raises the transport ceilings to
+The text-size increment raised the transport ceilings to
 1024-pixel text and 3072-pixel gaps, with the existing viewport-fit checks retained.
 The host applies its narrower physical size range. A 48 pt font's 300% spread gap
 is 600 pixels at 300 ppi, beyond the old 512-pixel limit. Host and renderer must
@@ -560,7 +558,7 @@ tests, Qt5 syntax and source guards pass. Evidence is in
 `build/pag4/f2/text-size/`. A bounded read-only Forma SSH command timed out after
 its password prompt; no new package was deployed or physically accepted.
 
-### Shared font catalog
+### Shared font catalog and family selection
 
 The reader now supplies the shared font catalog and fallback files to WebKit.
 This includes existing decoded firmware paths and the catalog's sideloaded-font
@@ -575,8 +573,7 @@ Noto Serif, IBM Plex Sans and IBM Plex Mono as generic defaults, so unresolved
 desktop defaults do not choose an arbitrary newly available face. Publisher font
 declarations retain precedence. The XML uses native
 [Fontconfig configuration](https://fontconfig.pages.freedesktop.org/fontconfig/fontconfig-user.html).
-User family selection, configurable generic fallbacks and variable axes remain
-F2 work. No SDK library, wire or saved-data format changes are needed here.
+Configurable generic fallbacks and variable axes remain F2 work.
 
 The real-reader font regression compares a catalog face with the same embedded
 font and compares each generic default with its named face. It also checks cleanup
@@ -589,6 +586,39 @@ guards pass. The quick suite exposed a null engine access in the first font-inpu
 handoff; the existing resource-only admission regression reproduced it under ASan
 and passes after font inputs were made explicit. Evidence, including that failure,
 is in `build/pag4/f2/fonts/`. Physical font acceptance remains pending.
+
+Family choices now travel through opening, reflow, confirmed frames, per-book
+storage, last-used defaults and reopening. Empty selects Publisher Fonts. The
+host resolves catalog names and existing aliases without replacing the saved
+input. An unavailable saved family displays the configured default, then Libron,
+then publisher fonts if neither is available. An explicit unavailable choice is
+rejected. The displayed `text_font_face` stays separate from the saved name.
+
+The native user stylesheet overrides ordinary body text and inline spans while
+excluding heading, code, MathML and SVG subtrees. Normal user rules prevent those
+roots inheriting the body override while allowing their author declarations to
+take precedence. Removing the family restores publisher styling. Font names are
+quoted and escaped as CSS strings, not interpolated as declarations.
+
+The book request header is 70 bytes and wire version 5 carries the UTF-8 family
+name. The 2048-byte name ceiling accommodates the existing 512-character setting;
+the packet ceiling is 8192 bytes so the largest URI, source anchor and family fit
+together. Resource chunks remain 4000 bytes. Malformed UTF-8, control characters,
+oversized names and older peers are rejected. Host and renderer must be updated
+together. Confirmed appearance identity includes the resolved family, so real
+changes invalidate learned counts. No SDK library or saved-data format change is
+needed; WPE has no serialized layout cache here and Blaze cache policy is unchanged.
+
+Actual-reader family selection, publisher restoration, cross-spine count
+invalidation, last-used inheritance, reopening, unavailable inputs and legacy
+aliases pass with native pagination, the body-column control and ASan/UBSan.
+The selected-font frame matches a publisher-styled reference containing headings,
+nested code, MathML, SVG and inline font declarations. Native/control/sanitized
+and FW4 ARM retained fixtures pass malformed-name, maximum-packet and CSS-escaping
+checks. Existing reader cases, quick native tests, Qt5 syntax, source guards,
+transport rejection/recovery and frame-pool checks pass. SDK libraries remain
+uninstrumented. Evidence is in `build/pag4/f2/font-family/`; physical acceptance
+remains pending.
 
 ## Limits and next milestone
 

@@ -124,6 +124,7 @@ private:
     void serve(WebKitURISchemeRequest *);
     void submit();
     void previewCheck(unsigned);
+    void fontNameCheck(unsigned);
     void result(WebKitImage *, const char *);
     bool pixels(WebKitImage *, bool blue, bool controlled, std::string &hash);
     void fail(const char *);
@@ -138,6 +139,7 @@ private:
     std::string firstHash, reflowHash, chapterHash, turnedHash;
     retained::Location chapterAnchor, previewWord;
     std::string previewFirst, previewNext;
+    std::string fontNameHash;
     std::optional<retained::PageInfo> beforeFailure;
 };
 
@@ -195,6 +197,10 @@ int Fixture::run()
                     "@keyframes stable-swatch { from { opacity: 1; } to { opacity: 1; } }"
                     "</style>");
     resources.emplace(std::string(origin) + "animated.html", Resource{ animated, "text/html" });
+    std::string fontName = "<html><head></head><body><p>Font family quoting must keep this "
+                           "ordinary black text visible.</p></body></html>";
+    addPolicy(fontName);
+    resources.emplace(std::string(origin) + "font-name.html", Resource{ fontName, "text/html" });
     std::string rtl = rtlFixture;
     addPolicy(rtl);
     resources.emplace(std::string(origin) + "rtl.html", Resource{ rtl, "text/html" });
@@ -516,8 +522,7 @@ void Fixture::previewCheck(unsigned phase)
                         if (first)
                             previewWord = word.start;
                         if (phase == 11) {
-                            success = true;
-                            g_main_loop_quit(loop);
+                            fontNameCheck(0);
                             return;
                         }
                         previewCheck(phase + 1);
@@ -527,6 +532,31 @@ void Fixture::previewCheck(unsigned phase)
             preview);
     if (phase == 5)
         g_cancellable_cancel(operation);
+}
+
+void Fixture::fontNameCheck(unsigned phase)
+{
+    retained::Page page{ std::string(origin) + "font-name.html", 160, 120, 0, { 18 } };
+    page.appearance.fontFamily = phase == 1 ? "Noto Serif\"; color:white;/*"
+            : phase == 2                    ? "Noto Serif\\\"; color:white;/*"
+                                            : "Noto Serif";
+    g_autoptr(GCancellable) operation = g_cancellable_new();
+    view->show(page, operation, [this, phase](WebKitImage *image, const char *error) {
+        if (!image || error || !view->usable())
+            return fail("Font family quoting failed to render");
+        std::string hash;
+        if (!pixels(image, false, false, hash))
+            return fail("Font family escaped into a CSS declaration");
+        if (phase == 0)
+            fontNameHash = hash;
+        else if (hash != fontNameHash)
+            return fail("Quoted font family changed default fallback pixels");
+        if (phase < 3)
+            return fontNameCheck(phase + 1);
+        g_print("font family quoting passed: quotes, backslashes and retained restoration\n");
+        success = true;
+        g_main_loop_quit(loop);
+    });
 }
 
 void Fixture::fail(const char *reason)
@@ -586,7 +616,30 @@ int main(int argc, char **argv)
     g_assert_true(decoded.decode(wide.encode()));
     ++wide.appearance.gap;
     g_assert_false(decoded.decode(wide.encode()));
-    g_assert_false(decoded.decode(valid.substr(0, 67)));
+    g_assert_false(decoded.decode(valid.substr(0, 69)));
+    for (const auto &family : std::array<std::string, 9>{
+                 std::string("a\0b", 3), std::string("bad\nname"), std::string(2049, 'a'),
+                 "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe2\x82", "\x80", "\xc2\x85" }) {
+        auto invalid = request;
+        invalid.appearance.fontFamily = family;
+        g_assert_false(invalid.appearance.valid(invalid.frame.width));
+        g_assert_false(decoded.decode(invalid.encode()));
+    }
+    for (const auto &family : std::array<std::string, 4>{ "", "Noto Serif\\\"; color:white;/*",
+                                                          "書体 🕮", std::string(2048, 'a') }) {
+        auto named = request;
+        named.appearance.fontFamily = family;
+        g_assert_true(decoded.decode(named.encode()));
+        g_assert_true(decoded.appearance == named.appearance);
+    }
+    auto largest = request;
+    largest.appearance.fontFamily = std::string(2048, 'a');
+    largest.uri.resize(spike::maxBookHref, 'a');
+    largest.href.resize(spike::maxBookHref, 'a');
+    largest.restore = true;
+    largest.anchor.path.resize(spike::maxBookPath, 1);
+    g_assert_cmpuint(largest.encode().size(), <=, spike::maxPayload);
+    g_assert_true(decoded.decode(largest.encode()));
     for (const auto spacing : { 99u, 301u, 65535u }) {
         auto invalid = request;
         invalid.appearance.lineSpacing = uint16_t(spacing);

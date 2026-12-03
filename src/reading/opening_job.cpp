@@ -488,6 +488,10 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
                     qBound(100, job.saved.value("line_spacing").toInt(defaultLineSpacing),
                            maximumLineSpacing);
             output.frame.state["line_spacing_version"] = 1;
+            output.frame.state["font_face"] =
+                    job.saved.value("font_face").toString(defaultFontFace);
+            output.frame.state["default_font_face"] =
+                    job.saved.value("default_font_face").toString(defaultFontFace);
             // applyBookDefaults already resolves global physical margins at this density.
             for (const auto *key : appearance::marginKeys)
                 if (job.saved.contains(key))

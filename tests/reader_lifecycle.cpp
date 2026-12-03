@@ -834,6 +834,11 @@ private slots:
     {
         if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
             QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] = QJsonObject{ { "font_face", "" } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
         QString fontPath;
         auto fontFiles = testFonts.sources.bundled;
         fontFiles.append(testFonts.fallbackFiles);
@@ -919,6 +924,127 @@ private slots:
                 QCOMPARE(temporaryFonts(), before);
             }
         }
+    }
+
+    // Family reflow preserves source, publisher restoration and protected text;
+    // confirmed choices save without a turn and feed last-used new-book defaults.
+    void webKitFontFamily()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] = QJsonObject{ { "font_face", "" } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        const QByteArray body =
+                "</head><body>Unwrapped prose."
+                "<h1>Preserved heading</h1><p><span id='ordinary'>Ordinary text with a named "
+                "publisher face.</span> <strong>Heavier text.</strong></p>"
+                "<pre><code>Code <span>with a nested span.</span></code></pre>"
+                "<math xmlns='http://www.w3.org/1998/Math/MathML'><msqrt><mi>x</mi></msqrt></math>"
+                "<svg xmlns='http://www.w3.org/2000/svg' width='240' height='35'>"
+                "<text x='0' y='25'>Diagram typography</text></svg>"
+                + QByteArray("<p>Ordinary flowing prose to paginate.</p>").repeated(100)
+                + "</body></html>";
+        const QByteArray head =
+                "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                "p,#ordinary{font-family:'IBM Plex Mono'}"
+                "h1{font-family:'Noto Serif';font-size:1.2em}"
+                "math{font-family:'Noto Sans Math'}svg text{font-family:'IBM Plex Mono'}"
+                "p{margin:.2em 0}</style>";
+        files["one.xhtml"] = head + body;
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "family.epub", files));
+        QVERIFY(test::writeBook(books.path(), "inherited.epub", files));
+        files["one.xhtml"] =
+                head + "<style>body,p,#ordinary{font-family:'IBM Plex Sans'}</style>" + body;
+        QVERIFY(test::writeBook(books.path(), "reference.epub", files));
+        const auto path = books.filePath("family.epub");
+        const auto identity = QUrl::fromLocalFile(path).toString();
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        QCOMPARE(session->fontFace(), QString());
+        const auto publisher = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        const auto select = [&](const QString &face) {
+            session->editAppearance(appearance::Patch(QJsonObject{ { "font_face", face } }));
+        };
+        select("IBM Plex Sans");
+        QTRY_VERIFY(!session->busy() && session->fontFace() == "IBM Plex Sans");
+        QCOMPARE(session->state().value("text_font_face"), QJsonValue("IBM Plex Sans"));
+        QVERIFY(session->sourceLocation() == anchor);
+        const auto selected = session->image().copy();
+        QVERIFY(selected != publisher);
+        QVERIFY(!session->webKitPositionChanged());
+        QTRY_COMPARE(storage::readBookState(paths, identity).object.value("font_face"),
+                     QJsonValue("IBM Plex Sans"));
+        QVERIFY(session->goToChapter(1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "two.xhtml");
+        QVERIFY(session->goToChapter(0));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "one.xhtml");
+        QCOMPARE(session->image(), selected);
+        QVERIFY(session->bookPages() > session->pages());
+        const auto revision = session->layoutRevision();
+        select("Unavailable family");
+        session->editAppearance(appearance::Patch(QJsonObject{ { "font_face", 42 } }));
+        QCOMPARE(session->layoutRevision(), revision);
+        QCOMPARE(session->image(), selected);
+        select("");
+        QTRY_VERIFY(!session->busy() && session->fontFace().isEmpty());
+        QCOMPARE(session->bookPages(), 0);
+        QCOMPARE(session->image(), publisher);
+        QVERIFY(session->sourceLocation() == anchor);
+        select("Noto Serif");
+        select("IBM Plex Sans");
+        QTRY_VERIFY(!session->busy() && session->fontFace() == "IBM Plex Sans");
+        QCOMPARE(session->image(), selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->fontFace(), QString("IBM Plex Sans"));
+        QCOMPARE(host.session()->image(), selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(books.filePath("inherited.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
+        QCOMPARE(host.session()->fontFace(), QString("IBM Plex Sans"));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        preferences = storage::readPreferences(paths.preferences()).object;
+        auto last = preferences.value(appearance::lastTextLayoutKey).toObject();
+        last["font_face"] = "";
+        preferences[appearance::lastTextLayoutKey] = last;
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        host.open(books.filePath("reference.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 4, 10000);
+        QCOMPARE(host.session()->fontFace(), QString());
+        QCOMPARE(host.session()->image(), selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 5, 10000);
+        QCOMPARE(host.session()->fontFace(), QString("IBM Plex Sans"));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        auto legacy = storage::readBookState(paths, identity).object;
+        legacy["font_face"] = "KF Libron";
+        QVERIFY(storage::writeBookState(paths, identity, legacy));
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 6, 10000);
+        QCOMPARE(host.session()->fontFace(), QString("KF Libron"));
+        QCOMPARE(host.session()->state().value("text_font_face"), QJsonValue("Libron"));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QCOMPARE(storage::readBookState(paths, identity).object.value("font_face"),
+                 QJsonValue("KF Libron"));
     }
 
     void webKitTextSize()
@@ -1040,6 +1166,7 @@ private slots:
         const auto paths = testPaths();
         auto preferences = storage::readJson(paths.preferences());
         preferences["new_book_text"] = "book";
+        preferences["default_font_face"] = "Noto Serif";
         preferences[appearance::lastTextLayoutKey] =
                 QJsonObject{ { "font_face", "Keep last family" },
                              { "line_spacing", 175 },
@@ -1076,6 +1203,9 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
         host.window()->show();
         QCOMPARE(host.session()->state().value("font_pixels").toInt(), maximumFontPixels());
+        QCOMPARE(host.session()->fontFace(), QString("Keep Blaze family"));
+        QCOMPARE(host.session()->state().value("text_font_face"), QJsonValue("Noto Serif"));
+        QVERIFY(!host.session()->webKitFontFaceChanged());
         QVERIFY(!host.session()->webKitFontChanged());
         host.shutdown();
         QTRY_VERIFY(host.idle());
@@ -1119,7 +1249,7 @@ private slots:
         const auto global = storage::readPreferences(paths.preferences()).object;
         const auto last = global.value(appearance::lastTextLayoutKey).toObject();
         QCOMPARE(last.value("font_pixels"), QJsonValue(editedFont));
-        QCOMPARE(last.value("font_face"), QJsonValue("Keep last family"));
+        QCOMPARE(last.value("font_face"), saved.value("font_face"));
         QCOMPARE(last.value("line_spacing"), QJsonValue(155));
         QCOMPARE(global.value(appearance::pageMarginsKey).toObject().value("margin_pixels"),
                  QJsonValue(36));

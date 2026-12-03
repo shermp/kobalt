@@ -18,7 +18,7 @@ Each book has one record in `kobalt.sqlite`: `book_state(identity, format, revis
 - Display and session values are not saved: chapter titles, page counts, current and next page numbers, the resolved display font, cached-page counts, Fast source-word counts, estimated bookmark and highlight page labels, and the loaded slice start. The next save removes them from older records. Diagnostic snapshots still include them.
 - Older annotations without a chapter label get a display label from their position. The record is not rewritten.
 
-WebKit freezes inherited `font_pixels` and `line_spacing` in missing book fields
+WebKit freezes inherited `font_face`, `font_pixels` and `line_spacing` in missing book fields
 through the shared appearance writer even when the reading position has not moved.
 Later changes require an explicit, confirmed edit. Each field is tracked
 independently, so changing spacing does not replace a clamped
@@ -27,6 +27,8 @@ An opening clamp alone does not replace a book's saved font size. Writes read th
 latest record and preserve Blaze-only text settings, dictionary choices and source
 companions. Temporary typography is excluded. Closing drains pending appearance
 writes and reports a failed save; an explicit retry can save after storage recovers.
+An unavailable family or legacy family alias keeps its stored name. The resolved
+`text_font_face` belongs to the displayed frame and is not saved as the choice.
 
 Book records can carry an optional `source_location` for switching between koblaze and WPE. It stores the publication fingerprint and Blaze Location version 1, including the spine href, element path, counted code-point offset and affinity. It also records the unchanged XPointer and `dom_version` from that checkpoint. If an older reader moves the native position, the original and recorded values diverge and the companion is ignored. If Blaze opens at a fallback because it cannot place the shared position exactly, it keeps the companion through appearance changes and checkpoints until the reader moves. WPE updates the companion after a reading move and copies matching observed Nickel progress into the Kobalt record for reconciliation. Koblaze still writes its XPointer and DOM version. Unknown source-location records remain in place. Book-record format and database schema stay unchanged.
 

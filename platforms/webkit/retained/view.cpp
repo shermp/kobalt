@@ -802,7 +802,8 @@ void View::show(Page page, GCancellable *cancel, Completion done, bool preview)
 void View::installAppearance(const Appearance &settings)
 {
     if (appearance && settings.fontPixels == installedAppearance.fontPixels
-        && settings.lineSpacing == installedAppearance.lineSpacing)
+        && settings.lineSpacing == installedAppearance.lineSpacing
+        && settings.fontFamily == installedAppearance.fontFamily)
         return;
     auto *content = webkit_web_view_get_user_content_manager(view);
     if (appearance) {
@@ -814,6 +815,22 @@ void View::installAppearance(const Appearance &settings)
             ":root:not(:has(img, svg, image, picture, video, canvas, object, embed, input))";
     auto css = std::string(textOnlyAppearance ? textOnlyRoot : ":root")
             + " { --reader-font-size: " + std::to_string(settings.fontPixels) + "px; }";
+    if (!settings.fontFamily.empty()) {
+        std::string family;
+        for (const auto c : settings.fontFamily) {
+            if (c == '"' || c == '\\')
+                family += '\\';
+            family += c;
+        }
+        constexpr char protectedText[] = "h1,h2,h3,h4,h5,h6,pre,code,kbd,samp,math,svg";
+        css += "body, body :not(:is(" + std::string(protectedText) + "), :is(" + protectedText
+                + ") *) { font-family: \"" + family + "\" !important; }";
+        // A protected root without its own family must not inherit the body
+        // override. Normal user rules allow author declarations to take precedence.
+        css += "h1,h2,h3,h4,h5,h6,svg {font-family:serif;}"
+               "pre,code,kbd,samp {font-family:monospace;}"
+               "math {font-family:'Noto Sans Math';}";
+    }
     if (settings.lineSpacing) {
         // A unitless ratio follows each element's font size. CSS decimals must
         // use a dot even when the device's process locale uses a comma.

@@ -88,8 +88,10 @@ bool Smoke::start(const QString &program, QStringList args)
         auto hello = encode(Hello, 1);
         if (mode == QStringLiteral("version"))
             hello[4] = char(version + 1);
-        if (mode == QStringLiteral("oversize"))
-            hello[9] = 0x20;
+        if (mode == QStringLiteral("oversize")) {
+            for (unsigned i = 0; i < 4; ++i)
+                hello[8 + i] = char((maxPayload + 1) >> (8 * i));
+        }
         if (mode == QStringLiteral("truncated"))
             hello.resize(9);
         queue(std::move(hello));

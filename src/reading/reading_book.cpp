@@ -559,7 +559,8 @@ void ReadingBook::rememberAppearance()
     QJsonObject appearance;
     if (session_->usesWebKit()) {
         appearance::rememberTextLayout(appearance,
-                                       qt::object({ { "font_pixels", state.value("font_pixels") },
+                                       qt::object({ { "font_face", state.value("font_face") },
+                                                    { "font_pixels", state.value("font_pixels") },
                                                     { "line_spacing", state.value("line_spacing") },
                                                     { "line_spacing_version", 1 } }));
         for (const auto *key : { "two_columns_landscape", "column_spacing_percent" })
@@ -593,12 +594,13 @@ void ReadingBook::writeAppearance(int attempt)
     const bool webKit = session_->usesWebKit();
     const bool saveBookFont = webKit && session_->webKitFontChanged();
     const bool saveBookSpacing = webKit && session_->webKitLineSpacingChanged();
+    const bool saveBookFace = webKit && session_->webKitFontFaceChanged();
     if (!appearanceWriter)
         appearanceWriter = std::make_unique<storage::RecordWriter>();
     const std::weak_ptr<ReadingBook *> guard = alive;
     appearanceWriter->post(
             [paths = paths_, identity = identity_, legacy = statePath, appearance, webKit,
-             saveBookFont, saveBookSpacing, fingerprint = digest] {
+             saveBookFont, saveBookSpacing, saveBookFace, fingerprint = digest] {
                 // Freeze inherited text for this book. Existing supported input
                 // changes only after an explicit, confirmed edit.
                 // Read the latest record so Blaze-only settings and unknown
@@ -617,6 +619,8 @@ void ReadingBook::writeAppearance(int attempt)
                     if (record.value("book").toString() != identity)
                         return false;
                     const auto text = appearance.value(appearance::lastTextLayoutKey).toObject();
+                    if (saveBookFace || !record.contains("font_face"))
+                        record["font_face"] = text.value("font_face");
                     if (saveBookFont || !record.contains("font_pixels"))
                         record["font_pixels"] = text.value("font_pixels");
                     if (saveBookSpacing || !record.contains("line_spacing")) {

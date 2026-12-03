@@ -30,10 +30,10 @@ The retained renderer uses native page pagination, including publisher page brea
 
 WebKit keeps one WebView, follows the shared reader's display refresh and damage rules, and uses shared bookmark, annotation and selection presentation. The reading menu exposes font size, contents, search and marks in Standard and Zen. Hold a word in ordinary reading to look it up in the dictionary. The reader can preview an adjacent page and return to the confirmed frame. Viewport margins and single/spread requests use the shared geometry, source position and font-relative spacing settings. The shared layout controls remain gated until appearance integration; each spine item begins a new spread.
 
-Confirmed font size and line spacing save per book without a page turn. Text size
+Confirmed font family, size and line spacing save per book without a page turn. Text size
 uses the shared density-aware 6–48 pt range, and line spacing uses 100–300%.
 Both reflow around the current source location.
-The host and renderer require wire version 4 together; older renderer installations
+The host and renderer require wire version 5 together; older renderer installations
 are rejected cleanly. Additional typography and shared editing controls are still
 being integrated.
 
@@ -41,8 +41,11 @@ WebKit resolves publisher font declarations against Kobalt's shared reading and
 fallback font files, including decoded firmware and eligible sideloaded fonts.
 Its native generic defaults are Noto Serif, IBM Plex Sans and IBM Plex Mono.
 The per-opening Fontconfig view is prepared and released on the worker; font bytes
-remain under existing asset ownership. User-selected families, generic fallback
-overrides and variable axes are still being integrated.
+remain under existing asset ownership. A selected family overrides ordinary text;
+Publisher Fonts removes that override. Headings, code, MathML and SVG retain
+protected styling. Unavailable saved choices keep their names while displaying a
+fallback. Generic fallback overrides, variable axes and shared editing controls
+are still being integrated.
 
 | Upstream behavior | WebKit integration |
 | --- | --- |

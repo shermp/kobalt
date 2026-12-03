@@ -1134,6 +1134,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     webKitPositionChanged_ = false;
     webKitFontChanged_ = false;
     webKitLineSpacingChanged_ = false;
+    webKitFontFaceChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     const auto renderer = selection.renderer;
     webKit_ = selection.backend == renderingEngine::Backend::WebKit;
@@ -1271,12 +1272,42 @@ int webKitGap(const QJsonObject &state, int fontPixels, int columns)
             : 0;
 }
 
-retained::Appearance webKitAppearance(const QJsonObject &state, QSize body)
+std::string webKitFontFamily(const QString &requested, const QString &defaultFamily,
+                             const QVector<ReadingFont> &catalog)
+{
+    if (requested.isEmpty())
+        return {};
+    const auto key = fontFamilyKey(requested);
+    const auto defaultKey = fontFamilyKey(defaultFamily);
+    const auto bundledKey = fontFamilyKey(defaultFontFace);
+    std::string fallback, bundled;
+    for (const auto &font : catalog) {
+        if (font.family.size() > 512)
+            continue;
+        const auto family = font.family.toStdString();
+        if (!retained::Appearance::validFontFamily(family))
+            continue;
+        const auto candidate = fontFamilyKey(font.family);
+        if (candidate == key)
+            return family;
+        if (candidate == defaultKey)
+            fallback = family;
+        if (candidate == bundledKey)
+            bundled = family;
+    }
+    return fallback.empty() ? bundled : fallback;
+}
+
+retained::Appearance webKitAppearance(const QJsonObject &state, QSize body,
+                                      const QVector<ReadingFont> &catalog)
 {
     const auto pixels = state.value("font_pixels").toInt(18);
     const auto columns = webKitColumns(state, body);
     return { unsigned(pixels), unsigned(columns), unsigned(webKitGap(state, pixels, columns)),
-             uint16_t(state.value("line_spacing").toInt(defaultLineSpacing)) };
+             uint16_t(state.value("line_spacing").toInt(defaultLineSpacing)),
+             webKitFontFamily(state.value("font_face").toString(),
+                              state.value("default_font_face").toString(defaultFontFace),
+                              catalog) };
 }
 
 void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, int delta,
@@ -1309,6 +1340,7 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     const auto column = page.pages.chapterPage.value();
     const auto columns = page.pages.chapterPages.value();
     frame.state["font_pixels"] = int(page.appearance.fontPixels);
+    frame.state["text_font_face"] = QString::fromStdString(page.appearance.fontFamily);
     frame.state["line_spacing"] = int(page.appearance.lineSpacing);
     frame.state["line_spacing_version"] = 1;
     frame.state["page"] = column;
@@ -1367,7 +1399,8 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
     const auto lease = lease_;
     const auto job = revision;
     const auto margins = webKitMargins(output.frame.state);
-    const auto renderAppearance = webKitAppearance(output.frame.state, size);
+    const auto renderAppearance =
+            webKitAppearance(output.frame.state, size, output.frame.fontCatalog);
     webKitClient_ = new webkit::BookClient(renderer, std::move(output.webSource), capacity);
     const auto anchor = webKitClient_->contains(output.webStart) ? output.webStart : Location{};
     QPointer<ReaderSession> guard(this);
@@ -1435,7 +1468,8 @@ void ReaderSession::dispatchWebKit()
     const auto applied = appearance::Requested::fromResolvedState(desired);
     QPointer<ReaderSession> guard(this);
     webKitClient_->render(
-            desiredSize, webKitAppearance(desired, desiredSize), delta, newestLayout->load(),
+            desiredSize, webKitAppearance(desired, desiredSize, frame.fontCatalog), delta,
+            newestLayout->load(),
             [guard, lease, job, delta, target, applied](webkit::Page result) {
                 if (!guard || guard->lease_ != lease)
                     return;
@@ -1458,6 +1492,8 @@ void ReaderSession::dispatchWebKit()
                     guard->webKitLineSpacingChanged_ |=
                             guard->frame.state.value("line_spacing").toInt()
                             != int(result.appearance.lineSpacing);
+                    guard->webKitFontFaceChanged_ |= guard->frame.state.value("font_face")
+                            != applied.fields().value("font_face");
                     applied.replaceIn(guard->frame.state);
                     applyWebKitPage(guard->frame, result, job, delta, guard->fingerprint);
                 } else if (!result.boundary) {
@@ -1736,6 +1772,13 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
         if (!temporaryTypography())
             settings.replaceIn(next);
         auto supported = desired;
+        const auto face = next.value("font_face");
+        if (!face.isString()
+            || (face != desired.value("font_face") && !face.toString().isEmpty()
+                && (face.toString().size() > 512 || !frame.fonts.contains(face.toString())
+                    || !retained::Appearance::validFontFamily(face.toString().toStdString()))))
+            return;
+        supported["font_face"] = face;
         supported["font_pixels"] =
                 qBound(minimumFontPixels(), next.value("font_pixels").toInt(defaultFontPixels()),
                        maximumFontPixels());
@@ -2731,8 +2774,8 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
             return;
         }
         webKitClient_->render(
-                imageBodySize(), webKitAppearance(frame.state, imageBodySize()), direction,
-                newestLayout->load(),
+                imageBodySize(), webKitAppearance(frame.state, imageBodySize(), frame.fontCatalog),
+                direction, newestLayout->load(),
                 [guard, job, request, bounds, bookmarkPositions, finished](webkit::Page page) {
                     if (!guard || !guard->currentSourceFrame(job)
                         || request != guard->newestPreview->load())
