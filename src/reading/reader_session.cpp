@@ -1401,6 +1401,7 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     frame.imageBodySize = page.viewport.body;
     frame.imageOrigin = page.viewport.content.topLeft();
     frame.imagePaper = page.appearance.darkMode ? Qt::black : Qt::white;
+    frame.resources["renderer_pid"] = double(page.rendererPid);
     frame.state["columns"] = int(page.appearance.columns);
     frame.state["column_spacing"] = int(page.appearance.gap);
     frame.state["margin_pixels"] = page.viewport.content.left();
@@ -1538,6 +1539,8 @@ void ReaderSession::closeWebKit()
 
 void ReaderSession::dispatchWebKit()
 {
+    if (preview_)
+        return dispatchWebKitPreview();
     if (!webKitClient_ || !lease_ || lease_->revoked())
         return;
     webKitClient_ = webKitClient_->recover();
@@ -1617,6 +1620,79 @@ void ReaderSession::dispatchWebKit()
             },
             anchor, fragment, false, margins);
 }
+
+void ReaderSession::dispatchWebKitPreview()
+{
+    auto *source = webKitPreviewSource_.data();
+    if (!source || !source->webKitClient_ || !lease_ || lease_->revoked()
+        || source->lease_ != lease_) {
+        running = false;
+        frame.error = strings::get("error.opening_interrupted");
+        if (auto finished = std::exchange(pendingWebKitPreviewOpen_, {}))
+            finished(frame.error);
+        return;
+    }
+    source->webKitClient_ = source->webKitClient_->recover();
+    running = true;
+    const auto lease = lease_;
+    const auto job = revision;
+    const auto applied = appearance::Requested::fromResolvedState(desired);
+    QPointer<ReaderSession> guard(this);
+    const auto finish = [guard, lease, job, applied](webkit::Page result) {
+        if (!guard || guard->lease_ != lease || lease->revoked())
+            return;
+        guard->running = false;
+        if (guard->revision != job)
+            return guard->dispatchWebKitPreview();
+        if (!result.image.isNull()) {
+            applied.replaceIn(guard->frame.state);
+            applyWebKitPage(guard->frame, result, job, 0, guard->fingerprint);
+            guard->layoutReady_ = true;
+            guard->desired = guard->frame.state;
+        } else {
+            guard->frame.error = result.error;
+            guard->layoutReady_ = false;
+        }
+        guard->clearRenderProgress();
+        if (!guard)
+            return;
+        if (auto finished = std::exchange(guard->pendingWebKitPreviewOpen_, {}))
+            finished(guard->frame.error);
+        if (guard && guard->updated)
+            guard->updated();
+    };
+    // The owner allocates frame IDs and owns the committed wire generation.
+    // This facade's revision only coalesces edits and guards its callbacks.
+    source->webKitClient_->render(
+            desiredSize, webKitAppearance(desired, desiredSize, frame.fontCatalog), 0,
+            source->newestLayout->load(),
+            [finish, latest = newest, lease, job](webkit::Page result) {
+                if (result.image.isNull())
+                    return finish(std::move(result));
+                // Keep one pool slot for the confirmed reader and release the
+                // temporary slot before another edit needs to render. Durable
+                // editor pixels belong to the facade, copied on the worker.
+                qt::invoke(
+                        engineWorker(),
+                        [finish, latest, lease, job, result = std::move(result)]() mutable {
+                            if (latest->load() == job && !lease->revoked()) {
+                                result.image = result.image.copy();
+                                if (result.image.isNull())
+                                    result.error = strings::get(
+                                            "error.could_not_create_appearance_preview");
+                            } else
+                                result.image = {};
+                            qt::invoke(
+                                    qApp,
+                                    [finish, result = std::move(result)]() mutable {
+                                        finish(std::move(result));
+                                    },
+                                    Qt::QueuedConnection);
+                        },
+                        Qt::QueuedConnection);
+            },
+            source->frame.sourceLocation, {}, true, webKitMargins(desired));
+}
 #endif
 
 bool ReaderSession::adjustWebKitFont(int delta)
@@ -1644,13 +1720,38 @@ bool ReaderSession::setWebKitFontPixels(int pixels)
 }
 #endif
 
-void ReaderSession::openPreview(const ReaderSession &source, QSize size,
+void ReaderSession::openPreview(ReaderSession &source, QSize size,
                                 std::function<void(QString)> finished,
                                 std::function<void(ReaderSession &)> firstEdit)
 {
     if (source.usesWebKit()) {
+#ifdef KOBALT_WITH_WEBKIT
+        if (ownsLease_)
+            cancelSource();
+        ownsLease_ = false;
+        webKit_ = true;
+        preview_ = true;
+        webKitPreviewSource_ = &source;
+        lease_ = source.lease_;
+        positions_ = source.positions_;
+        fingerprint = source.fingerprint;
+        openingResult_ = source.openingResult_;
+        frame = source.frame;
+        desired = frame.state;
+        desiredSize = size;
+        layoutReady_ = false;
+        running = true;
+        pendingWebKitPreviewOpen_ = std::move(finished);
+        ++revision;
+        newest->store(revision);
+        newestLayout->fetch_add(1);
+        if (firstEdit)
+            firstEdit(*this);
+        dispatchWebKitPreview();
+#else
         QTimer::singleShot(0, this,
                            [finished] { finished(strings::get("error.no_section_to_preview")); });
+#endif
         return;
     }
     if (ownsLease_)
@@ -1860,7 +1961,8 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
 {
 #ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
-        if (!webKitClient_ || !lease_ || lease_->revoked() || frame.image.isNull())
+        if ((!webKitClient_ && !webKitPreviewSource_) || !lease_ || lease_->revoked()
+            || frame.image.isNull())
             return;
         auto next = desired;
         if (!temporaryTypography())
@@ -2818,6 +2920,8 @@ void ReaderSession::cancelPagePreview()
 #ifdef KOBALT_WITH_WEBKIT
     if (webKitClient_)
         webKitClient_->cancelPreview();
+    else if (webKitPreviewSource_ && webKitPreviewSource_->webKitClient_)
+        webKitPreviewSource_->webKitClient_->cancelPreview();
 #endif
 }
 
@@ -2833,14 +2937,14 @@ void ReaderSession::scaleWebKitPreview(QImage image, webkit::Viewport viewport, 
     kobalt::qt::invoke(
             engineWorker(),
             [guard, image = std::move(image), viewport, bounds, request, job, token, latest, lease,
-             finished] {
+             finished, paper = frame.imagePaper] {
                 if (token->load() != request || latest->load() != job || lease->revoked())
                     return;
                 if (!viewport.valid())
                     return;
                 QImage scaled(viewport.body.scaled(bounds, Qt::KeepAspectRatio),
                               QImage::Format_RGB32);
-                scaled.fill(Qt::white);
+                scaled.fill(paper.rgb());
                 {
                     QPainter painter(&scaled);
                     painter.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -3093,16 +3197,36 @@ void ReaderSession::appearancePage(PreviewPage kind, int cropTop, int inset,
     const auto job = revision;
     const auto lease = lease_;
     const auto engine = engine_;
+    const auto native = usesWebKit();
+    const auto body = imageBodySize();
+    const auto origin = imageOrigin();
+    const auto paper = imagePaper();
     QPointer<ReaderSession> guard(this);
     kobalt::qt::invoke(
             engineWorker(),
             [engine, guard, kind, fonts = fonts_, source = image(), settings = state(), cropTop,
-             inset, finished, request, token, latest, job, lease] {
+             inset, finished, request, token, latest, job, lease, native, body, origin, paper] {
                 if (token->load() != request || latest->load() != job || lease->revoked())
                     return;
                 EngineJob activity;
                 DiagnosticOperation operation("appearance-preview-page");
                 const auto render = [&]() -> AppearanceImage {
+                    if (native) {
+                        // The shared sample widget expects a complete body.
+                        // Compose its temporary image here on the worker.
+                        QImage page(body, QImage::Format_RGB32);
+                        page.fill(paper.rgb());
+                        {
+                            QPainter painter(&page);
+                            painter.drawImage(origin, source);
+                        }
+                        if (kind == PreviewPage::Text) {
+                            const auto crop = textPreview(page, cropTop, inset);
+                            if (!crop.image.isNull())
+                                return crop;
+                        }
+                        return { page, cropTop };
+                    }
                     if (kind == PreviewPage::Layout)
                         return { engine->imageFromAnchor(true), cropTop };
                     if (!pageNeedsTextSample(source)) {

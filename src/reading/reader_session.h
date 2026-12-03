@@ -204,7 +204,7 @@ public:
 
     QJsonObject resourceStats() const { return frame.resources; }
 
-    void openPreview(const ReaderSession &source, QSize size, std::function<void(QString)> finished,
+    void openPreview(ReaderSession &source, QSize size, std::function<void(QString)> finished,
                      std::function<void(ReaderSession &)> firstEdit = {});
     // `chapterMode`: 1 shows the chapter only, 0 the whole book, -1 keeps
     // what is shown. hybridChapterMode goes to the chapter when the
@@ -701,11 +701,14 @@ private:
     bool webKitHyphenationChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     webkit::BookClient *webKitClient_ = nullptr;
+    QPointer<ReaderSession> webKitPreviewSource_;
+    std::function<void(QString)> pendingWebKitPreviewOpen_;
     std::function<void(webkit::Page)> pendingWebKitOpen_;
     void openWebKit(const QString &, OpeningOutput, const QString &,
                     std::function<void(OpeningResult)>, OpeningProgress);
     void closeWebKit();
     void dispatchWebKit();
+    void dispatchWebKitPreview();
     bool setWebKitFontPixels(int pixels);
     void scaleWebKitPreview(QImage, webkit::Viewport, QSize, quint64 request, quint64 job,
                             std::function<void(QImage)>);

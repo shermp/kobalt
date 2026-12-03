@@ -984,6 +984,129 @@ private slots:
 
     // Dark mode changes paper and text without changing geometry or learned
     // counts; graphics retain their source colors, and light mode restores exactly.
+    void webKitAppearancePreview()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences["dark_mode"] = false;
+        preferences[appearance::lastTextLayoutKey] =
+                QJsonObject{ { "font_face", "" },
+                             { "font_pixels", minimumFontPixels() },
+                             { "line_spacing", 100 },
+                             { "line_spacing_version", 1 } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        files["one.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                + QByteArray("<p>A native appearance preview keeps the reader at the same passage "
+                             "while typography and page dimensions change.</p>")
+                          .repeated(150)
+                + "</body></html>";
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "preview.epub", files));
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(books.filePath("preview.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        auto *main = host.session();
+        QVERIFY(main->usesWebKit());
+        // A borrowed preview must use its owner's wire generation even after
+        // the owner has already reflowed several times.
+        for (const int pixels : { minimumFontPixels() + 2, minimumFontPixels() + 4 }) {
+            main->editAppearance(appearance::Patch(QJsonObject{ { "font_pixels", pixels } }));
+            QTRY_VERIFY(!main->busy() && main->state().value("font_pixels").toInt() == pixels);
+        }
+        const auto original = main->image().copy();
+        const auto state = main->state();
+        const auto anchor = main->sourceLocation();
+        const auto generation = main->layoutRevision();
+        const auto renderer = main->resourceStats().value("renderer_pid");
+        QVERIFY(renderer.toDouble() > 0);
+        const auto body = main->imageBodySize();
+        auto preview =
+                std::make_unique<ReaderSession>(main->fontInputs(), main->placeholderFamily());
+        bool ready = false;
+        QString error;
+        preview->openPreview(
+                *main, body,
+                [&](QString message) {
+                    error = message;
+                    ready = true;
+                },
+                [&](ReaderSession &draft) {
+                    draft.editAppearance(appearance::Patch(
+                            QJsonObject{ { "font_pixels", minimumFontPixels() + 6 } }));
+                });
+        preview->editAppearance(appearance::Patch(QJsonObject{
+                { "font_pixels", minimumFontPixels() + 8 }, { "line_spacing", 150 } }));
+        QTRY_VERIFY_WITH_TIMEOUT(ready && !preview->busy(), 10000);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(preview->resourceStats().value("renderer_pid"), renderer);
+        QCOMPARE(preview->state().value("font_pixels").toInt(), minimumFontPixels() + 8);
+        QVERIFY(preview->image() != original);
+        QCOMPARE(main->image(), original);
+        QCOMPARE(main->state(), state);
+        QCOMPARE(main->layoutRevision(), generation);
+        QVERIFY(main->sourceLocation() == anchor);
+        const QSize resized(body.width() - 40, body.height() - 60);
+        preview->resize(resized);
+        QTRY_VERIFY(!preview->busy());
+        QVERIFY2(preview->error().isEmpty(), qPrintable(preview->error()));
+        QCOMPARE(preview->imageBodySize(), resized);
+        preview->setDarkMode(true);
+        QTRY_VERIFY(!preview->busy() && preview->state().value("dark_mode").toBool());
+        ReaderSession::AppearanceImage sample;
+        preview->appearancePage(ReaderSession::PreviewPage::Layout, 0, 16,
+                                [&](ReaderSession::AppearanceImage value) { sample = value; });
+        QTRY_VERIFY(!sample.image.isNull());
+        QCOMPARE(sample.image.size(), resized);
+        QVERIFY(preview->imageOrigin().x() > 0);
+        QCOMPARE(sample.image.pixelColor(0, 0), QColor(Qt::black));
+        QCOMPARE(sample.image.copy(QRect(preview->imageOrigin(), preview->image().size()))
+                         .convertToFormat(QImage::Format_RGB32),
+                 preview->image().convertToFormat(QImage::Format_RGB32));
+        QImage thumbnail;
+        preview->previewPage(preview->page(), { 320, 240 },
+                             [&](QImage image) { thumbnail = image; });
+        QTRY_VERIFY(!thumbnail.isNull());
+        QCOMPARE(thumbnail.pixelColor(0, 0), QColor(Qt::black));
+        // Cancel while another temporary render is pending, then open a new
+        // facade immediately. The shared process and confirmed page survive.
+        preview->editAppearance(
+                appearance::Patch(QJsonObject{ { "font_pixels", minimumFontPixels() + 10 } }));
+        preview.reset();
+        QCOMPARE(main->image(), original);
+        QCOMPARE(main->state(), state);
+        preview = std::make_unique<ReaderSession>(main->fontInputs(), main->placeholderFamily());
+        ready = false;
+        preview->openPreview(*main, body, [&](QString message) {
+            error = message;
+            ready = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(ready && !preview->busy(), 10000);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(preview->image(), original);
+        QCOMPARE(preview->resourceStats().value("renderer_pid"), renderer);
+        preview->editAppearance(
+                appearance::Patch(QJsonObject{ { "font_pixels", minimumFontPixels() + 6 } }));
+        // Apply the newest requested snapshot while its preview is in flight.
+        main->requestAppearance(preview->requestedAppearance(), body);
+        preview.reset();
+        QTRY_VERIFY(!main->busy()
+                    && main->state().value("font_pixels").toInt() == minimumFontPixels() + 6);
+        QCOMPARE(main->resourceStats().value("renderer_pid"), renderer);
+        QVERIFY(main->sourceLocation() == anchor);
+        const auto applied = main->image().copy();
+        QVERIFY(applied != original);
+        QVERIFY(main->turn(1));
+        QTRY_VERIFY(!main->busy() && main->image() != applied);
+        QVERIFY(main->turn(-1));
+        QTRY_VERIFY(!main->busy() && main->image() == applied);
+    }
+
     void webKitHyphenation()
     {
         if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))

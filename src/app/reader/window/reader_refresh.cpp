@@ -432,13 +432,14 @@ void Reader::syncAppearancePreview()
     // An edit that waits for its preview session has not reached these settings yet.
     const bool settled = !dragging && !settings->busy() && settings->margin() == side
             && settings->topMargin() == vertical && settings->bottomMargin() == vertical
-            && settings->image().size() == bodySize()
+            && settings->imageBodySize() == bodySize()
             && (!appearanceEdit.edited() || appearanceEdit.ready());
     if (!settled)
         previewPageRequested = 0;
     // An unedited page already starts at the reading position. A short page has too little
     // text to judge, so the Text preview continues with the text that follows it.
-    const bool usePage = !sample && !illustrated && settled && !appearanceEdit.edited()
+    const bool usePage = !settings->usesWebKit() && !sample && !illustrated && settled
+            && !appearanceEdit.edited()
             && (!textOpen || appearancePreview->fillsTextCrop(settings->image(), content.cropTop));
     // One change is one screen update. The picture stays during a drag and while
     // a layout runs, so that nothing draws an in-between state.
@@ -469,7 +470,7 @@ void Reader::syncAppearancePreview()
         }
         if (appearancePreview->isVisible() && appearancePreview->showsText() == textOpen)
             return;
-        if (!sample && !illustrated)
+        if (!settings->usesWebKit() && !sample && !illustrated)
             content.body = settings->image();
     }
     appearancePreview->setContent(std::move(content));

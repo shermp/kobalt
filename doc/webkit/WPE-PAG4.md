@@ -849,6 +849,32 @@ sanitizer-instrumented. Evidence is in `build/pag4/f2/hyphenation/` and
 `build/pag4/f2/palette/`. Shared GUI editing is F3; fragmentation limits and
 automatic image inversion are not resolved by these checks.
 
+## F3 appearance preview foundation
+
+The shared appearance editor can open a WebKit preview session backed by the
+reader's existing BookClient and retained WebView. It borrows the publication
+lease and font catalog, sends temporary requests with the owner's committed wire
+generation, and leaves the authoritative source position and learned counts
+unchanged. Rapid edits coalesce through the preview's own revision. Applying
+uses the newest requested settings; canceling releases the facade and its queued
+work. The owner retains renderer recovery and lifetime responsibility.
+
+The confirmed reader keeps its shared-memory frame. Durable editor pixels are
+copied on the existing worker, releasing the second pool slot before another edit
+renders. This preserves the two-slot producer pool. Shared appearance thumbnails
+compose confirmed viewport placement and paper on the worker, and adjacent-page
+thumbnails follow dark paper as well. Runtime resource metadata exposes the
+already-known renderer PID; it is not saved in reading records.
+
+Actual-reader checks pass for native pagination, the body-column control and the
+packaged FW4 runtime under ARM emulation, including rapid edits, resize, cancel
+during rendering, immediate reopening, apply during rendering and subsequent
+navigation with the same renderer. ASan/UBSan checks, existing Blaze editor
+regressions, quick native tests, Qt 5.2 syntax and source guards pass. Evidence is
+in `build/pag4/f3/preview/`. GUI panel access, unsupported-control handling and
+shared sample integration remain the next F3 work. No dependency, parser or
+saved-data format changes are needed for this preview ownership change.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

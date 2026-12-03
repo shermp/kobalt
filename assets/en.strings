@@ -509,6 +509,7 @@
 "error.no_dictionary_is_available_for_this_book" = "No dictionary is available for this book.";
 "error.no_reading_position" = "No reading position";
 "error.no_section_to_preview" = "No section to preview";
+"error.could_not_create_appearance_preview" = "Could not create the appearance preview.";
 "error.no_supported_native_reading_position" = "No supported native reading position";
 "error.opening_interrupted" = "Opening interrupted";
 "error.webkit_unavailable" = "WebKit is unavailable in this installation. Select Blaze to open this book.";

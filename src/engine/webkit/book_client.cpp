@@ -694,8 +694,8 @@ bool BookClient::handle(const spike::Message &message)
                 existing->kind = kind;
         }
     }
+    page.rendererPid = transport_->group;
     if (measure_) {
-        page.rendererPid = transport_->group;
         page.requestId = message.id;
         diagnostic("wpe-perf-host",
                    { { "renderer_pid", double(page.rendererPid) },
