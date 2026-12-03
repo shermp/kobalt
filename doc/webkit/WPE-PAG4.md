@@ -12,10 +12,11 @@ continuing and committing validated milestones without further approval stops.
 The production retained renderer now defaults to native page semantics.
 Blaze remains the default engine.
 
-Native pagination, viewport margins and spreads are integrated. Regression and
-device validation precede removing the body-column production implementation. Engine selection and the remaining
-appearance/reader features follow those milestones. No device deployment or
-profile mutation is needed for PAG4.0.
+Native pagination, viewport margins, spreads, engine selection and the initial
+appearance paths are integrated. F2 typography work continues; shared GUI editing
+and everyday-reader acceptance remain unfinished. Repeated physical validation
+precedes removing the body-column production implementation. No device deployment
+or profile mutation is needed for PAG4.0.
 
 ## Selected dependency patches
 
@@ -27,6 +28,7 @@ to one `configure.cmake`. Both always select these pagination changes:
 | `wpe-pagination-api.patch` | Thin GLib API for existing pagination settings and the explicitly nonauthoritative cached count. |
 | `wpe-pagination-invalidation-experiment.patch` | Invalidates root fragments when pagination geometry changes. The existing filename is retained; the patch is now selected by the production recipes. |
 | `wpe-pagination-background.patch` | Omits the redundant native pagination fill only when conservative, computed paint conditions establish opaque root-canvas coverage. |
+| `skia-installed-font-variations.patch` | Shares native variation-coordinate calculation between installed and embedded fonts, so installed variable fonts honor weight and explicit optical size. |
 
 The screen `@page` proof and PAG3 phase instrumentation are excluded. Asking
 the production recipe for the screen-margin proof fails before source preparation.
@@ -588,7 +590,7 @@ Noto Serif, IBM Plex Sans and IBM Plex Mono as generic defaults, so unresolved
 desktop defaults do not choose an arbitrary newly available face. Publisher font
 declarations retain precedence. The XML uses native
 [Fontconfig configuration](https://fontconfig.pages.freedesktop.org/fontconfig/fontconfig-user.html).
-Variable axes remain F2 work.
+Weight and optical-size integration is described below; shared GUI editing remains F3 work.
 
 The real-reader font regression compares a catalog face with the same embedded
 font and compares each generic default with its named face. It also checks cleanup
@@ -615,8 +617,9 @@ roots inheriting the body override while allowing their author declarations to
 take precedence. Removing the family restores publisher styling. Font names are
 quoted and escaped as CSS strings, not interpolated as declarations.
 
-The book request header is 76 bytes and wire version 6 carries the UTF-8 reading
-and generic-family names. The 2048-byte name ceiling accommodates the existing
+The family increment used a 76-byte book request header and wire version 6 for
+UTF-8 reading and generic-family names. The variable-axis draft extends these to
+82 bytes and version 7. The 2048-byte name ceiling accommodates the existing
 512-character setting; the packet ceiling is 16384 bytes so the largest URI,
 source anchor and all family names fit
 together. Resource chunks remain 4000 bytes. Malformed UTF-8, control characters,
@@ -674,6 +677,63 @@ guards, retained native/control/sanitized and FW4 ARM fixtures, maximum-payload
 transport, rejection/recovery and frame-pool checks pass. SDK libraries remain
 uninstrumented. Evidence is in `build/pag4/f2/generic-fonts/`. Physical acceptance
 and shared GUI editing remain pending.
+
+### Variable weight and optical size
+
+The version-7 book request carries weight, the font's normal weight, and optical
+size in its complete appearance snapshot. The host
+uses the resolved catalog family's axis bounds, keeps requested values separate
+from displayed clamps, and feeds confirmed edits into the existing asynchronous
+appearance writer. Static fonts and Publisher Fonts deactivate these overrides.
+Unsupported saved text fields remain intact. The rendering policy in
+`platforms/cache-policy.cmake` advances for the dependency's changed installed-font
+metrics; parsed-book and saved-data formats stay unchanged.
+
+During full reflow an isolated-world helper restores its previous styles and
+reads computed publisher styles before applying axis rules. Warm retained turns
+skip the helper. Native `font-weight` controls ordinary text while authored
+heavier weights and semantic bold remain available. Explicit `opsz` merges with
+other publisher variation axes. Heading, code, MathML and SVG roots preserve
+their original weight and variation settings through normal user rules.
+
+The actual-reader Amstelvar regression reproduced unchanged pixels when weight
+changed from 88 to 180. Temporary diagnostics established that
+native computed styles change correctly. Inspection of the pinned WebKit Skia
+backend found that `FontCache::createFontPlatformData` matches an installed
+typeface without applying variation coordinates. Its embedded-font path does
+apply those coordinates. The dependency patch extracts that existing
+coordinate calculation for both paths and clones installed variable typefaces
+with those coordinates. It avoids synthetic weight or slant when the applied
+font has the corresponding designed axis.
+
+Fresh native and FW4 configurations apply the selected patches to the pinned
+archive and record new dependency identities. Comparisons of every selected
+patched file establish parity with the worktree-owned incremental sources. Native
+and FW4 WebKit compile and link successfully. The candidate libraries are staged
+separately from the preserved previous SDK binaries. No Qt library is rebuilt.
+
+The actual reader passes independent weight and optical-size changes,
+publisher-reference pixels, source restoration, learned-count invalidation,
+reopening, clamped-input preservation, temporary typography, Last defaults,
+static-font deactivation and preview rollback with native pagination and the
+body-column control. The retained fixture also verifies distinct pixels for each
+axis, exact restoration and retained reuse on native, control, sanitizer and FW4
+ARM runs. The ARM helper launchers select the candidate library and the pinned
+Amstelvar font explicitly; stale helpers that selected the previous SDK are kept
+as failed setup evidence.
+
+The packaged FW4 renderer also passes the actual-reader axis and persistence
+regression under ARM emulation with the stock firmware loader. The bundle records
+the selected patch hashes, new dependency identity, ELF inventory and checksums;
+the source-parity record remains alongside the package in the evidence directory.
+Some upstream install destinations ignore CMake's prefix override; their owned
+incremental install output is copied into the new configuration entry for packaging.
+
+Quick native tests, Qt5 syntax and source guards pass. The actual reader and
+renderer frontends pass ASan/UBSan validation. SDK libraries are not instrumented.
+Failure logs, temporary computed-style diagnostics, source parity and validation
+evidence are in `build/pag4/f2/variable-axes/`. Physical acceptance and shared GUI
+editing remain pending; this increment does not deploy to the Forma.
 
 ## Limits and next milestone
 

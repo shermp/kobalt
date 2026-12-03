@@ -558,11 +558,15 @@ void ReadingBook::rememberAppearance()
     const auto state = checkpointState();
     QJsonObject appearance;
     if (session_->usesWebKit()) {
-        appearance::rememberTextLayout(appearance,
-                                       qt::object({ { "font_face", state.value("font_face") },
-                                                    { "font_pixels", state.value("font_pixels") },
-                                                    { "line_spacing", state.value("line_spacing") },
-                                                    { "line_spacing_version", 1 } }));
+        auto text = qt::object({ { "font_face", state.value("font_face") },
+                                 { "font_pixels", state.value("font_pixels") },
+                                 { "line_spacing", state.value("line_spacing") },
+                                 { "line_spacing_version", 1 } });
+        if (state.value("wpe_font_weight").toInt() || session_->webKitWeightChanged())
+            text["font_weight"] = state.value("font_weight");
+        if (state.value("wpe_font_optical_size").toInt() || session_->webKitOpticalSizeChanged())
+            text["font_optical_size"] = state.value("font_optical_size");
+        appearance::rememberTextLayout(appearance, text);
         for (const auto *key : { "two_columns_landscape", "column_spacing_percent" })
             if (state.contains(key))
                 appearance[key] = state.value(key);
@@ -598,12 +602,15 @@ void ReadingBook::writeAppearance(int attempt)
     const bool saveBookFont = webKit && session_->webKitFontChanged();
     const bool saveBookSpacing = webKit && session_->webKitLineSpacingChanged();
     const bool saveBookFace = webKit && session_->webKitFontFaceChanged();
+    const bool saveBookWeight = webKit && session_->webKitWeightChanged();
+    const bool saveBookOptical = webKit && session_->webKitOpticalSizeChanged();
     if (!appearanceWriter)
         appearanceWriter = std::make_unique<storage::RecordWriter>();
     const std::weak_ptr<ReadingBook *> guard = alive;
     appearanceWriter->post(
             [paths = paths_, identity = identity_, legacy = statePath, appearance, webKit,
-             saveBookFont, saveBookSpacing, saveBookFace, fingerprint = digest] {
+             saveBookFont, saveBookSpacing, saveBookFace, saveBookWeight, saveBookOptical,
+             fingerprint = digest] {
                 // Freeze inherited text for this book. Existing supported input
                 // changes only after an explicit, confirmed edit.
                 // Read the latest record so Blaze-only settings and unknown
@@ -630,6 +637,12 @@ void ReadingBook::writeAppearance(int attempt)
                         record["line_spacing"] = text.value("line_spacing");
                         record["line_spacing_version"] = 1;
                     }
+                    for (const auto &field :
+                         { std::make_pair("font_weight", saveBookWeight),
+                           std::make_pair("font_optical_size", saveBookOptical) })
+                        if (text.contains(field.first)
+                            && (field.second || !record.contains(field.first)))
+                            record[field.first] = text.value(field.first);
                     if (record != read.object
                         && !storage::writeBookState(paths, identity, record, legacy))
                         return false;
@@ -1124,6 +1137,8 @@ QJsonObject ReadingBook::persistedCheckpoint(const QJsonObject &state) const
                              "pages",
                              "next_page",
                              "text_font_face",
+                             "wpe_font_weight",
+                             "wpe_font_optical_size",
                              "embedded_font_count",
                              "cached_pages",
                              "continues_before",

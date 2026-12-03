@@ -1136,6 +1136,8 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     webKitFontChanged_ = false;
     webKitLineSpacingChanged_ = false;
     webKitFontFaceChanged_ = false;
+    webKitWeightChanged_ = false;
+    webKitOpticalSizeChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     const auto renderer = selection.renderer;
     webKit_ = selection.backend == renderingEngine::Backend::WebKit;
@@ -1299,6 +1301,27 @@ std::string webKitFontFamily(const QString &requested, const QString &defaultFam
     return fallback.empty() ? bundled : fallback;
 }
 
+QString webKitSelectedFamily(const QJsonObject &state, const QVector<ReadingFont> &catalog)
+{
+    return QString::fromStdString(
+            webKitFontFamily(state.value("font_face").toString(),
+                             state.value("default_font_face").toString(defaultFontFace), catalog));
+}
+
+FontWeightAxis webKitWeightAxis(const QVector<ReadingFont> &catalog, const QString &family)
+{
+    const auto axis = fontWeightAxis(catalog, family);
+    return axis.minimum >= 1 && axis.maximum <= 1000 ? axis : FontWeightAxis{};
+}
+
+FontOpticalSizeAxis webKitOpticalAxis(const QVector<ReadingFont> &catalog, const QString &family)
+{
+    const auto axis = fontOpticalSizeAxis(catalog, family);
+    return axis.minimum >= 1 && axis.maximum <= 65535 && axis.defaultValue > 0
+            ? axis
+            : FontOpticalSizeAxis{};
+}
+
 retained::Appearance webKitAppearance(const QJsonObject &state, QSize body,
                                       const QVector<ReadingFont> &catalog)
 {
@@ -1310,6 +1333,18 @@ retained::Appearance webKitAppearance(const QJsonObject &state, QSize body,
         webKitFontFamily(state.value("font_face").toString(),
                          state.value("default_font_face").toString(defaultFontFace), catalog)
     };
+    const auto family = QString::fromStdString(result.fontFamily);
+    const auto weight = webKitWeightAxis(catalog, family);
+    if (!family.isEmpty() && weight.available()) {
+        result.fontWeight = uint16_t(
+                qBound(weight.minimum, state.value("font_weight").toInt(defaultVariableFontWeight),
+                       weight.maximum));
+        result.normalWeight = uint16_t(qBound(weight.minimum, weight.defaultValue, weight.maximum));
+    }
+    const auto optical = webKitOpticalAxis(catalog, family);
+    if (!family.isEmpty() && optical.available())
+        result.opticalSize = uint16_t(
+                normalizedOpticalSize(optical, state.value("font_optical_size").toDouble()));
     QString sans = "IBM Plex Sans";
     for (const auto &font : catalog)
         if (font.family == publisherSansFontFace)
@@ -1361,6 +1396,8 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     const auto columns = page.pages.chapterPages.value();
     frame.state["font_pixels"] = int(page.appearance.fontPixels);
     frame.state["text_font_face"] = QString::fromStdString(page.appearance.fontFamily);
+    frame.state["wpe_font_weight"] = int(page.appearance.fontWeight);
+    frame.state["wpe_font_optical_size"] = int(page.appearance.opticalSize);
     frame.state["line_spacing"] = int(page.appearance.lineSpacing);
     frame.state["line_spacing_version"] = 1;
     frame.state["page"] = column;
@@ -1514,6 +1551,11 @@ void ReaderSession::dispatchWebKit()
                             != int(result.appearance.lineSpacing);
                     guard->webKitFontFaceChanged_ |= guard->frame.state.value("font_face")
                             != applied.fields().value("font_face");
+                    guard->webKitWeightChanged_ |= guard->frame.state.value("font_weight")
+                            != applied.fields().value("font_weight");
+                    guard->webKitOpticalSizeChanged_ |=
+                            guard->frame.state.value("font_optical_size")
+                            != applied.fields().value("font_optical_size");
                     applied.replaceIn(guard->frame.state);
                     applyWebKitPage(guard->frame, result, job, delta, guard->fingerprint);
                 } else if (!result.boundary) {
@@ -1807,6 +1849,26 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
         for (const auto *key : appearance::fallbackFontKeys)
             if (!chooseFamily(key))
                 return;
+        const auto family = webKitSelectedFamily(next, frame.fontCatalog);
+        const auto weight = webKitWeightAxis(frame.fontCatalog, family);
+        const auto optical = webKitOpticalAxis(frame.fontCatalog, family);
+        for (const auto *key : { "font_weight", "font_optical_size" }) {
+            const auto value = next.value(key);
+            if (value != desired.value(key)) {
+                const auto number = value.toDouble(-1);
+                if (!value.isDouble() || !std::isfinite(number) || number != std::floor(number))
+                    return;
+                if (key == QStringLiteral("font_weight")) {
+                    if (family.isEmpty() || !weight.available() || number < weight.minimum
+                        || number > weight.maximum)
+                        return;
+                } else if (family.isEmpty() || !optical.available()
+                           || (number != 0
+                               && (number < optical.minimum || number > optical.maximum)))
+                    return;
+            }
+            supported[key] = value;
+        }
         supported["font_pixels"] =
                 qBound(minimumFontPixels(), next.value("font_pixels").toInt(defaultFontPixels()),
                        maximumFontPixels());
@@ -1950,11 +2012,33 @@ bool ReaderSession::setThickness(int steps)
     return true;
 }
 
+FontWeightAxis ReaderSession::weightAxis() const
+{
+#ifdef KOBALT_WITH_WEBKIT
+    if (usesWebKit())
+        return webKitWeightAxis(frame.fontCatalog,
+                                webKitSelectedFamily(desired, frame.fontCatalog));
+#endif
+    return fontWeightAxis(frame.fontCatalog, fontFace());
+}
+
+FontOpticalSizeAxis ReaderSession::opticalSizeAxis() const
+{
+#ifdef KOBALT_WITH_WEBKIT
+    if (usesWebKit())
+        return webKitOpticalAxis(frame.fontCatalog,
+                                 webKitSelectedFamily(desired, frame.fontCatalog));
+#endif
+    return fontOpticalSizeAxis(frame.fontCatalog, fontFace());
+}
+
 bool ReaderSession::setWeight(int steps)
 {
     if (temporaryTypography())
         return false;
     const auto axis = weightAxis();
+    if (usesWebKit() && !axis.available())
+        return false;
     if (axis.available() ? (steps < axis.minimum || steps > axis.maximum)
                          : (steps < 0 || steps > 12))
         return false;

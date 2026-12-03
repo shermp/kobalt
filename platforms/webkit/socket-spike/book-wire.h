@@ -77,6 +77,9 @@ struct BookPage
         put(data, href.size(), 2);
         put(data, fragment.size(), 2);
         put(data, unsigned(restore) | (unsigned(preview) << 1), 1);
+        put(data, appearance.fontWeight, 2);
+        put(data, appearance.normalWeight, 2);
+        put(data, appearance.opticalSize, 2);
         data += appearance.fontFamily;
         for (const auto &family : appearance.genericFamilies)
             data += family;
@@ -90,7 +93,7 @@ struct BookPage
 
     bool decode(const std::string &data)
     {
-        constexpr unsigned header = 76;
+        constexpr unsigned header = 82;
         if (data.size() < header || !FrameSpec::decode(data, frame) || frame.color)
             return false;
         const auto *p = data.data();
@@ -112,6 +115,9 @@ struct BookPage
         const auto uriSize = read(p + 69, 2), hrefSize = read(p + 71, 2);
         const auto fragmentSize = read(p + 73, 2);
         const auto flag = read(p + 75, 1);
+        appearance.fontWeight = uint16_t(read(p + 76, 2));
+        appearance.normalWeight = uint16_t(read(p + 78, 2));
+        appearance.opticalSize = uint16_t(read(p + 80, 2));
         const auto end = header + namesSize + uriSize + hrefSize + fragmentSize;
         if (!revision.document || !revision.layout || !revision.frame
             || fontSize > retained::Appearance::maxFontFamilyBytes

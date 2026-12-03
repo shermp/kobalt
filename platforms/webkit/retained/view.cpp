@@ -1,5 +1,6 @@
 #include "view.h"
 #include "location-script.h"
+#include "appearance-script.h"
 
 #include <wpe/headless/wpe-headless.h>
 
@@ -23,6 +24,7 @@ bool coldBatchEnabled(const char *name)
 }
 
 constexpr char world[] = "kobalt-retained-dom-v1";
+constexpr char protectedText[] = "h1,h2,h3,h4,h5,h6,pre,code,kbd,samp,math,svg";
 constexpr char layoutScript[] = R"JS(
     // Page-authored scripts are disabled. This bridge only measures and moves
     // the current document inside its own fixed viewport.
@@ -91,6 +93,7 @@ constexpr char layoutScript[] = R"JS(
 #endif
                                 R"JS(
             root.style.setProperty('--reader-font-size', fontSize + 'px');
+            applyReadingAxes(fontWeight, normalWeight, fontOpticalSize, axesProtectedText);
 )JS"
 #ifndef KOBALT_WPE_NATIVE_PAGINATION
                                 R"JS(
@@ -804,7 +807,10 @@ void View::installAppearance(const Appearance &settings)
     if (appearance && settings.fontPixels == installedAppearance.fontPixels
         && settings.lineSpacing == installedAppearance.lineSpacing
         && settings.fontFamily == installedAppearance.fontFamily
-        && settings.genericFamilies == installedAppearance.genericFamilies)
+        && settings.genericFamilies == installedAppearance.genericFamilies
+        && settings.fontWeight == installedAppearance.fontWeight
+        && settings.normalWeight == installedAppearance.normalWeight
+        && settings.opticalSize == installedAppearance.opticalSize)
         return;
     auto *preferences = webkit_web_view_get_settings(view);
     if (!appearance || settings.genericFamilies[0] != installedAppearance.genericFamilies[0]) {
@@ -833,7 +839,6 @@ void View::installAppearance(const Appearance &settings)
                 family += '\\';
             family += c;
         }
-        constexpr char protectedText[] = "h1,h2,h3,h4,h5,h6,pre,code,kbd,samp,math,svg";
         css += "body, body :not(:is(" + std::string(protectedText) + "), :is(" + protectedText
                 + ") *) { font-family: \"" + family + "\" !important; }";
         // A protected root without its own family must not inherit the body
@@ -849,6 +854,27 @@ void View::installAppearance(const Appearance &settings)
         css += "body, p, li, dd, dt, blockquote { line-height: "
                 + std::to_string(settings.lineSpacing / 100) + "." + (fraction < 10 ? "0" : "")
                 + std::to_string(fraction) + " !important; }";
+    }
+    if (settings.fontWeight || settings.opticalSize) {
+        const auto gate = std::string(":root[data-kobalt-axes] ");
+        // Prefix each selector; do not let a comma escape the activation gate.
+        css += gate + "body, " + gate + "body :not(:is(" + protectedText + "), :is(" + protectedText
+                + ") *) {font-variation-settings:var(--kobalt-axes,normal) !important;";
+        if (settings.opticalSize)
+            css += "font-optical-sizing:none !important;";
+        css += "}";
+        if (settings.fontWeight) {
+            const auto protectedWeight = std::string(protectedText) + ",b,strong";
+            css += gate + "body:not([data-kobalt-heavy]), " + gate + "body :not(:is("
+                    + protectedWeight + "), :is(" + protectedWeight
+                    + ") *):not([data-kobalt-heavy]) {font-weight:"
+                    + std::to_string(settings.fontWeight) + " !important;}";
+        }
+        css += gate + ":is(" + protectedText
+                + ") {"
+                  "font-weight:var(--kobalt-publisher-weight,normal);"
+                  "font-variation-settings:var(--kobalt-publisher-axes,normal);"
+                  "font-optical-sizing:var(--kobalt-publisher-optical,auto);}";
     }
     appearance = webkit_user_style_sheet_new_for_world(
             css.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_STYLE_LEVEL_USER, world,
@@ -940,6 +966,13 @@ void View::layout(unsigned previewColumns, bool freshDocument)
     g_variant_builder_add(&args, "{sv}", "column", g_variant_new_uint32(candidate.column));
     g_variant_builder_add(&args, "{sv}", "fontSize",
                           g_variant_new_uint32(candidate.appearance.fontPixels));
+    g_variant_builder_add(&args, "{sv}", "fontWeight",
+                          g_variant_new_uint32(candidate.appearance.fontWeight));
+    g_variant_builder_add(&args, "{sv}", "normalWeight",
+                          g_variant_new_uint32(candidate.appearance.normalWeight));
+    g_variant_builder_add(&args, "{sv}", "fontOpticalSize",
+                          g_variant_new_uint32(candidate.appearance.opticalSize));
+    g_variant_builder_add(&args, "{sv}", "axesProtectedText", g_variant_new_string(protectedText));
     g_variant_builder_add(&args, "{sv}", "skipImageDecode", g_variant_new_uint32(skipImageDecode));
     const bool cold = freshDocument && !restoring && !previewing;
     g_variant_builder_add(&args, "{sv}", "coldVisibleDecode",
@@ -977,7 +1010,8 @@ void View::layout(unsigned previewColumns, bool freshDocument)
     g_autoptr(GVariant) parameters = g_variant_ref_sink(g_variant_builder_end(&args));
     // Drain DOM mutations before rollback. Cancelling the client-side GLib
     // task alone would not prove the page-side script has stopped.
-    static const std::string script = std::string(sourceLocationScript) + layoutScript;
+    static const std::string script =
+            std::string(sourceLocationScript) + appearanceScript + layoutScript;
     if (timing
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
         && !retriedDirection

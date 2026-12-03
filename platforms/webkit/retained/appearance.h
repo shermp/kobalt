@@ -17,6 +17,9 @@ struct Appearance
     // Concrete native defaults for standalone callers; the host resolves its
     // shared generic-family preferences against the publication and catalog.
     std::array<std::string, 3> genericFamilies{ "Noto Serif", "IBM Plex Sans", "IBM Plex Mono" };
+    // Zero leaves publisher axis selection intact. Weight uses native CSS's
+    // range; normalWeight identifies heavier low-level publisher variations.
+    uint16_t fontWeight = 0, normalWeight = 0, opticalSize = 0;
 
     static bool validFontFamily(const std::string &name)
     {
@@ -70,14 +73,17 @@ struct Appearance
         return fontPixels >= 1 && fontPixels <= 1024 && columns >= 1 && columns <= 2 && gap <= 3072
                 && (columns == 2 || gap == 0) && gap < width && width - gap >= columns
                 && (lineSpacing == 0 || (lineSpacing >= 100 && lineSpacing <= 300))
-                && validFontFamily(fontFamily);
+                && validFontFamily(fontFamily) && fontWeight <= 1000 && normalWeight <= 1000
+                && (bool(fontWeight) == bool(normalWeight))
+                && ((!fontWeight && !opticalSize) || !fontFamily.empty());
     }
 
     bool operator==(const Appearance &other) const
     {
         return fontPixels == other.fontPixels && columns == other.columns && gap == other.gap
                 && lineSpacing == other.lineSpacing && fontFamily == other.fontFamily
-                && genericFamilies == other.genericFamilies;
+                && genericFamilies == other.genericFamilies && fontWeight == other.fontWeight
+                && normalWeight == other.normalWeight && opticalSize == other.opticalSize;
     }
 
     bool operator!=(const Appearance &other) const { return !(*this == other); }

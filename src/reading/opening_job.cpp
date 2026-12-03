@@ -493,6 +493,10 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
                     job.saved.value("font_face").toString(defaultFontFace);
             output.frame.state["default_font_face"] =
                     job.saved.value("default_font_face").toString(defaultFontFace);
+            output.frame.state["font_weight"] =
+                    job.saved.value("font_weight").toInt(defaultVariableFontWeight);
+            output.frame.state["font_optical_size"] =
+                    job.saved.value("font_optical_size").toDouble();
             for (const auto *key : appearance::fallbackFontKeys)
                 output.frame.state[key] = job.saved.value(key).toString();
             // applyBookDefaults already resolves global physical margins at this density.

@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char appearanceScript[] = R"AXES(@appearance_js@)AXES";

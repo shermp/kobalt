@@ -18,12 +18,16 @@ Each book has one record in `kobalt.sqlite`: `book_state(identity, format, revis
 - Display and session values are not saved: chapter titles, page counts, current and next page numbers, the resolved display font, cached-page counts, Fast source-word counts, estimated bookmark and highlight page labels, and the loaded slice start. The next save removes them from older records. Diagnostic snapshots still include them.
 - Older annotations without a chapter label get a display label from their position. The record is not rewritten.
 
-WebKit freezes inherited `font_face`, `font_pixels` and `line_spacing` in missing book fields
+WebKit freezes inherited `font_face`, `font_pixels`, `line_spacing` and supported
+`font_weight` and `font_optical_size` in missing book fields
 through the shared appearance writer even when the reading position has not moved.
 Later changes require an explicit, confirmed edit. Each field is tracked
 independently, so changing spacing does not replace a clamped
 font's saved input. Spacing uses the existing `line_spacing_version: 1` convention.
-An opening clamp alone does not replace a book's saved font size. Writes read the
+An opening clamp alone does not replace a book's saved font size or axis input.
+Zero optical size selects the font's declared default; the displayed value stays
+separate from that saved request. Axis values in unsupported fonts remain intact.
+Writes read the
 latest record and preserve Blaze-only text settings, dictionary choices and source
 companions. Temporary typography is excluded. Closing drains pending appearance
 writes and reports a failed save; an explicit retry can save after storage recovers.

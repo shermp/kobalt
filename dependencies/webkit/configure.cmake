@@ -77,7 +77,7 @@ if(KOBALT_WEBKIT_TARGET STREQUAL "fw4")
         bubblewrap-memfd-fw4 xdgmime-private-symbols)
 endif()
 list(APPEND patches wpe-pagination-api wpe-pagination-invalidation-experiment
-    wpe-pagination-background)
+    wpe-pagination-background skia-installed-font-variations)
 set(patch_inputs)
 foreach(name IN LISTS patches)
     list(APPEND patch_inputs "patches/${name}.patch")

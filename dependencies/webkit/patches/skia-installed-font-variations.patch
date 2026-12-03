@@ -1,0 +1,157 @@
+--- a/Source/WebCore/platform/graphics/skia/FontVariationsSkia.h
++++ b/Source/WebCore/platform/graphics/skia/FontVariationsSkia.h
+@@ -32,6 +32,8 @@
+ 
+ namespace WebCore {
+ 
++class FontCreationContext;
++
+ struct FontVariationDefaults {
+     float clamp(float value) const
+     {
+@@ -48,4 +50,6 @@
+ using FontVariationDefaultsMap = HashMap<FontTag, FontVariationDefaults, FourCharacterTagHash, FourCharacterTagHashTraits>;
+ FontVariationDefaultsMap defaultFontVariationValues(const SkTypeface&);
+ 
++Vector<SkFontArguments::VariationPosition::Coordinate> fontVariationCoordinates(const FontVariationDefaultsMap& defaultValues, const FontDescription& description, const FontCreationContext& fontCreationContext);
++
+ } // namespace WebCore
+--- a/Source/WebCore/platform/graphics/skia/FontVariationsSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/FontVariationsSkia.cpp
+@@ -26,6 +26,8 @@
+ #include "config.h"
+ #include "FontVariationsSkia.h"
+ 
++#include "FontCreationContext.h"
++
+ namespace WebCore {
+ 
+ FontVariationDefaultsMap defaultFontVariationValues(const SkTypeface& typeface)
+@@ -49,4 +51,44 @@
+     return map;
+ }
+ 
++Vector<SkFontArguments::VariationPosition::Coordinate> fontVariationCoordinates(const FontVariationDefaultsMap& defaultValues, const FontDescription& description, const FontCreationContext& fontCreationContext)
++{
++    Vector<SkFontArguments::VariationPosition::Coordinate> variationsToBeApplied;
++    auto applyVariation = [&](const FontTag& tag, float value) {
++        auto iterator = defaultValues.find(tag);
++        if (iterator == defaultValues.end())
++            return;
++
++        variationsToBeApplied.append({ SkSetFourByteTag(tag[0], tag[1], tag[2], tag[3]), iterator->value.clamp(value) });
++    };
++
++    float weight = description.weight();
++    if (auto weightValue = fontCreationContext.fontFaceCapabilities().weight)
++        weight = std::max(std::min(weight, static_cast<float>(weightValue->maximum)), static_cast<float>(weightValue->minimum));
++    applyVariation(FontVariationAxisTag::wght, weight);
++
++    float width = description.width();
++    if (auto widthValue = fontCreationContext.fontFaceCapabilities().width)
++        width = std::max(std::min(width, static_cast<float>(widthValue->maximum)), static_cast<float>(widthValue->minimum));
++    applyVariation(FontVariationAxisTag::wdth, width);
++
++    if (variationStyleAxis(description, fontCreationContext.fontFaceCapabilities()) == FontStyleAxis::ital)
++        applyVariation(FontVariationAxisTag::ital, 1);
++    else {
++        float slope = description.fontStyleSlope().value_or(normalItalicValue());
++        if (auto slopeValue = fontCreationContext.fontFaceCapabilities().slope)
++            slope = std::max(std::min(slope, static_cast<float>(slopeValue->maximum)), static_cast<float>(slopeValue->minimum));
++        // The 'slnt' axis is positive counter-clockwise; a CSS oblique angle is positive clockwise.
++        applyVariation(FontVariationAxisTag::slnt, -slope);
++    }
++
++    // FIXME: optical sizing.
++
++    const auto& variations = description.variationSettings();
++    for (auto& variation : variations)
++        applyVariation(variation.tag(), variation.value());
++
++    return variationsToBeApplied;
++}
++
+ } // namespace WebCore
+--- a/Source/WebCore/platform/graphics/skia/FontCustomPlatformDataSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/FontCustomPlatformDataSkia.cpp
+@@ -52,41 +52,7 @@
+     bool hasWeightVariationAxis = defaultValues.contains(FontVariationAxisTag::wght);
+     bool hasSlopeVariationAxis = defaultValues.contains(FontVariationAxisTag::slnt) || defaultValues.contains(FontVariationAxisTag::ital);
+     if (!defaultValues.isEmpty()) {
+-        Vector<SkFontArguments::VariationPosition::Coordinate> variationsToBeApplied;
+-        auto applyVariation = [&](const FontTag& tag, float value) {
+-            auto iterator = defaultValues.find(tag);
+-            if (iterator == defaultValues.end())
+-                return;
+-
+-            variationsToBeApplied.append({ SkSetFourByteTag(tag[0], tag[1], tag[2], tag[3]), iterator->value.clamp(value) });
+-        };
+-
+-        float weight = description.weight();
+-        if (auto weightValue = fontCreationContext.fontFaceCapabilities().weight)
+-            weight = std::max(std::min(weight, static_cast<float>(weightValue->maximum)), static_cast<float>(weightValue->minimum));
+-        applyVariation(FontVariationAxisTag::wght, weight);
+-
+-        float width = description.width();
+-        if (auto widthValue = fontCreationContext.fontFaceCapabilities().width)
+-            width = std::max(std::min(width, static_cast<float>(widthValue->maximum)), static_cast<float>(widthValue->minimum));
+-        applyVariation(FontVariationAxisTag::wdth, width);
+-
+-        if (variationStyleAxis(description, fontCreationContext.fontFaceCapabilities()) == FontStyleAxis::ital)
+-            applyVariation(FontVariationAxisTag::ital, 1);
+-        else {
+-            float slope = description.fontStyleSlope().value_or(normalItalicValue());
+-            if (auto slopeValue = fontCreationContext.fontFaceCapabilities().slope)
+-                slope = std::max(std::min(slope, static_cast<float>(slopeValue->maximum)), static_cast<float>(slopeValue->minimum));
+-            // The 'slnt' axis is positive counter-clockwise; a CSS oblique angle is positive clockwise.
+-            applyVariation(FontVariationAxisTag::slnt, -slope);
+-        }
+-
+-        // FIXME: optical sizing.
+-
+-        const auto& variations = description.variationSettings();
+-        for (auto& variation : variations)
+-            applyVariation(variation.tag(), variation.value());
+-
++        auto variationsToBeApplied = fontVariationCoordinates(defaultValues, description, fontCreationContext);
+         if (!variationsToBeApplied.isEmpty())
+             typeface = retrieveOrAddCachedTypeface(variationsToBeApplied);
+     }
+--- a/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
++++ b/Source/WebCore/platform/graphics/skia/FontCacheSkia.cpp
+@@ -29,6 +29,7 @@
+ #include "Font.h"
+ #include "FontCustomPlatformData.h"
+ #include "FontDescription.h"
++#include "FontVariationsSkia.h"
+ #include "StyleFontSizeFunctions.h"
+ #include <wtf/Assertions.h>
+ #include <wtf/text/CString.h>
+@@ -418,9 +419,27 @@
+     if (!typeface)
+         return nullptr;
+ 
++    const auto defaultValues = defaultFontVariationValues(*typeface);
++    const auto coordinates = fontVariationCoordinates(defaultValues, fontDescription, fontCreationContext);
++    bool appliedVariations = false;
++    if (!coordinates.isEmpty()) {
++        SkFontArguments arguments;
++        arguments.setVariationDesignPosition({ coordinates.span().data(), static_cast<int>(coordinates.size()) });
++        if (auto variation = typeface->makeClone(arguments)) {
++            typeface = WTF::move(variation);
++            appliedVariations = true;
++        }
++    }
++
+     auto size = fontDescription.adjustedSizeForFontFace(fontCreationContext.sizeAdjust());
+     auto features = computeFeatures(fontDescription, fontCreationContext);
+     auto [syntheticBold, syntheticOblique] = computeSynthesisProperties(*typeface, fontDescription, options);
++    if (appliedVariations) {
++        if (defaultValues.contains(FontVariationAxisTag::wght))
++            syntheticBold = false;
++        if (defaultValues.contains(FontVariationAxisTag::slnt) || defaultValues.contains(FontVariationAxisTag::ital))
++            syntheticOblique = false;
++    }
+     FontPlatformData platformData(WTF::move(typeface), size, syntheticBold, syntheticOblique, fontDescription.orientation(), fontDescription.widthVariant(), fontDescription.textRenderingMode(), WTF::move(features));
+ 
+     platformData.updateSizeWithFontSizeAdjust(fontDescription.fontSizeAdjust(), fontDescription.computedSize());

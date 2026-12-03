@@ -982,6 +982,233 @@ private slots:
         QCOMPARE(host.session()->image(), generic);
     }
 
+    // Variable axes preserve publisher styling, source, learned counts and saved input.
+    void webKitVariableAxes()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        auto fonts = testFonts;
+        const auto variable = QFileInfo(QString::fromUtf8(__FILE__))
+                                      .dir()
+                                      .filePath("fixtures/AmstelvarAlpha-VF.ttf");
+        QVERIFY(QFileInfo::exists(variable));
+        fonts.sources.bundled.append(variable);
+        const auto catalog = discoverReadingFonts(fonts.sources);
+        QString family;
+        for (const auto &font : catalog)
+            if (font.files.contains(variable))
+                family = font.family;
+        QVERIFY(!family.isEmpty());
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] = QJsonObject{ { "font_face", family },
+                                                                  { "font_weight", 88 },
+                                                                  { "font_optical_size", 14 } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        const QByteArray head =
+                "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                "p{margin:.2em 0} .heavy{font-weight:700}"
+                ".wide{font-variation-settings:'wdth' 110}"
+                ".designed{font-variation-settings:'wght' 200,'wdth' 110}"
+                "h1,code{font-family:'IBM Plex Mono';font-size:1em;font-weight:normal}"
+                "</style>";
+        const QByteArray body = "</head><body><h1>Publisher heading</h1>"
+                                "<p>Ordinary text <span class='heavy'>authored bold</span> "
+                                "<strong>semantic bold</strong> <em>italic text</em>.</p>"
+                                "<p class='wide'>A publisher width variation.</p>"
+                                "<p class='designed'>A heavier publisher weight variation.</p>"
+                                "<code>Publisher code sample</code>"
+                + QByteArray("<p>Ordinary flowing prose to paginate.</p>").repeated(100)
+                + "</body></html>";
+        files["one.xhtml"] = head + body;
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "axes.epub", files));
+        // Independently authored CSS is the rendering reference. Protect code
+        // and headings, retain wdth, and retain heavier low-level wght.
+        files["one.xhtml"] = head
+                + "<style>body,p,span,em{font-weight:180;font-variation-settings:'opsz' 60}"
+                  ".heavy,strong{font-weight:700}strong{font-variation-settings:'opsz' 60}"
+                  ".wide{font-variation-settings:'wdth' 110,'opsz' 60}"
+                  ".designed{font-variation-settings:'wght' 200,'wdth' 110,'opsz' 60}"
+                  "h1,code{font-weight:normal;font-variation-settings:normal;"
+                  "font-optical-sizing:auto}</style>"
+                + body;
+        QVERIFY(test::writeBook(books.path(), "reference.epub", files));
+        const auto path = books.filePath("axes.epub");
+        const auto identity = QUrl::fromLocalFile(path).toString();
+        ReaderFixture host(paths, fonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        QCOMPARE(session->weightAxis().minimum, 38);
+        QCOMPARE(session->weightAxis().maximum, 250);
+        QCOMPARE(session->opticalSizeAxis().minimum, 10.0);
+        QCOMPARE(session->opticalSizeAxis().maximum, 72.0);
+        QCOMPARE(session->state().value("wpe_font_weight"), QJsonValue(88));
+        QCOMPARE(session->state().value("wpe_font_optical_size"), QJsonValue(14));
+        const auto initial = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        QVERIFY(session->setWeight(180));
+        QTRY_VERIFY(!session->busy() && session->state().value("wpe_font_weight").toInt() == 180);
+        const auto weighted = session->image().copy();
+        QVERIFY(weighted != initial);
+        QVERIFY(session->setOpticalSize(60));
+        QTRY_VERIFY(!session->busy()
+                    && session->state().value("wpe_font_optical_size").toInt() == 60);
+        const auto selected = session->image().copy();
+        QVERIFY(selected != weighted);
+        QVERIFY(session->sourceLocation() == anchor);
+        QVERIFY(!session->webKitPositionChanged());
+        QTRY_COMPARE(storage::readBookState(paths, identity).object.value("font_weight"),
+                     QJsonValue(180));
+        QTRY_COMPARE(storage::readBookState(paths, identity).object.value("font_optical_size"),
+                     QJsonValue(60));
+        const auto revision = session->layoutRevision();
+        for (const auto &patch :
+             { QJsonObject{ { "font_weight", 251 } }, QJsonObject{ { "font_weight", 37 } },
+               QJsonObject{ { "font_weight", 180.5 } }, QJsonObject{ { "font_optical_size", 73 } },
+               QJsonObject{ { "font_optical_size", 60.5 } } })
+            session->editAppearance(appearance::Patch(patch));
+        QCOMPARE(session->layoutRevision(), revision);
+        QVERIFY(session->goToChapter(1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "two.xhtml");
+        QVERIFY(session->goToChapter(0));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "one.xhtml");
+        QCOMPARE(session->image(), selected);
+        QVERIFY(session->bookPages() > session->pages());
+        QVERIFY(session->setWeight(88));
+        QTRY_VERIFY(!session->busy() && session->state().value("wpe_font_weight").toInt() == 88);
+        QCOMPARE(session->bookPages(), 0);
+        QVERIFY(session->setOpticalSize(14));
+        QTRY_VERIFY(!session->busy()
+                    && session->state().value("wpe_font_optical_size").toInt() == 14);
+        QCOMPARE(session->image(), initial);
+        session->editAppearance(appearance::Patch(
+                QJsonObject{ { "font_weight", 180 }, { "font_optical_size", 60 } }));
+        QTRY_VERIFY(!session->busy() && session->image() == selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        session = host.session();
+        QCOMPARE(session->image(), selected);
+        QCOMPARE(session->weight(), 180);
+        QCOMPARE(session->opticalSize(), 60.0);
+        session->editAppearance(appearance::Patch(QJsonObject{ { "font_face", "IBM Plex Sans" } }));
+        QTRY_VERIFY(!session->busy() && session->fontFace() == "IBM Plex Sans");
+        QCOMPARE(session->state().value("wpe_font_weight"), QJsonValue(0));
+        QCOMPARE(session->state().value("wpe_font_optical_size"), QJsonValue(0));
+        QVERIFY(!session->setWeight(180));
+        QVERIFY(!session->setOpticalSize(60));
+        session->editAppearance(appearance::Patch(QJsonObject{ { "font_face", family } }));
+        QTRY_VERIFY(!session->busy() && session->fontFace() == family);
+        QCOMPARE(session->image(), selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        preferences = storage::readPreferences(paths.preferences()).object;
+        preferences[appearance::lastTextLayoutKey] = QJsonObject{ { "font_face", "" } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        files["one.xhtml"].replace("<style>body,p,span,em",
+                                   "<style>body{font-family:'" + family.toUtf8()
+                                           + "'}body,p,span,em");
+        QVERIFY(test::writeBook(books.path(), "reference.epub", files));
+        host.open(books.filePath("reference.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
+        QCOMPARE(host.session()->image(), selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+
+        // Opening clamps must not replace stored input, and editing one axis
+        // must not overwrite the other axis's clamped request.
+        auto record = storage::readBookState(paths, identity).object;
+        record["font_weight"] = 9999;
+        record["font_optical_size"] = 1000;
+        QVERIFY(storage::writeBookState(paths, identity, record));
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 4, 10000);
+        host.window()->show();
+        session = host.session();
+        QCOMPARE(session->weight(), 250);
+        QCOMPARE(session->opticalSize(), 72.0);
+        QCOMPARE(session->state().value("font_weight"), QJsonValue(9999));
+        QCOMPARE(session->state().value("font_optical_size"), QJsonValue(1000));
+        QVERIFY(session->setWeight(180));
+        QTRY_VERIFY(!session->busy() && session->state().value("wpe_font_weight").toInt() == 180);
+        QTRY_COMPARE(storage::readBookState(paths, identity).object.value("font_weight"),
+                     QJsonValue(180));
+        QCOMPARE(storage::readBookState(paths, identity).object.value("font_optical_size"),
+                 QJsonValue(1000));
+        session->editAppearance(appearance::Patch(QJsonObject{ { "font_optical_size", 0 } }));
+        QTRY_VERIFY(!session->busy()
+                    && session->state().value("wpe_font_optical_size").toInt() == 14);
+        QTRY_COMPARE(storage::readBookState(paths, identity).object.value("font_optical_size"),
+                     QJsonValue(0));
+        const auto restored = session->image().copy();
+        const auto restoredAnchor = session->sourceLocation();
+        bool previewed = false;
+        session->previewAdjacentPage(1, { 320, 240 }, {}, [&](QImage image, bool) {
+            QVERIFY(!image.isNull());
+            previewed = true;
+        });
+        QTRY_VERIFY(previewed);
+        QCOMPARE(session->image(), restored);
+        QVERIFY(session->sourceLocation() == restoredAnchor);
+        auto temporary = session->state();
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+
+        temporary["font_weight"] = 88;
+        temporary["font_optical_size"] = 60;
+        host.temporaryAppearance = temporary;
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 5, 10000);
+        QCOMPARE(host.session()->weight(), 88);
+        QCOMPARE(host.session()->opticalSize(), 60.0);
+        host.window()->show();
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QCOMPARE(storage::readBookState(paths, identity).object.value("font_weight"),
+                 QJsonValue(180));
+        QCOMPARE(storage::readBookState(paths, identity).object.value("font_optical_size"),
+                 QJsonValue(0));
+        auto last = storage::readPreferences(paths.preferences())
+                            .object.value(appearance::lastTextLayoutKey)
+                            .toObject();
+        QCOMPARE(last.value("font_weight"), QJsonValue(180));
+        QCOMPARE(last.value("font_optical_size"), QJsonValue(0));
+        host.temporaryAppearance = {};
+
+        record = storage::readBookState(paths, identity).object;
+        record["font_face"] = "IBM Plex Sans";
+        record["font_weight"] = 9999;
+        record["font_optical_size"] = 1000;
+        QVERIFY(storage::writeBookState(paths, identity, record));
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 6, 10000);
+        host.window()->show();
+        session = host.session();
+        QVERIFY(!session->weightAxis().available());
+        QVERIFY(!session->opticalSizeAxis().available());
+        session->editAppearance(appearance::Patch(QJsonObject{ { "line_spacing", 200 } }));
+        QTRY_VERIFY(!session->busy() && session->state().value("line_spacing").toInt() == 200);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QCOMPARE(storage::readBookState(paths, identity).object.value("font_weight"),
+                 QJsonValue(9999));
+        QCOMPARE(storage::readBookState(paths, identity).object.value("font_optical_size"),
+                 QJsonValue(1000));
+        last = storage::readPreferences(paths.preferences())
+                       .object.value(appearance::lastTextLayoutKey)
+                       .toObject();
+        QCOMPARE(last.value("font_weight"), QJsonValue(180));
+        QCOMPARE(last.value("font_optical_size"), QJsonValue(0));
+    }
+
     void webKitGenericFonts_data()
     {
         QTest::addColumn<bool>("embedded");

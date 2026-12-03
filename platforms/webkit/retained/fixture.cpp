@@ -125,6 +125,7 @@ private:
     void submit();
     void previewCheck(unsigned);
     void fontNameCheck(unsigned);
+    void fontAxisCheck(unsigned);
     void result(WebKitImage *, const char *);
     bool pixels(WebKitImage *, bool blue, bool controlled, std::string &hash);
     void fail(const char *);
@@ -140,6 +141,7 @@ private:
     retained::Location chapterAnchor, previewWord;
     std::string previewFirst, previewNext;
     std::string fontNameHash;
+    std::string axisInitialHash, axisWeightHash;
     std::optional<retained::PageInfo> beforeFailure;
 };
 
@@ -554,6 +556,45 @@ void Fixture::fontNameCheck(unsigned phase)
         if (phase < 3)
             return fontNameCheck(phase + 1);
         g_print("font family quoting passed: quotes, backslashes and retained restoration\n");
+        if (g_strcmp0(g_getenv("KOBALT_WPE_TEST_VARIABLE_AXES"), "1") == 0)
+            return fontAxisCheck(0);
+        success = true;
+        g_main_loop_quit(loop);
+    });
+}
+
+// The optional axis check uses the pinned Amstelvar fixture registered by the
+// caller's Fontconfig file, so installed-font handling is exercised on FW4 too.
+void Fixture::fontAxisCheck(unsigned phase)
+{
+    retained::Page page{ std::string(origin) + "font-name.html", 240, 160, 0, { 18 } };
+    page.appearance.fontFamily = "AmstelvarAlpha";
+    page.appearance.normalWeight = 88;
+    page.appearance.fontWeight = phase == 1 || phase == 2 ? 180 : 88;
+    page.appearance.opticalSize = phase == 2 ? 60 : 14;
+    g_autoptr(GCancellable) operation = g_cancellable_new();
+    view->show(page, operation, [this, phase](WebKitImage *image, const char *error) {
+        if (!image || error || !view->usable())
+            return fail("Variable axes failed to render");
+        std::string hash;
+        if (!pixels(image, false, false, hash))
+            return fail("Variable axes lost ordinary text");
+        if (phase == 0)
+            axisInitialHash = hash;
+        else if (phase == 1) {
+            if (hash == axisInitialHash)
+                return fail("Installed variable weight did not change pixels");
+            axisWeightHash = hash;
+        } else if (phase == 2) {
+            if (hash == axisWeightHash)
+                return fail("Installed optical size did not change pixels");
+        } else if (hash != axisInitialHash)
+            return fail("Restoring variable axes changed original pixels");
+        if (phase == 4 && !timing.candidate.reused)
+            return fail("Unchanged variable axes did not retain the layout");
+        if (phase < 4)
+            return fontAxisCheck(phase + 1);
+        g_print("installed variable axes passed: weight, optical size, restoration and reuse\n");
         success = true;
         g_main_loop_quit(loop);
     });
@@ -616,7 +657,25 @@ int main(int argc, char **argv)
     g_assert_true(decoded.decode(wide.encode()));
     ++wide.appearance.gap;
     g_assert_false(decoded.decode(wide.encode()));
-    g_assert_false(decoded.decode(valid.substr(0, 75)));
+    g_assert_false(decoded.decode(valid.substr(0, 81)));
+    for (const auto weight : { 1u, 1000u }) {
+        auto axes = request;
+        axes.appearance.fontFamily = "Variable font";
+        axes.appearance.fontWeight = uint16_t(weight);
+        axes.appearance.normalWeight = 400;
+        axes.appearance.opticalSize = 65535;
+        g_assert_true(decoded.decode(axes.encode()));
+        g_assert_true(decoded.appearance == axes.appearance);
+        g_assert_true(axes.appearance != request.appearance);
+        axes.appearance.fontFamily.clear();
+        g_assert_false(decoded.decode(axes.encode()));
+        axes.appearance.fontFamily = "Variable font";
+        axes.appearance.normalWeight = 0;
+        g_assert_false(decoded.decode(axes.encode()));
+        axes.appearance.normalWeight = 400;
+        axes.appearance.fontWeight = 1001;
+        g_assert_false(decoded.decode(axes.encode()));
+    }
     for (const auto &family : std::array<std::string, 9>{
                  std::string("a\0b", 3), std::string("bad\nname"), std::string(2049, 'a'),
                  "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe2\x82", "\x80", "\xc2\x85" }) {

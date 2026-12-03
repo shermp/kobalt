@@ -251,6 +251,10 @@ public:
 
     bool webKitFontFaceChanged() const { return webKitFontFaceChanged_; }
 
+    bool webKitWeightChanged() const { return webKitWeightChanged_; }
+
+    bool webKitOpticalSizeChanged() const { return webKitOpticalSizeChanged_; }
+
     const Location &sourceLocation() const { return frame.sourceLocation; }
 
     // Addressable source positions can be selected before their page is known.
@@ -601,10 +605,7 @@ public:
 
     bool setVerticalMargins(int margin);
 
-    FontOpticalSizeAxis opticalSizeAxis() const
-    {
-        return fontOpticalSizeAxis(frame.fontCatalog, fontFace());
-    }
+    FontOpticalSizeAxis opticalSizeAxis() const;
 
     double opticalSize() const
     {
@@ -614,7 +615,7 @@ public:
 
     bool setOpticalSize(double points);
 
-    FontWeightAxis weightAxis() const { return fontWeightAxis(frame.fontCatalog, fontFace()); }
+    FontWeightAxis weightAxis() const;
 
     int thickness() const { return desired.value("weight_steps").toInt(); }
 
@@ -690,6 +691,8 @@ private:
     bool webKitFontChanged_ = false;
     bool webKitLineSpacingChanged_ = false;
     bool webKitFontFaceChanged_ = false;
+    bool webKitWeightChanged_ = false;
+    bool webKitOpticalSizeChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     webkit::BookClient *webKitClient_ = nullptr;
     std::function<void(webkit::Page)> pendingWebKitOpen_;

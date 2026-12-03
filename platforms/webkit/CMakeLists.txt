@@ -70,6 +70,9 @@ endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS retained/location.js)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/retained/location.js" source_location_js)
 configure_file(retained/location-script.h.in location-script.h @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS retained/appearance.js)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/retained/appearance.js" appearance_js)
+configure_file(retained/appearance-script.h.in appearance-script.h @ONLY)
 
 # Temporary controls remain separate build configurations through PAG4.4.
 option(KOBALT_WPE_BODY_COLUMN_CONTROL "Build the temporary body-column regression control" OFF)
