@@ -32,7 +32,7 @@ std::shared_ptr<FontConfig> FontConfig::prepare(const EngineFontInputs &inputs)
     });
     auto sources = inputs.sources;
     sources.bundled.append(inputs.fallbackFiles);
-    result->catalog_ = discoverReadingFonts(sources);
+    result->catalog_ = discoverReadingFonts(sources, {}, true);
     if (result->catalog_.isEmpty())
         return {};
     result->directory_.reset(new QTemporaryDir(QDir::tempPath() + "/kobalt-wpe-fonts-XXXXXX"));

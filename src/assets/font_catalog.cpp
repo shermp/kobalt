@@ -182,17 +182,21 @@ FontOpticalSizeAxis fontOpticalSizeAxis(const QVector<ReadingFont> &fonts, const
 }
 
 QVector<ReadingFont> discoverReadingFonts(const FontSources &sources,
-                                          const ReadingFontInspector &inspect)
+                                          const ReadingFontInspector &inspect,
+                                          bool allCollectionFaces)
 {
     FT_Library library = nullptr;
     if (FT_Init_FreeType(&library))
         return {};
     QVector<ReadingFont> result;
     QMap<QString, int> seen;
-    const auto add = [&](const QString &path, FontOrigin origin) {
+    const auto addFace = [&](const QString &path, FontOrigin origin, FT_Long index,
+                             FT_Long *count) {
         FT_Face face = nullptr;
-        if (FT_New_Face(library, path.toUtf8().constData(), 0, &face))
+        if (FT_New_Face(library, path.toUtf8().constData(), index, &face))
             return;
+        if (count)
+            *count = face->num_faces;
         const auto family = QString::fromUtf8(face->family_name);
         const auto key = fontFamilyKey(family);
         auto found = seen.constFind(key);
@@ -259,6 +263,12 @@ QVector<ReadingFont> discoverReadingFonts(const FontSources &sources,
         }
         seen.insert(key, result.size());
         result.append({ family, { path }, origin, axis, optical, version, bytes });
+    };
+    const auto add = [&](const QString &path, FontOrigin origin) {
+        FT_Long count = 1;
+        addFace(path, origin, 0, allCollectionFaces ? &count : nullptr);
+        for (FT_Long index = 1; index < count; ++index)
+            addFace(path, origin, index, nullptr);
     };
     const auto core = [](const QString &path) {
         return path.contains("/ebook-core/") || path.contains("/ebook-core-");

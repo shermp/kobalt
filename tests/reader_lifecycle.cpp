@@ -926,6 +926,62 @@ private slots:
         }
     }
 
+    // Collection families must be selectable by both the generic preferences
+    // and reading override, using the same face as publisher CSS.
+    void webKitCollectionFonts()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] = QJsonObject{ { "font_face", "" } };
+        preferences["serif_font_face"] = "Noto Serif CJK SC";
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        files["one.xhtml"] =
+                "<html xmlns='http://www.w3.org/1999/xhtml' lang='zh-Hans'>"
+                "<head></head><body><p>汉字阅读测试，简体中文字体。Latin glyphs.</p></body></html>";
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "collection.epub", files));
+        files["one.xhtml"].replace("</head>",
+                                   "<style>p{font-family:'Noto Serif CJK SC'}</style></head>");
+        QVERIFY(test::writeBook(books.path(), "reference.epub", files));
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        const auto path = books.filePath("collection.epub");
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        QVERIFY(session->fontFaces().contains("Noto Serif CJK SC"));
+        QVERIFY(session->fontFaces().contains("Noto Serif CJK TC"));
+        const auto generic = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "font_face", "Noto Serif CJK SC" } }));
+        QTRY_VERIFY(!session->busy() && session->fontFace() == "Noto Serif CJK SC");
+        QCOMPARE(session->state().value("text_font_face"), QJsonValue("Noto Serif CJK SC"));
+        QCOMPARE(session->image(), generic);
+        QVERIFY(session->sourceLocation() == anchor);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        preferences = storage::readPreferences(paths.preferences()).object;
+        preferences[appearance::lastTextLayoutKey] = QJsonObject{ { "font_face", "" } };
+        preferences["serif_font_face"] = "";
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        host.open(books.filePath("reference.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->image(), generic);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
+        QCOMPARE(host.session()->fontFace(), QString("Noto Serif CJK SC"));
+        QCOMPARE(host.session()->image(), generic);
+    }
+
     void webKitGenericFonts_data()
     {
         QTest::addColumn<bool>("embedded");

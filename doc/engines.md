@@ -39,6 +39,8 @@ being integrated.
 
 WebKit resolves publisher font declarations against Kobalt's shared reading and
 fallback font files, including decoded firmware and eligible sideloaded fonts.
+Its catalog includes collection families beyond the first face, including the
+bundled regional CJK faces. Blaze retains its existing discovery and registration path.
 The shared serif, sans-serif and monospace preferences resolve through native
 WebKit settings. Bundled defaults apply to publications without admitted embedded
 fonts; an unset serif or sans-serif override retains native publisher defaults

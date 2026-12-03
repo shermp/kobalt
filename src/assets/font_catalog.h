@@ -74,10 +74,12 @@ struct EngineFontInputs
 
 // Each source owns all styles of a family. Lower-priority copies are ignored.
 // Empty directories disable discovery for that source.
-// The callback borrows the open face of each selected file during discovery.
+// The callback borrows each selected face during discovery. Collection enumeration
+// is opt-in for native engines that register the file and select faces by family.
 using ReadingFontInspector = std::function<void(const QString &, FT_FaceRec_ *)>;
 QVector<ReadingFont> discoverReadingFonts(const FontSources &sources,
-                                          const ReadingFontInspector &inspect = {});
+                                          const ReadingFontInspector &inspect = {},
+                                          bool allCollectionFaces = false);
 // Plain font files in the directory and up to two folder levels below it.
 // Kobo's wrapped fonts are skipped. An empty directory returns no files.
 QStringList sideloadedFontFiles(const QString &directory);

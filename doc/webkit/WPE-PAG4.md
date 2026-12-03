@@ -567,6 +567,21 @@ font bytes remain at their original paths. The renderer's exit and existing
 asynchronous source drain precede cleanup of the links, XML and native font cache.
 Resource-only admission remains independent of an engine and host font assets.
 
+WebKit opts into collection-face enumeration in the shared catalog discovery.
+It reuses family priority, style and axis metadata rather than hard-coding CJK
+names. Each original collection is still linked only once. The default first-face
+inspector behavior used by Blaze is unchanged. Regional bundled CJK faces can
+therefore be selected by family through both generic fallbacks and reading overrides.
+
+The reader regression reproduces the missing bundled SC face before this change,
+then passes through generic selection, reading override, publisher-reference pixels
+and reopening normally, with the body-column control and under ASan/UBSan. The
+shared font-source regression passes normally and under sanitizers; quick native
+tests, Qt5 syntax and source guards pass. Evidence is in
+`build/pag4/f2/collection-fonts/`. Renderer, SDK and wire inputs are unchanged, so
+the generic-fallback increment's retained and FW4 ARM results are reused. No
+saved-data or cache-format change is required; Blaze discovery remains unchanged.
+
 The bundle launcher honors the reader's `KOBALT_WPE_FONTCONFIG_FILE`; standalone
 probes retain the bundled configuration. Native WebKit settings explicitly select
 Noto Serif, IBM Plex Sans and IBM Plex Mono as generic defaults, so unresolved
