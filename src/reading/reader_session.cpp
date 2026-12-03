@@ -1095,6 +1095,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     };
     OpeningJob opening;
     opening.engine = engine;
+    opening.fonts = fonts_;
     opening.path = path;
     opening.size = size;
     opening.saved = std::move(saved);
@@ -1175,8 +1176,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
                                 return;
                             }
                             if (output.webSource.resources)
-                                webkit::BookClient::releaseSource(
-                                        std::move(output.webSource.resources));
+                                webkit::BookClient::releaseSource(std::move(output.webSource));
 #endif
                             if (!guard)
                                 return;

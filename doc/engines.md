@@ -37,6 +37,13 @@ The host and renderer require wire version 4 together; older renderer installati
 are rejected cleanly. Additional typography and shared editing controls are still
 being integrated.
 
+WebKit resolves publisher font declarations against Kobalt's shared reading and
+fallback font files, including decoded firmware and eligible sideloaded fonts.
+Its native generic defaults are Noto Serif, IBM Plex Sans and IBM Plex Mono.
+The per-opening Fontconfig view is prepared and released on the worker; font bytes
+remain under existing asset ownership. User-selected families, generic fallback
+overrides and variable axes are still being integrated.
+
 | Upstream behavior | WebKit integration |
 | --- | --- |
 | Publication metadata and cover preferences | Title, author and contents come from the admitted EPUB. A cover request honors host or embedded preference and uses the other available source as fallback. Embedded covers use the admitted manifest and the shared image decoder. |

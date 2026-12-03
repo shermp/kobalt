@@ -459,6 +459,13 @@ View::View(WebKitWebContext *context, const char *style, bool fixtureFont,
 {
     g_autoptr(WebKitSettings) settings = webkit_settings_new();
     healthy = software(settings);
+    // Resolve generic defaults explicitly now that the shared catalog can
+    // contain many faces. Missing desktop defaults must not select an
+    // arbitrary installed family. Publisher declarations still take precedence.
+    webkit_settings_set_default_font_family(settings, "Noto Serif");
+    webkit_settings_set_serif_font_family(settings, "Noto Serif");
+    webkit_settings_set_sans_serif_font_family(settings, "IBM Plex Sans");
+    webkit_settings_set_monospace_font_family(settings, "IBM Plex Mono");
     webkit_settings_set_enable_javascript_markup(settings, FALSE);
     webkit_settings_set_javascript_can_open_windows_automatically(settings, FALSE);
     g_autoptr(WebKitUserContentManager) content = webkit_user_content_manager_new();

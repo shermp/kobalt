@@ -12,6 +12,7 @@ namespace kobalt {
 struct OpeningJob
 {
     std::shared_ptr<Engine> engine;
+    EngineFontInputs fonts;
     QString path;
     QSize size;
     // The saved book state. mergeSavedState edits it in place.

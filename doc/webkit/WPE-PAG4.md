@@ -560,6 +560,36 @@ tests, Qt5 syntax and source guards pass. Evidence is in
 `build/pag4/f2/text-size/`. A bounded read-only Forma SSH command timed out after
 its password prompt; no new package was deployed or physically accepted.
 
+### Shared font catalog
+
+The reader now supplies the shared font catalog and fallback files to WebKit.
+This includes existing decoded firmware paths and the catalog's sideloaded-font
+depth and priority rules. Worker-prepared temporary links expose only those files;
+font bytes remain at their original paths. The renderer's exit and existing
+asynchronous source drain precede cleanup of the links, XML and native font cache.
+Resource-only admission remains independent of an engine and host font assets.
+
+The bundle launcher honors the reader's `KOBALT_WPE_FONTCONFIG_FILE`; standalone
+probes retain the bundled configuration. Native WebKit settings explicitly select
+Noto Serif, IBM Plex Sans and IBM Plex Mono as generic defaults, so unresolved
+desktop defaults do not choose an arbitrary newly available face. Publisher font
+declarations retain precedence. The XML uses native
+[Fontconfig configuration](https://fontconfig.pages.freedesktop.org/fontconfig/fontconfig-user.html).
+User family selection, configurable generic fallbacks and variable axes remain
+F2 work. No SDK library, wire or saved-data format changes are needed here.
+
+The real-reader font regression compares a catalog face with the same embedded
+font and compares each generic default with its named face. It also checks cleanup
+after closing. These and the existing size, spacing, persistence, engine-switching,
+margin and spread checks pass normally, with the body-column control and under
+ASan/UBSan. Reader and renderer frontends are instrumented; SDK libraries are not.
+Native/control/sanitized and FW4 ARM retained fixtures pass, with standalone fixture
+pixels unchanged from the size increment. Quick native tests, Qt5 syntax and source
+guards pass. The quick suite exposed a null engine access in the first font-input
+handoff; the existing resource-only admission regression reproduced it under ASan
+and passes after font inputs were made explicit. Evidence, including that failure,
+is in `build/pag4/f2/fonts/`. Physical font acceptance remains pending.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

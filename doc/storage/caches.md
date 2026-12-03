@@ -2,6 +2,14 @@
 
 Caches hold no reading data. Kobalt can always rebuild them, and rebuilding never touches settings, bookmarks, annotations or reading history. Never put saved data in a cache directory.
 
+## WebKit font discovery
+
+Each WebKit opening owns a temporary Fontconfig directory with links to the shared
+catalog and fallback files, an XML configuration and a disposable native font
+cache. Font bytes remain in their original asset, decoded firmware or sideloaded
+locations. Preparation and cleanup run on the engine worker. Closing releases the
+directory after the renderer exits, before the reader's asynchronous drain ends.
+
 ## Blaze parsed books
 
 - On Kobo, Blaze keeps parsed books in `.cache/` in Hybrid and Accurate modes.

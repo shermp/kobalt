@@ -24,12 +24,15 @@ namespace kobalt {
 class SourceLease;
 
 namespace webkit {
+class FontConfig;
+
 struct Source
 {
     std::shared_ptr<WebResources> resources;
     std::shared_ptr<SourceLease> lease;
     QStringList spine;
     QVector<QByteArray> uris;
+    std::shared_ptr<FontConfig> fonts;
 };
 
 struct Page
@@ -86,7 +89,7 @@ public:
     // the process and the outstanding worker resource request have drained.
     void close();
     // An opening that never starts a renderer still owes its source to the drain.
-    static void releaseSource(std::shared_ptr<WebResources>);
+    static void releaseSource(Source);
     static void drain(Post);
 
 private:

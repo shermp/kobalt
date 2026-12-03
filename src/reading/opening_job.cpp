@@ -12,6 +12,9 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
+#ifdef KOBALT_WITH_WEBKIT
+#  include "engine/webkit/font_config.h"
+#endif
 
 namespace kobalt {
 namespace {
@@ -434,6 +437,18 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
     if (state.outcome.ready()) {
         const auto sourceStart = savedSourcePosition(job.saved, state.digest);
         mergeSavedState(job, state);
+        // Resource-only admission also runs without an engine or host fonts.
+        // A real session supplies its shared font inputs explicitly.
+        std::shared_ptr<webkit::FontConfig> fonts;
+        if (!(job.fonts.sources == FontSources{}) || !job.fonts.fallbackFiles.isEmpty()) {
+            fonts = webkit::FontConfig::prepare(job.fonts);
+            if (!fonts) {
+                output.outcome = OpeningResult::failed(OpeningFailureKind::HostUnavailable,
+                                                       "opening.wpe-fonts");
+                output.digest = state.digest;
+                return output;
+            }
+        }
         auto cache = job.factory(state.publication.sizes(), job.systemFont, state.contentRejected);
         if (cache) {
             cache->addCancellationCheck([pinned, path = QFile::encodeName(job.path)] {
@@ -444,6 +459,12 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
         auto scope = WebResources::open(state.publication, std::move(cache), job.lease, &error);
         if (scope) {
             auto &source = output.webSource;
+            source.fonts = fonts;
+            if (fonts) {
+                output.frame.fontCatalog = fonts->catalog();
+                for (const auto &font : output.frame.fontCatalog)
+                    output.frame.fonts.append(font.family);
+            }
             source.lease = job.lease;
             source.spine = scope->spine();
             for (const auto &href : source.spine) {

@@ -4,6 +4,7 @@
 
 #ifdef KOBALT_WITH_WEBKIT
 #  include "engine/engine_worker.h"
+#  include "font_config.h"
 #  include "publication/source_lease.h"
 #  include "support/diagnostics.h"
 #  include "support/qt_compat.h"
@@ -13,6 +14,7 @@
 #  include <QCoreApplication>
 #  include <QLocalSocket>
 #  include <QPointer>
+#  include <QProcessEnvironment>
 #  include <QTimer>
 #  include <algorithm>
 #  include <cerrno>
@@ -36,12 +38,12 @@ CloseQueue &closingBooks()
     return queue;
 }
 
-void releaseClosingSource(std::shared_ptr<WebResources> scope, BookClient::Post finished = {})
+void releaseClosingSource(Source source, BookClient::Post finished = {})
 {
     qt::invoke(
             engineWorker(),
-            [scope = std::move(scope), finished]() mutable {
-                scope.reset();
+            [source = std::move(source), finished]() mutable {
+                source = {};
                 qt::invoke(
                         qApp,
                         [finished] {
@@ -194,6 +196,12 @@ void BookClient::start()
                             QString::number(pool_->descriptor(1)),
                             QString::number(pool_->capacity) };
     io.child.setProcessChannelMode(QProcess::ForwardedChannels);
+    if (source_.fonts) {
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("KOBALT_WPE_FONTCONFIG_FILE", source_.fonts->path());
+        environment.insert("FONTCONFIG_FILE", source_.fonts->path());
+        io.child.setProcessEnvironment(environment);
+    }
     io.child.start(executable_, args);
     ::close(sentinel);
 }
@@ -907,19 +915,19 @@ void BookClient::settled()
     stopProcess();
     transport_->deadline.stop();
     transport_->socket.abort();
-    // WebResources and its cache were used on the worker. Drop our copy there
-    // before publishing the end of the drain.
+    // Resources and temporary font configuration belong to the worker. Release
+    // them after the renderer exits and before publishing the end of the drain.
     QPointer<BookClient> guard(this);
-    releaseClosingSource(std::move(source_.resources), [guard] {
+    releaseClosingSource(std::move(source_), [guard] {
         if (guard)
             guard->deleteLater();
     });
 }
 
-void BookClient::releaseSource(std::shared_ptr<WebResources> scope)
+void BookClient::releaseSource(Source source)
 {
     ++closingBooks().active;
-    releaseClosingSource(std::move(scope));
+    releaseClosingSource(std::move(source));
 }
 
 void BookClient::drain(Post callback)

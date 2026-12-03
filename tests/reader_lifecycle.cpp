@@ -828,6 +828,99 @@ private slots:
         QTRY_VERIFY(firstResources.expired());
     }
 
+    // Publisher family names resolve to the existing catalog without copying
+    // font bytes; the equivalent embedded face produces the same reader pixels.
+    void webKitFonts()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        QString fontPath;
+        auto fontFiles = testFonts.sources.bundled;
+        fontFiles.append(testFonts.fallbackFiles);
+        for (const auto &file : fontFiles)
+            if (QFileInfo(file).fileName() == "IBMPlexMono-Regular.ttf")
+                fontPath = file;
+        QFile font(fontPath);
+        QVERIFY(font.open(QIODevice::ReadOnly));
+        const auto bytes = font.readAll();
+        QVERIFY(!bytes.isEmpty());
+        const auto temporaryFonts = [] {
+            return QDir(QDir::tempPath())
+                    .entryList({ "kobalt-wpe-fonts-*" }, QDir::Dirs | QDir::NoDotAndDotDot);
+        };
+        const auto before = temporaryFonts();
+        const auto body = QByteArray("<body><p>")
+                + QByteArray("Sphinx of black quartz, judge my vow. ").repeated(200)
+                + "</p></body></html>";
+        auto files = test::lookupBook();
+        files["one.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                             "p {font-family:'IBM Plex Mono'}</style></head>"
+                + body;
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "catalog-font.epub", files));
+        files["font.ttf"] = bytes;
+        files["book.opf"].replace(
+                "</manifest>",
+                "<item id='font' href='font.ttf' media-type='font/ttf'/></manifest>");
+        files["one.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                             "@font-face {font-family:EmbeddedProbe;src:url(font.ttf)}"
+                             "p {font-family:EmbeddedProbe}</style></head>"
+                + body;
+        QVERIFY(test::writeBook(books.path(), "embedded-font.epub", files));
+        ReaderFixture host(testPaths(), testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(books.filePath("catalog-font.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        QVERIFY(host.session()->fontFaces().contains("IBM Plex Mono"));
+        QVERIFY(!host.session()->fontCatalog().isEmpty());
+        QVERIFY(temporaryFonts() != before);
+        const auto image = host.session()->image().copy();
+        const auto pages = host.session()->pages();
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QCOMPARE(temporaryFonts(), before);
+        host.open(books.filePath("embedded-font.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->pages(), pages);
+        QCOMPARE(host.session()->image(), image);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QCOMPARE(temporaryFonts(), before);
+        const std::pair<const char *, const char *> families[]{ { "", "Noto Serif" },
+                                                                { "serif", "Noto Serif" },
+                                                                { "sans-serif", "IBM Plex Sans" },
+                                                                { "monospace", "IBM Plex Mono" } };
+        int openings = 2;
+        for (const auto &family : families) {
+            QImage generic;
+            for (int explicitFace = 0; explicitFace < 2; ++explicitFace) {
+                const QByteArray name = explicitFace ? family.second : family.first;
+                const QByteArray rule = name.isEmpty() ? QByteArray()
+                        : explicitFace ? QByteArray("p {font-family:'") + name + "'}"
+                                       : QByteArray("p {font-family:") + name + '}';
+                files["one.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                        + rule + "</style></head>" + body;
+                const auto filename = QString("generic-%1.epub").arg(openings);
+                QVERIFY(test::writeBook(books.path(), filename, files));
+                host.open(books.filePath(filename));
+                ++openings;
+                QTRY_COMPARE_WITH_TIMEOUT(opened.count(), openings, 10000);
+                if (explicitFace) {
+                    QVERIFY2(host.session()->image() == generic,
+                             qPrintable(QString("Generic '%1' differs from '%2'")
+                                                .arg(QString::fromLatin1(family.first),
+                                                     QString::fromLatin1(family.second))));
+                } else
+                    generic = host.session()->image().copy();
+                host.shutdown();
+                QTRY_VERIFY(host.idle());
+                QCOMPARE(temporaryFonts(), before);
+            }
+        }
+    }
+
     void webKitTextSize()
     {
         if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))

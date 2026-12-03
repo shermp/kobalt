@@ -123,7 +123,7 @@ root=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 cd "$root"
 unset LD_PRELOAD
 export LD_LIBRARY_PATH="$root/lib"
-export FONTCONFIG_FILE="$root/fonts.conf"
+export FONTCONFIG_FILE="${KOBALT_WPE_FONTCONFIG_FILE:-$root/fonts.conf}"
 export WEBKIT_EXEC_PATH="$root/libexec"
 export WEBKIT_INJECTED_BUNDLE_PATH="$root/lib"
 export LIBGL_DRIVERS_PATH=/nonexistent __EGL_VENDOR_LIBRARY_FILENAMES=/nonexistent
