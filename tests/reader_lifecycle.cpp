@@ -982,6 +982,172 @@ private slots:
         QCOMPARE(host.session()->image(), generic);
     }
 
+    void webKitAlignment_data()
+    {
+        QTest::addColumn<bool>("rtl");
+        QTest::newRow("ltr") << false;
+        QTest::newRow("rtl") << true;
+    }
+
+    // Reader alignment overrides prose while preserving publisher-centered and
+    // protected content, source positions, preview rollback and saved choices.
+    void webKitAlignment()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        QFETCH(bool, rtl);
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] =
+                QJsonObject{ { "font_face", "" },
+                             { "font_pixels", minimumFontPixels() },
+                             { "line_spacing", 100 },
+                             { "line_spacing_version", 1 },
+                             { "text_alignment", "publisher" } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        const QByteArray head = QByteArray("<html xmlns='http://www.w3.org/1999/xhtml' "
+                                           "xmlns:epub='http://www.idpf.org/2007/ops'")
+                + (rtl ? " dir='rtl'" : "")
+                + "><head><style>"
+                  "body{font-family:'IBM Plex Sans';text-align:right}"
+                  "h1,p,figure,blockquote,ul{margin:0}h1{font-size:1em}"
+                  ".prose{text-align:right;text-align-last:justify}"
+                  ".center{text-align:center}.left{text-align:left}"
+                  "</style>";
+        const QByteArray body =
+                "</head><body><h1>Publisher heading</h1>"
+                "<p class='prose'>Ordinary flowing prose with <span>an inline span</span> "
+                "and enough words to make several lines. "
+                + QByteArray("Native reading alignment preserves the current passage. ")
+                          .repeated(15)
+                + "</p><p class='center'>Publisher-centered paragraph</p>"
+                  "<div class='center'><p>Inherited centered paragraph</p>"
+                  "<p class='left'>Explicit left text inside a centered container</p></div>"
+                  "<p role='heading'>ARIA heading paragraph</p>"
+                  "<p class='chapter-title'>Named heading paragraph</p>"
+                  "<p epub:type='subtitle'>EPUB subtitle paragraph</p>"
+                  "<figure><p>Figure caption</p></figure>"
+                  "<table><tr><td>Publisher table text</td></tr></table>"
+                  "<p><svg xmlns='http://www.w3.org/2000/svg' width='80' height='16'>"
+                  "<rect width='80' height='16' fill='black'/></svg></p>"
+                  "<pre><code>Publisher code sample</code></pre>"
+                  "<blockquote class='prose'>Ordinary quotation</blockquote>"
+                  "<ul><li class='prose'>Ordinary list item</li></ul>"
+                  "<div class='prose'>A leaf text container</div>"
+                + QByteArray("<p class='prose'>More ordinary flowing prose to paginate.</p>")
+                          .repeated(100)
+                + "</body></html>";
+        files["one.xhtml"] = head + body;
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "alignment.epub", files));
+        const QStringList modes{ "left", "justify", "center", "right" };
+        for (const auto &mode : modes) {
+            files["one.xhtml"] = head + "<style>.prose,.prose span{text-align:" + mode.toUtf8()
+                    + "!important;text-align-last:auto!important}</style>" + body;
+            QVERIFY(test::writeBook(books.path(), mode + ".epub", files));
+        }
+        const auto path = books.filePath("alignment.epub");
+        const auto identity = QUrl::fromLocalFile(path).toString();
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        const auto publisher = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        QMap<QString, QImage> images;
+        for (const auto &mode : modes) {
+            session->editAppearance(appearance::Patch(QJsonObject{ { "text_alignment", mode } }));
+            QTRY_VERIFY(!session->busy() && session->alignment() == mode);
+            QVERIFY(session->sourceLocation() == anchor);
+            QVERIFY(!session->webKitPositionChanged());
+            images[mode] = session->image().copy();
+            QVERIFY(images.value(mode) != publisher);
+            QTRY_COMPARE(storage::readBookState(paths, identity).object.value("text_alignment"),
+                         QJsonValue(mode));
+        }
+        const auto revision = session->layoutRevision();
+        for (const auto &invalid : { QJsonValue("justify-all"), QJsonValue(42), QJsonValue() })
+            session->editAppearance(
+                    appearance::Patch(QJsonObject{ { "text_alignment", invalid } }));
+        QCOMPARE(session->layoutRevision(), revision);
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "text_alignment", "publisher" } }));
+        QTRY_VERIFY(!session->busy() && session->alignment() == "publisher");
+        QCOMPARE(session->image(), publisher);
+        session->editAppearance(appearance::Patch(QJsonObject{ { "text_alignment", "justify" } }));
+        QTRY_VERIFY(!session->busy() && session->alignment() == "justify");
+        QCOMPARE(session->image(), images.value("justify"));
+        bool previewed = false;
+        session->previewAdjacentPage(1, { 320, 240 }, {}, [&](QImage image, bool) {
+            QVERIFY(!image.isNull());
+            previewed = true;
+        });
+        QTRY_VERIFY(previewed);
+        QCOMPARE(session->image(), images.value("justify"));
+        QVERIFY(session->sourceLocation() == anchor);
+        QVERIFY(session->goToChapter(1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "two.xhtml");
+        QVERIFY(session->goToChapter(0));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "one.xhtml");
+        QVERIFY(session->bookPages() > session->pages());
+        session->editAppearance(appearance::Patch(QJsonObject{ { "text_alignment", "left" } }));
+        QTRY_VERIFY(!session->busy() && session->alignment() == "left");
+        QCOMPARE(session->bookPages(), 0);
+        QCOMPARE(session->image(), images.value("left"));
+        auto temporary = session->state();
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        int openings = 1;
+        host.open(path);
+        ++openings;
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), openings, 10000);
+        QCOMPARE(host.session()->alignment(), QString("left"));
+        QCOMPARE(host.session()->image(), images.value("left"));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        auto last = storage::readPreferences(paths.preferences())
+                            .object.value(appearance::lastTextLayoutKey)
+                            .toObject();
+        QCOMPARE(last.value("text_alignment"), QJsonValue("left"));
+        temporary["text_alignment"] = "right";
+        host.temporaryAppearance = temporary;
+        host.open(path);
+        ++openings;
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), openings, 10000);
+        QCOMPARE(host.session()->alignment(), QString("right"));
+        host.window()->show();
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QCOMPARE(storage::readBookState(paths, identity).object.value("text_alignment"),
+                 QJsonValue("left"));
+        last = storage::readPreferences(paths.preferences())
+                       .object.value(appearance::lastTextLayoutKey)
+                       .toObject();
+        QCOMPARE(last.value("text_alignment"), QJsonValue("left"));
+        host.temporaryAppearance = {};
+        preferences = storage::readPreferences(paths.preferences()).object;
+        last["text_alignment"] = "publisher";
+        preferences[appearance::lastTextLayoutKey] = last;
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        // These references encode expected prose alignment in publisher CSS;
+        // the reader stays in Publisher mode for an independent pixel comparison.
+        for (const auto &mode : modes) {
+            host.open(books.filePath(mode + ".epub"));
+            ++openings;
+            QTRY_COMPARE_WITH_TIMEOUT(opened.count(), openings, 10000);
+            QCOMPARE(host.session()->alignment(), QString("publisher"));
+            QCOMPARE(host.session()->image(), images.value(mode));
+            host.shutdown();
+            QTRY_VERIFY(host.idle());
+            // Closing a Publisher reference keeps inheritance at Publisher.
+        }
+    }
+
     // Variable axes preserve publisher styling, source, learned counts and saved input.
     void webKitVariableAxes()
     {

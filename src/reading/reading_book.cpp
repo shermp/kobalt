@@ -562,6 +562,7 @@ void ReadingBook::rememberAppearance()
                                  { "font_pixels", state.value("font_pixels") },
                                  { "line_spacing", state.value("line_spacing") },
                                  { "line_spacing_version", 1 } });
+        text["text_alignment"] = state.value("text_alignment");
         if (state.value("wpe_font_weight").toInt() || session_->webKitWeightChanged())
             text["font_weight"] = state.value("font_weight");
         if (state.value("wpe_font_optical_size").toInt() || session_->webKitOpticalSizeChanged())
@@ -604,13 +605,14 @@ void ReadingBook::writeAppearance(int attempt)
     const bool saveBookFace = webKit && session_->webKitFontFaceChanged();
     const bool saveBookWeight = webKit && session_->webKitWeightChanged();
     const bool saveBookOptical = webKit && session_->webKitOpticalSizeChanged();
+    const bool saveBookAlignment = webKit && session_->webKitAlignmentChanged();
     if (!appearanceWriter)
         appearanceWriter = std::make_unique<storage::RecordWriter>();
     const std::weak_ptr<ReadingBook *> guard = alive;
     appearanceWriter->post(
             [paths = paths_, identity = identity_, legacy = statePath, appearance, webKit,
              saveBookFont, saveBookSpacing, saveBookFace, saveBookWeight, saveBookOptical,
-             fingerprint = digest] {
+             saveBookAlignment, fingerprint = digest] {
                 // Freeze inherited text for this book. Existing supported input
                 // changes only after an explicit, confirmed edit.
                 // Read the latest record so Blaze-only settings and unknown
@@ -631,6 +633,8 @@ void ReadingBook::writeAppearance(int attempt)
                     const auto text = appearance.value(appearance::lastTextLayoutKey).toObject();
                     if (saveBookFace || !record.contains("font_face"))
                         record["font_face"] = text.value("font_face");
+                    if (saveBookAlignment || !record.contains("text_alignment"))
+                        record["text_alignment"] = text.value("text_alignment");
                     if (saveBookFont || !record.contains("font_pixels"))
                         record["font_pixels"] = text.value("font_pixels");
                     if (saveBookSpacing || !record.contains("line_spacing")) {

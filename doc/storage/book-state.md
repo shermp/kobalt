@@ -18,7 +18,7 @@ Each book has one record in `kobalt.sqlite`: `book_state(identity, format, revis
 - Display and session values are not saved: chapter titles, page counts, current and next page numbers, the resolved display font, cached-page counts, Fast source-word counts, estimated bookmark and highlight page labels, and the loaded slice start. The next save removes them from older records. Diagnostic snapshots still include them.
 - Older annotations without a chapter label get a display label from their position. The record is not rewritten.
 
-WebKit freezes inherited `font_face`, `font_pixels`, `line_spacing` and supported
+WebKit freezes inherited `font_face`, `font_pixels`, `line_spacing`, `text_alignment` and supported
 `font_weight` and `font_optical_size` in missing book fields
 through the shared appearance writer even when the reading position has not moved.
 Later changes require an explicit, confirmed edit. Each field is tracked

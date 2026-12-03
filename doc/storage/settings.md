@@ -48,7 +48,7 @@ These keys are global. When a book opens, they replace stale values in its book 
 
 The text values of a book (`font_face`, `font_pixels`, `line_spacing`, `text_alignment`, `weight_steps`, `font_weight`, `font_optical_size`, `hyphenation`) live in its book state. `last_text_layout` keeps the last values used, for `new_book_text: "last"`, with `line_spacing_version` and the `reading_ppi` they were saved at. Sizes are converted when the density differs.
 
-WebKit updates supported font-family, font-size, line-spacing, variable-weight and
+WebKit updates supported font-family, font-size, line-spacing, alignment, variable-weight and
 optical-size fields in `last_text_layout`, preserving the other text settings.
 Axis fields update only for fonts that support them or after a confirmed axis edit.
 Confirmed margins, automatic landscape spreads,

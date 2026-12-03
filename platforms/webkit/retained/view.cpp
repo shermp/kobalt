@@ -93,7 +93,7 @@ constexpr char layoutScript[] = R"JS(
 #endif
                                 R"JS(
             root.style.setProperty('--reader-font-size', fontSize + 'px');
-            applyReadingAxes(fontWeight, normalWeight, fontOpticalSize, axesProtectedText);
+            applyReadingStyles(fontWeight, normalWeight, fontOpticalSize, textAlignment, axesProtectedText);
 )JS"
 #ifndef KOBALT_WPE_NATIVE_PAGINATION
                                 R"JS(
@@ -810,7 +810,8 @@ void View::installAppearance(const Appearance &settings)
         && settings.genericFamilies == installedAppearance.genericFamilies
         && settings.fontWeight == installedAppearance.fontWeight
         && settings.normalWeight == installedAppearance.normalWeight
-        && settings.opticalSize == installedAppearance.opticalSize)
+        && settings.opticalSize == installedAppearance.opticalSize
+        && settings.alignment == installedAppearance.alignment)
         return;
     auto *preferences = webkit_web_view_get_settings(view);
     if (!appearance || settings.genericFamilies[0] != installedAppearance.genericFamilies[0]) {
@@ -856,7 +857,7 @@ void View::installAppearance(const Appearance &settings)
                 + std::to_string(fraction) + " !important; }";
     }
     if (settings.fontWeight || settings.opticalSize) {
-        const auto gate = std::string(":root[data-kobalt-axes] ");
+        const auto gate = std::string(":root[data-kobalt-reading-style] ");
         // Prefix each selector; do not let a comma escape the activation gate.
         css += gate + "body, " + gate + "body :not(:is(" + protectedText + "), :is(" + protectedText
                 + ") *) {font-variation-settings:var(--kobalt-axes,normal) !important;";
@@ -875,6 +876,14 @@ void View::installAppearance(const Appearance &settings)
                   "font-weight:var(--kobalt-publisher-weight,normal);"
                   "font-variation-settings:var(--kobalt-publisher-axes,normal);"
                   "font-optical-sizing:var(--kobalt-publisher-optical,auto);}";
+    }
+    if (settings.alignment != Alignment::Publisher) {
+        constexpr const char *names[]{ "", "left", "justify", "center", "right" };
+        css += std::string(
+                       ":root[data-kobalt-reading-style] [data-kobalt-align=\"1\"],"
+                       ":root[data-kobalt-reading-style] [data-kobalt-align=\"1\"] span {text-align:")
+                + names[unsigned(settings.alignment)]
+                + " !important;text-align-last:auto !important;}";
     }
     appearance = webkit_user_style_sheet_new_for_world(
             css.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_STYLE_LEVEL_USER, world,
@@ -972,6 +981,8 @@ void View::layout(unsigned previewColumns, bool freshDocument)
                           g_variant_new_uint32(candidate.appearance.normalWeight));
     g_variant_builder_add(&args, "{sv}", "fontOpticalSize",
                           g_variant_new_uint32(candidate.appearance.opticalSize));
+    g_variant_builder_add(&args, "{sv}", "textAlignment",
+                          g_variant_new_uint32(unsigned(candidate.appearance.alignment)));
     g_variant_builder_add(&args, "{sv}", "axesProtectedText", g_variant_new_string(protectedText));
     g_variant_builder_add(&args, "{sv}", "skipImageDecode", g_variant_new_uint32(skipImageDecode));
     const bool cold = freshDocument && !restoring && !previewing;

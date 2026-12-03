@@ -524,9 +524,8 @@ No SDK library or saved-data format change is required. WPE has no serialized
 layout cache here, and confirmed appearance identity includes spacing; parser and
 Blaze cache policies remain unchanged.
 
-Alignment is not enabled by this increment: a blanket override would erase
-publisher-centered text, which the shared reader promises to preserve. Remaining
-typography and shared controls remain F2/F3 work.
+Alignment uses the prose classification described below to preserve
+publisher-centered content. Remaining typography and shared controls remain F2/F3 work.
 
 Actual-reader line-spacing, persistence, engine switching, margins and LTR/RTL
 spread regressions pass with native pagination, the body-column control and
@@ -619,7 +618,8 @@ quoted and escaped as CSS strings, not interpolated as declarations.
 
 The family increment used a 76-byte book request header and wire version 6 for
 UTF-8 reading and generic-family names. The variable-axis draft extends these to
-82 bytes and version 7. The 2048-byte name ceiling accommodates the existing
+82 bytes and version 7; alignment extends these to 83 bytes and version 8.
+The 2048-byte name ceiling accommodates the existing
 512-character setting; the packet ceiling is 16384 bytes so the largest URI,
 source anchor and all family names fit
 together. Resource chunks remain 4000 bytes. Malformed UTF-8, control characters,
@@ -680,7 +680,7 @@ and shared GUI editing remain pending.
 
 ### Variable weight and optical size
 
-The version-7 book request carries weight, the font's normal weight, and optical
+The book request carries weight, the font's normal weight, and optical
 size in its complete appearance snapshot. The host
 uses the resolved catalog family's axis bounds, keeps requested values separate
 from displayed clamps, and feeds confirmed edits into the existing asynchronous
@@ -734,6 +734,38 @@ renderer frontends pass ASan/UBSan validation. SDK libraries are not instrumente
 Failure logs, temporary computed-style diagnostics, source parity and validation
 evidence are in `build/pag4/f2/variable-axes/`. Physical acceptance and shared GUI
 editing remain pending; this increment does not deploy to the Forma.
+
+### Text alignment
+
+WebKit matches Blaze's prose override policy, as selected by the user. Left,
+Justify, Center and Right override eligible prose blocks and their spans, including
+publisher declarations; Publisher restores the original styles. This is not a
+root-level fallback. Computed centering, heading tags and semantic heading labels,
+figures, illustrations, tables, code, MathML and SVG protect their subtrees.
+Leaf text blocks are marked only when they contain text and have no protected or
+nested block descendants. A bare body with only ordinary text is also eligible.
+
+The existing native style inspection handles alignment and variable axes in one
+reflow pass. It restores previous reader markers before reading computed styles,
+then classifies prose in linear passes before applying native CSS. Retained turns
+skip the inspection. Reader styles reset `text-align-last` on eligible prose as
+Blaze does. No source text or element paths change.
+
+The alignment enum travels through the complete snapshot, version-8 book wire,
+opening, confirmed frames, asynchronous per-book saves and Last inheritance.
+Missing fields freeze inherited alignment; existing fields change only after a
+confirmed edit. Temporary typography remains excluded. Learned counts use the
+resolved alignment. No SDK, parser, persisted-layout or saved-data format change
+is needed for this application-only increment.
+
+LTR/RTL actual-reader checks compare all alignment choices against independently
+authored publisher CSS, including protected content, restoration, source anchors,
+preview rollback, count invalidation, reopening and temporary typography. Native,
+body-column control and ASan/UBSan reader checks pass, along with quick native
+tests, Qt5 syntax, source guards, retained fixtures and transport checks.
+The packaged FW4 renderer passes the LTR/RTL reader checks under ARM emulation.
+Evidence is in `build/pag4/f2/alignment/`. Shared GUI editing and physical Forma
+acceptance remain pending.
 
 ## Limits and next milestone
 

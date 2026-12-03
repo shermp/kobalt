@@ -4,6 +4,8 @@
 #include <string>
 
 namespace retained {
+enum class Alignment : uint8_t { Publisher, Left, Justify, Center, Right };
+
 // Complete renderer-supported appearance, independent of Qt and GUI settings.
 // Outer margins are conveyed by the content viewport's dimensions.
 struct Appearance
@@ -20,6 +22,7 @@ struct Appearance
     // Zero leaves publisher axis selection intact. Weight uses native CSS's
     // range; normalWeight identifies heavier low-level publisher variations.
     uint16_t fontWeight = 0, normalWeight = 0, opticalSize = 0;
+    Alignment alignment = Alignment::Publisher;
 
     static bool validFontFamily(const std::string &name)
     {
@@ -75,7 +78,8 @@ struct Appearance
                 && (lineSpacing == 0 || (lineSpacing >= 100 && lineSpacing <= 300))
                 && validFontFamily(fontFamily) && fontWeight <= 1000 && normalWeight <= 1000
                 && (bool(fontWeight) == bool(normalWeight))
-                && ((!fontWeight && !opticalSize) || !fontFamily.empty());
+                && ((!fontWeight && !opticalSize) || !fontFamily.empty())
+                && alignment <= Alignment::Right;
     }
 
     bool operator==(const Appearance &other) const
@@ -83,7 +87,8 @@ struct Appearance
         return fontPixels == other.fontPixels && columns == other.columns && gap == other.gap
                 && lineSpacing == other.lineSpacing && fontFamily == other.fontFamily
                 && genericFamilies == other.genericFamilies && fontWeight == other.fontWeight
-                && normalWeight == other.normalWeight && opticalSize == other.opticalSize;
+                && normalWeight == other.normalWeight && opticalSize == other.opticalSize
+                && alignment == other.alignment;
     }
 
     bool operator!=(const Appearance &other) const { return !(*this == other); }

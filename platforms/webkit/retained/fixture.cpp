@@ -657,7 +657,20 @@ int main(int argc, char **argv)
     g_assert_true(decoded.decode(wide.encode()));
     ++wide.appearance.gap;
     g_assert_false(decoded.decode(wide.encode()));
-    g_assert_false(decoded.decode(valid.substr(0, 81)));
+    g_assert_false(decoded.decode(valid.substr(0, 82)));
+    for (unsigned value = 0; value <= 4; ++value) {
+        auto aligned = request;
+        aligned.appearance.alignment = retained::Alignment(value);
+        g_assert_true(decoded.decode(aligned.encode()));
+        g_assert_true(decoded.appearance == aligned.appearance);
+        if (value)
+            g_assert_true(aligned.appearance != request.appearance);
+    }
+    for (const auto value : { 5u, 255u }) {
+        auto invalid = request;
+        invalid.appearance.alignment = retained::Alignment(value);
+        g_assert_false(decoded.decode(invalid.encode()));
+    }
     for (const auto weight : { 1u, 1000u }) {
         auto axes = request;
         axes.appearance.fontFamily = "Variable font";

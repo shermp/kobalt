@@ -255,6 +255,8 @@ public:
 
     bool webKitOpticalSizeChanged() const { return webKitOpticalSizeChanged_; }
 
+    bool webKitAlignmentChanged() const { return webKitAlignmentChanged_; }
+
     const Location &sourceLocation() const { return frame.sourceLocation; }
 
     // Addressable source positions can be selected before their page is known.
@@ -693,6 +695,7 @@ private:
     bool webKitFontFaceChanged_ = false;
     bool webKitWeightChanged_ = false;
     bool webKitOpticalSizeChanged_ = false;
+    bool webKitAlignmentChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     webkit::BookClient *webKitClient_ = nullptr;
     std::function<void(webkit::Page)> pendingWebKitOpen_;

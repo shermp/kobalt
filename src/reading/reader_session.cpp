@@ -1138,6 +1138,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     webKitFontFaceChanged_ = false;
     webKitWeightChanged_ = false;
     webKitOpticalSizeChanged_ = false;
+    webKitAlignmentChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     const auto renderer = selection.renderer;
     webKit_ = selection.backend == renderingEngine::Backend::WebKit;
@@ -1322,6 +1323,19 @@ FontOpticalSizeAxis webKitOpticalAxis(const QVector<ReadingFont> &catalog, const
             : FontOpticalSizeAxis{};
 }
 
+retained::Alignment webKitAlignment(const QString &value)
+{
+    if (value == "left")
+        return retained::Alignment::Left;
+    if (value == "justify")
+        return retained::Alignment::Justify;
+    if (value == "center")
+        return retained::Alignment::Center;
+    if (value == "right")
+        return retained::Alignment::Right;
+    return retained::Alignment::Publisher;
+}
+
 retained::Appearance webKitAppearance(const QJsonObject &state, QSize body,
                                       const QVector<ReadingFont> &catalog)
 {
@@ -1334,6 +1348,7 @@ retained::Appearance webKitAppearance(const QJsonObject &state, QSize body,
                          state.value("default_font_face").toString(defaultFontFace), catalog)
     };
     const auto family = QString::fromStdString(result.fontFamily);
+    result.alignment = webKitAlignment(state.value("text_alignment").toString("left"));
     const auto weight = webKitWeightAxis(catalog, family);
     if (!family.isEmpty() && weight.available()) {
         result.fontWeight = uint16_t(
@@ -1556,6 +1571,8 @@ void ReaderSession::dispatchWebKit()
                     guard->webKitOpticalSizeChanged_ |=
                             guard->frame.state.value("font_optical_size")
                             != applied.fields().value("font_optical_size");
+                    guard->webKitAlignmentChanged_ |= guard->frame.state.value("text_alignment")
+                            != applied.fields().value("text_alignment");
                     applied.replaceIn(guard->frame.state);
                     applyWebKitPage(guard->frame, result, job, delta, guard->fingerprint);
                 } else if (!result.boundary) {
@@ -1879,6 +1896,12 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
             return;
         supported["line_spacing"] = lineSpacing;
         supported["line_spacing_version"] = 1;
+        const auto alignment = next.value("text_alignment");
+        if (!alignment.isString()
+            || (alignment != desired.value("text_alignment") && alignment.toString() != "publisher"
+                && webKitAlignment(alignment.toString()) == retained::Alignment::Publisher))
+            return;
+        supported["text_alignment"] = alignment;
         for (const auto *key : appearance::marginKeys) {
             const auto value = next.value(key);
             if (!value.isUndefined()) {
