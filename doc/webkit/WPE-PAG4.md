@@ -859,6 +859,14 @@ unchanged. Rapid edits coalesce through the preview's own revision. Applying
 uses the newest requested settings; canceling releases the facade and its queued
 work. The owner retains renderer recovery and lifetime responsibility.
 
+Editor and comparison requests have independent cancellation predicates and a
+bounded queue behind the same retained view. Foreground reading requests take
+priority. A renderer failure completes active and queued owners, so one failed
+comparison cannot leave another editor waiting indefinitely. Actual-reader
+checks cover overlapping foreground/editor changes, independent comparisons,
+renderer failure and recovery on native, control, sanitized and packaged ARM
+renderers.
+
 The confirmed reader keeps its shared-memory frame. Durable editor pixels are
 copied on the existing worker, releasing the second pool slot before another edit
 renders. This preserves the two-slot producer pool. Shared appearance thumbnails

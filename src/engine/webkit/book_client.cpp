@@ -393,18 +393,30 @@ void BookClient::searchText(const QString &query, SearchCursor cursor, SearchSco
 
 void BookClient::render(QSize size, retained::Appearance appearance, int direction, quint64 layout,
                         Completion done, const Location &target, const QString &fragment,
-                        bool preview, QMargins margins)
+                        bool preview, QMargins margins, std::function<bool()> wanted)
 {
-    if (!failed_ && !closing_ && complete_ && candidate_.preview) {
-        if (!preview)
+    if (wanted && !wanted()) {
+        done(errorPage(QStringLiteral("WebKit preview was cancelled")));
+        return;
+    }
+    if (!failed_ && !closing_
+        && ((complete_ && (candidate_.preview || preview)) || (preview && queuedRender_))) {
+        const auto queued = [this, size, appearance, direction, layout, done, target, fragment,
+                             preview, margins, wanted] {
+            render(size, appearance, direction, layout, done, target, fragment, preview, margins,
+                   wanted);
+        };
+        if (!preview) {
             cancelPreview();
-        if (!preview || !queuedRender_) {
-            auto &queued = preview ? queuedPreview_ : queuedRender_;
-            queued = [this, size, appearance, direction, layout, done, target, fragment, preview,
-                      margins] {
-                render(size, appearance, direction, layout, done, target, fragment, preview,
-                       margins);
-            };
+            queuedRender_ = queued;
+        } else {
+            if (!wanted)
+                cancelPreview();
+            if (queuedPreviews_.size() >= 8) {
+                done(errorPage(QStringLiteral("WebKit preview queue is busy")));
+                return;
+            }
+            queuedPreviews_.append({ queued, !wanted });
         }
         return;
     }
@@ -423,7 +435,7 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
     }
     candidateViewport_ = viewport;
     size_ = viewport.content.size();
-    layout_ = layout;
+    layout_ = preview ? qMax<quint64>(layout, displayed_.revision.layout) : layout;
     index_ = displayed_.spineIndex;
     candidate_ = {};
     candidate_.appearance = appearance;
@@ -474,6 +486,13 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
         submit();
     else if (!greeting_)
         start();
+}
+
+void BookClient::cancelPreview()
+{
+    for (int i = queuedPreviews_.size() - 1; i >= 0; --i)
+        if (queuedPreviews_[i].navigation)
+            queuedPreviews_.removeAt(i);
 }
 
 void BookClient::submit()
@@ -857,8 +876,8 @@ void BookClient::finish(Page page)
         callback(std::move(page));
     if (!closing_ && !complete_) {
         auto next = std::exchange(queuedRender_, {});
-        if (!next)
-            next = std::exchange(queuedPreview_, {});
+        if (!next && !queuedPreviews_.isEmpty())
+            next = queuedPreviews_.takeFirst().run;
         if (next)
             next();
     }
@@ -883,8 +902,16 @@ void BookClient::fail(QString message)
     // On a protocol failure a reserved slot stays unpublished until the
     // renderer has been stopped. The failed client cannot submit again.
     stopProcess();
+    auto foreground = std::exchange(queuedRender_, {});
+    auto previews = std::exchange(queuedPreviews_, {});
     finishQuery();
     finish(errorPage(message));
+    // A completion may recover and close this client. Pending owners still
+    // need their failure callback so their editor cannot remain busy forever.
+    if (foreground)
+        foreground();
+    for (const auto &preview : previews)
+        preview.run();
 }
 
 void BookClient::close()
@@ -894,7 +921,7 @@ void BookClient::close()
     closing_ = true;
     complete_ = {};
     queuedRender_ = {};
-    cancelPreview();
+    queuedPreviews_.clear();
     query_ = {};
     queuedQueries_.clear();
     transport_->queryDeadline.stop();

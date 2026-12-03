@@ -1691,7 +1691,8 @@ void ReaderSession::dispatchWebKitPreview()
                         },
                         Qt::QueuedConnection);
             },
-            source->frame.sourceLocation, {}, true, webKitMargins(desired));
+            source->frame.sourceLocation, {}, true, webKitMargins(desired),
+            [latest = newest, lease, job] { return latest->load() == job && !lease->revoked(); });
 }
 #endif
 
@@ -2170,7 +2171,7 @@ void ReaderSession::setDarkMode(bool enabled)
 
 bool ReaderSession::setThickness(int steps)
 {
-    if (temporaryTypography() || steps < 0 || steps > 12
+    if (usesWebKit() || temporaryTypography() || steps < 0 || steps > 12
         || desired.value("bold_reading").toString("off") != "off")
         return false;
     if (steps != thickness()) {
@@ -2210,7 +2211,7 @@ bool ReaderSession::setWeight(int steps)
     if (axis.available() ? (steps < axis.minimum || steps > axis.maximum)
                          : (steps < 0 || steps > 12))
         return false;
-    if (desired.value("bold_reading").toString("off") != "off")
+    if (!usesWebKit() && desired.value("bold_reading").toString("off") != "off")
         return false;
     if (steps != weight()) {
         desired[axis.available() ? "font_weight" : "weight_steps"] = steps;
@@ -2234,7 +2235,7 @@ bool ReaderSession::setOpticalSize(double points)
 
 bool ReaderSession::setBookBeautifier(bool enabled)
 {
-    if (temporaryTypography())
+    if (usesWebKit() || temporaryTypography())
         return false;
     for (const auto *key : appearance::beautifierKeys)
         desired[key] = enabled;
@@ -2920,8 +2921,6 @@ void ReaderSession::cancelPagePreview()
 #ifdef KOBALT_WITH_WEBKIT
     if (webKitClient_)
         webKitClient_->cancelPreview();
-    else if (webKitPreviewSource_ && webKitPreviewSource_->webKitClient_)
-        webKitPreviewSource_->webKitClient_->cancelPreview();
 #endif
 }
 

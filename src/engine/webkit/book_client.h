@@ -64,9 +64,11 @@ public:
     ~BookClient() override;
     void render(QSize size, retained::Appearance appearance, int direction, quint64 layout,
                 Completion, const Location &target = {}, const QString &fragment = {},
-                bool preview = false, QMargins margins = {});
+                bool preview = false, QMargins margins = {}, std::function<bool()> wanted = {});
 
-    void cancelPreview() { queuedPreview_ = {}; }
+    // Navigation previews coalesce here. Editor/sample requests carry their
+    // own cancellation predicate and keep their completion until processed.
+    void cancelPreview();
 
     void accept(Page &);
     BookClient *recover();
@@ -123,7 +125,15 @@ private:
     const bool measure_;
     std::unique_ptr<FramePool> pool_;
     Completion complete_;
-    Post queuedRender_, queuedPreview_;
+    Post queuedRender_;
+
+    struct QueuedPreview
+    {
+        Post run;
+        bool navigation;
+    };
+
+    QVector<QueuedPreview> queuedPreviews_;
     QVector<Post> queuedQueries_;
     std::function<void(QueryReply)> query_;
     spike::BookPage candidate_;

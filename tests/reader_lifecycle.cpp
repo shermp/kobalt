@@ -95,6 +95,8 @@
 #include <QPointer>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <csignal>
+#include <unistd.h>
 #include <QPushButton>
 #include <QScreen>
 #include <qpa/qwindowsysteminterface.h>
@@ -1051,6 +1053,33 @@ private slots:
         QCOMPARE(main->state(), state);
         QCOMPARE(main->layoutRevision(), generation);
         QVERIFY(main->sourceLocation() == anchor);
+        main->setDarkMode(true);
+        preview->setDarkMode(true);
+        QTRY_VERIFY(!main->busy() && !preview->busy());
+        QVERIFY2(preview->error().isEmpty(), qPrintable(preview->error()));
+        QVERIFY(preview->state().value("dark_mode").toBool());
+        main->setDarkMode(false);
+        preview->setDarkMode(false);
+        QTRY_VERIFY(!main->busy() && !preview->busy());
+        QCOMPARE(main->image(), original);
+        // An independent comparison can wait behind an editor render without
+        // losing either completion or creating another renderer.
+        preview->editAppearance(
+                appearance::Patch(QJsonObject{ { "font_pixels", minimumFontPixels() + 10 } }));
+        auto comparison =
+                std::make_unique<ReaderSession>(main->fontInputs(), main->placeholderFamily());
+        bool compared = false;
+        QString comparisonError;
+        comparison->openPreview(*main, body, [&](QString message) {
+            comparisonError = message;
+            compared = true;
+        });
+        preview->editAppearance(
+                appearance::Patch(QJsonObject{ { "font_pixels", minimumFontPixels() + 8 } }));
+        QTRY_VERIFY(compared && !comparison->busy() && !preview->busy());
+        QVERIFY2(comparisonError.isEmpty(), qPrintable(comparisonError));
+        QCOMPARE(comparison->resourceStats().value("renderer_pid"), renderer);
+        comparison.reset();
         const QSize resized(body.width() - 40, body.height() - 60);
         preview->resize(resized);
         QTRY_VERIFY(!preview->busy());
@@ -1105,6 +1134,29 @@ private slots:
         QTRY_VERIFY(!main->busy() && main->image() != applied);
         QVERIFY(main->turn(-1));
         QTRY_VERIFY(!main->busy() && main->image() == applied);
+        preview = std::make_unique<ReaderSession>(main->fontInputs(), main->placeholderFamily());
+        comparison = std::make_unique<ReaderSession>(main->fontInputs(), main->placeholderFamily());
+        ready = compared = false;
+        preview->openPreview(*main, body, [&](QString message) {
+            error = message;
+            ready = true;
+        });
+        comparison->openPreview(*main, body, [&](QString message) {
+            comparisonError = message;
+            compared = true;
+        });
+        const auto pid = pid_t(renderer.toDouble());
+        QVERIFY(pid > 0 && pid != getpid());
+        QCOMPARE(::kill(pid, SIGKILL), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(ready && compared && !preview->busy() && !comparison->busy(),
+                                 10000);
+        QVERIFY(!comparisonError.isEmpty());
+        QCOMPARE(main->image(), applied);
+        preview.reset();
+        comparison.reset();
+        QVERIFY(main->turn(1));
+        QTRY_VERIFY(!main->busy() && main->image() != applied);
+        QVERIFY(main->resourceStats().value("renderer_pid") != renderer);
     }
 
     void webKitHyphenation()
