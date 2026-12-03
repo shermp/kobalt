@@ -13,7 +13,7 @@ The production retained renderer now defaults to native page semantics.
 Blaze remains the default engine.
 
 Native pagination, viewport margins, spreads, engine selection and the initial
-appearance paths are integrated. F2 typography work continues; shared GUI editing
+appearance paths are integrated. F2 backend typography is implemented; shared GUI editing
 and everyday-reader acceptance remain unfinished. Repeated physical validation
 precedes removing the body-column production implementation. No device deployment
 or profile mutation is needed for PAG4.0.
@@ -29,6 +29,7 @@ to one `configure.cmake`. Both always select these pagination changes:
 | `wpe-pagination-invalidation-experiment.patch` | Invalidates root fragments when pagination geometry changes. The existing filename is retained; the patch is now selected by the production recipes. |
 | `wpe-pagination-background.patch` | Omits the redundant native pagination fill only when conservative, computed paint conditions establish opaque root-canvas coverage. |
 | `skia-installed-font-variations.patch` | Shares native variation-coordinate calculation between installed and embedded fonts, so installed variable fonts honor weight and explicit optical size. |
+| `hyphenation-dictionary-path.patch` | Adds a relocatable dictionary directory to the existing native LibHyphen provider. |
 
 The screen `@page` proof and PAG3 phase instrumentation are excluded. Asking
 the production recipe for the screen-margin proof fails before source preparation.
@@ -619,6 +620,8 @@ quoted and escaped as CSS strings, not interpolated as declarations.
 The family increment used a 76-byte book request header and wire version 6 for
 UTF-8 reading and generic-family names. The variable-axis draft extends these to
 82 bytes and version 7; alignment extends these to 83 bytes and version 8.
+Paragraph settings, hyphenation, palette and publication language use a 93-byte
+header and version 9. Language is bounded separately to 128 ASCII bytes.
 The 2048-byte name ceiling accommodates the existing
 512-character setting; the packet ceiling is 16384 bytes so the largest URI,
 source anchor and all family names fit
@@ -767,13 +770,92 @@ The packaged FW4 renderer passes the LTR/RTL reader checks under ARM emulation.
 Evidence is in `build/pag4/f2/alignment/`. Shared GUI editing and physical Forma
 acceptance remain pending.
 
+### Paragraphs, word spacing and fragmentation
+
+Paragraph spacing and indentation use the shared percentage-of-text-size values;
+`-1` restores publisher styling. Native logical margins, padding and `text-indent`
+apply to ordinary paragraphs. The existing reflow style inspection protects
+headings, centered content, quotations, lists, verse, notes, decorated paragraphs
+and paragraphs with publisher paper. Named scene breaks and isolated larger
+publisher gaps keep their leading space. The classification restores publisher
+styles before each full reflow; it does not inspect styles on retained turns.
+
+Word spacing uses WebKit's native percentage of the font's space width. The shared
+80/100/120 choices select -20%, publisher styling, or +20%. Avoid/Allow widows and
+orphans request native CSS values of two/one lines; Publisher leaves author rules
+intact. These requests remain subject to the fragmentation limits measured in
+PAG3, particularly nested content. They do not implement a second break algorithm.
+
+### Hyphenation and language
+
+The shared Off/On/Publisher choices map to native `hyphens:none`, `hyphens:auto`,
+and unmodified author rules. Their saved strings remain `off`/`on`/`auto`.
+Missing book fields inherit the selected default and freeze through the shared
+appearance writer; confirmed edits update the book and Last defaults.
+
+Both dependency recipes enable the native LibHyphen provider. The pinned
+LibHyphen library is a separate content-keyed application dependency, so adding
+it does not rebuild the ICU/HarfBuzz text closure. The package carries the
+upstream public US English dictionary and its notices. A relocatable
+`WEBKIT_HYPHENATION_DICTDIR` adds dictionaries through the existing native scanner,
+alongside its system directories. Dictionary availability determines supported
+languages; unsupported locales do not silently select English patterns.
+
+Publication language comes from OPF Dublin Core metadata and supplies a root
+language only when the chapter has neither `lang` nor `xml:lang`. Existing author
+language, including nested language changes, remains authoritative. Missing or
+invalid publication language defaults to `en-US`. Source text and element paths
+are unchanged. The new dependency and language-driven line breaks advance the
+rendering policy; saved data and the serialized parser format do not change.
+
+Read-only Forma inspection found firmware dictionaries under
+`/usr/local/Kobo/hyphenDicts` and existing system-directory links. Their contents
+are not copied into the package. Bundled public resources provide an independent
+fallback without relying on those device-specific links.
+
+### Dark palette
+
+Dark mode uses native CSS ink/paper and a matching WebView base background,
+including exposed pagination regions. It is excluded from layout/count identity.
+Palette-only changes reuse retained layout and restore publisher styles when
+returning to light mode. Full reflows reuse the existing style reads.
+
+Graphics keep their source colors and publisher paper, including transparent
+SVGs and background images. No snapshot inversion or extra full-page copy is
+used. This differs from Blaze's grayscale image inversion; automatic image
+inversion remains unsupported. Explicit text ink and first-letter ink follow
+the dark reading palette without introducing first-letter layout rules.
+
+### Remaining F2 validation
+
+Fresh native and FW4 dependency builds compile and link the selected patches with
+LibHyphen enabled, including their matching helpers. The FW4 bundle verifies its
+patch and file manifests and includes the public dictionary and notices. Native,
+body-column control and ASan/UBSan actual-reader checks pass against the new native
+runtime. The packaged FW4 renderer passes the new appearance checks through the
+actual reader under Cortex-A9 emulation. Independent author CSS comparisons cover
+paragraph/word spacing and hyphenation; restoration, source positions, inherited
+defaults, reopening, dark palette and preview rollback remain intact.
+
+An isolated physical Forma run also passes the retained fixture and installed
+variable-axis checks with the new FW4 runtime. It uses its own onboard directory
+and temporary runtime state; the installed Kobalt plugin checksum is preserved.
+This is a runtime correctness check, not a firmware UI or performance acceptance
+cohort.
+
+Retained fixtures and wire rejection/frame-pool checks pass, as do quick native
+tests, Qt 5.2 syntax, source guards and formatting. The SDK and Qt libraries are not
+sanitizer-instrumented. Evidence is in `build/pag4/f2/hyphenation/` and
+`build/pag4/f2/palette/`. Shared GUI editing is F3; fragmentation limits and
+automatic image inversion are not resolved by these checks.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared
 appearance and everyday-reader features.
 The matching frames do not resolve PAG3's nested-source, table, orphan,
-`vertical-lr` or authoritative-count limitations. The FW4 runtime check is
-emulated; no new physical performance or panel-refresh claim is made.
+`vertical-lr` or authoritative-count limitations. Full firmware UI, physical
+performance and panel-refresh acceptance cohorts remain pending.
 The smoke samples are functional checks, not a new latency distribution or
 memory gate. PAG3's measured spread penalty remains the comparison baseline.
 

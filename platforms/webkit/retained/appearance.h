@@ -5,6 +5,8 @@
 
 namespace retained {
 enum class Alignment : uint8_t { Publisher, Left, Justify, Center, Right };
+enum class WidowsOrphans : uint8_t { Publisher, Avoid, Allow };
+enum class Hyphenation : uint8_t { Publisher, Off, On };
 
 // Complete renderer-supported appearance, independent of Qt and GUI settings.
 // Outer margins are conveyed by the content viewport's dimensions.
@@ -23,6 +25,11 @@ struct Appearance
     // range; normalWeight identifies heavier low-level publisher variations.
     uint16_t fontWeight = 0, normalWeight = 0, opticalSize = 0;
     Alignment alignment = Alignment::Publisher;
+    int16_t paragraphSpacing = -1, paragraphIndent = -1;
+    uint8_t wordSpacing = 100;
+    WidowsOrphans widowsOrphans = WidowsOrphans::Publisher;
+    Hyphenation hyphenation = Hyphenation::Publisher;
+    bool darkMode = false;
 
     static bool validFontFamily(const std::string &name)
     {
@@ -79,16 +86,26 @@ struct Appearance
                 && validFontFamily(fontFamily) && fontWeight <= 1000 && normalWeight <= 1000
                 && (bool(fontWeight) == bool(normalWeight))
                 && ((!fontWeight && !opticalSize) || !fontFamily.empty())
-                && alignment <= Alignment::Right;
+                && alignment <= Alignment::Right && paragraphSpacing >= -1
+                && paragraphSpacing <= 200 && paragraphIndent >= -1 && paragraphIndent <= 300
+                && (wordSpacing == 80 || wordSpacing == 100 || wordSpacing == 120)
+                && widowsOrphans <= WidowsOrphans::Allow && hyphenation <= Hyphenation::On;
     }
 
-    bool operator==(const Appearance &other) const
+    bool sameLayout(const Appearance &other) const
     {
         return fontPixels == other.fontPixels && columns == other.columns && gap == other.gap
                 && lineSpacing == other.lineSpacing && fontFamily == other.fontFamily
                 && genericFamilies == other.genericFamilies && fontWeight == other.fontWeight
                 && normalWeight == other.normalWeight && opticalSize == other.opticalSize
-                && alignment == other.alignment;
+                && alignment == other.alignment && paragraphSpacing == other.paragraphSpacing
+                && paragraphIndent == other.paragraphIndent && wordSpacing == other.wordSpacing
+                && widowsOrphans == other.widowsOrphans && hyphenation == other.hyphenation;
+    }
+
+    bool operator==(const Appearance &other) const
+    {
+        return sameLayout(other) && darkMode == other.darkMode;
     }
 
     bool operator!=(const Appearance &other) const { return !(*this == other); }

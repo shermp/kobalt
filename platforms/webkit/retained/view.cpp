@@ -14,7 +14,7 @@ namespace {
 bool sameLayout(const Page &a, const Page &b)
 {
     return a.uri == b.uri && a.width == b.width && a.height == b.height
-            && a.appearance == b.appearance;
+            && a.appearance.sameLayout(b.appearance) && a.language == b.language;
 }
 
 bool coldBatchEnabled(const char *name)
@@ -67,6 +67,7 @@ constexpr char layoutScript[] = R"JS(
 #endif
                                 R"JS(
         if (reuse) {
+            applyReadingPalette(pageDarkMode);
             ({rtl, columns, visibleDecode} = retained);
 )JS"
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
@@ -93,7 +94,13 @@ constexpr char layoutScript[] = R"JS(
 #endif
                                 R"JS(
             root.style.setProperty('--reader-font-size', fontSize + 'px');
-            applyReadingStyles(fontWeight, normalWeight, fontOpticalSize, textAlignment, axesProtectedText);
+            if (globalThis.kobaltLanguageDocument !== document) {
+                globalThis.kobaltLanguageDocument = document;
+                if (!root.hasAttribute('lang') && !root.hasAttributeNS('http://www.w3.org/XML/1998/namespace', 'lang'))
+                    root.setAttribute('lang', defaultLanguage);
+            }
+            applyReadingStyles(fontWeight, normalWeight, fontOpticalSize, textAlignment,
+                paragraphSpacing, paragraphIndent, wordSpacing, pageDarkMode, axesProtectedText);
 )JS"
 #ifndef KOBALT_WPE_NATIVE_PAGINATION
                                 R"JS(
@@ -804,6 +811,13 @@ void View::show(Page page, GCancellable *cancel, Completion done, bool preview)
 
 void View::installAppearance(const Appearance &settings)
 {
+    // Native pagination also paints the view's base color between fragments
+    // and beyond the document's final fragment.
+    if (!appearance || settings.darkMode != installedAppearance.darkMode) {
+        const double paper = settings.darkMode ? 0 : 1;
+        WebKitColor background{ paper, paper, paper, 1 };
+        webkit_web_view_set_background_color(view, &background);
+    }
     if (appearance && settings.fontPixels == installedAppearance.fontPixels
         && settings.lineSpacing == installedAppearance.lineSpacing
         && settings.fontFamily == installedAppearance.fontFamily
@@ -811,7 +825,13 @@ void View::installAppearance(const Appearance &settings)
         && settings.fontWeight == installedAppearance.fontWeight
         && settings.normalWeight == installedAppearance.normalWeight
         && settings.opticalSize == installedAppearance.opticalSize
-        && settings.alignment == installedAppearance.alignment)
+        && settings.alignment == installedAppearance.alignment
+        && settings.paragraphSpacing == installedAppearance.paragraphSpacing
+        && settings.paragraphIndent == installedAppearance.paragraphIndent
+        && settings.wordSpacing == installedAppearance.wordSpacing
+        && settings.widowsOrphans == installedAppearance.widowsOrphans
+        && settings.hyphenation == installedAppearance.hyphenation
+        && settings.darkMode == installedAppearance.darkMode)
         return;
     auto *preferences = webkit_web_view_get_settings(view);
     if (!appearance || settings.genericFamilies[0] != installedAppearance.genericFamilies[0]) {
@@ -880,11 +900,43 @@ void View::installAppearance(const Appearance &settings)
     if (settings.alignment != Alignment::Publisher) {
         constexpr const char *names[]{ "", "left", "justify", "center", "right" };
         css += std::string(
-                       ":root[data-kobalt-reading-style] [data-kobalt-align=\"1\"],"
-                       ":root[data-kobalt-reading-style] [data-kobalt-align=\"1\"] span {text-align:")
+                       ":root[data-kobalt-reading-style] [data-kobalt-prose=\"1\"],"
+                       ":root[data-kobalt-reading-style] [data-kobalt-prose=\"1\"] span {text-align:")
                 + names[unsigned(settings.alignment)]
                 + " !important;text-align-last:auto !important;}";
     }
+    const auto em = [](int percent) {
+        return std::to_string(percent / 100) + "." + (percent % 100 < 10 ? "0" : "")
+                + std::to_string(percent % 100) + "em";
+    };
+    if (settings.paragraphSpacing >= 0)
+        css += ":root[data-kobalt-reading-style] p[data-kobalt-paragraph-spacing=\"1\"] {"
+               "margin-block-start:0 !important;margin-block-end:"
+                + em(settings.paragraphSpacing)
+                + " !important;padding-block-start:0 !important;padding-block-end:0 !important;}";
+    if (settings.paragraphIndent >= 0)
+        css += ":root[data-kobalt-reading-style] p[data-kobalt-paragraph=\"1\"] {text-indent:"
+                + em(settings.paragraphIndent) + " !important;}";
+    if (settings.wordSpacing != 100)
+        css += ":root[data-kobalt-reading-style] [data-kobalt-prose=\"1\"],"
+               ":root[data-kobalt-reading-style] [data-kobalt-prose=\"1\"] span {word-spacing:"
+                + std::to_string(int(settings.wordSpacing) - 100) + "% !important;}";
+    if (settings.widowsOrphans != WidowsOrphans::Publisher) {
+        const auto lines = settings.widowsOrphans == WidowsOrphans::Avoid ? "2" : "1";
+        css += std::string("* {widows:") + lines + " !important;orphans:" + lines + " !important;}";
+    }
+    if (settings.hyphenation != Hyphenation::Publisher)
+        css += std::string("* {hyphens:")
+                + (settings.hyphenation == Hyphenation::On ? "auto" : "none") + " !important;}";
+    if (settings.darkMode)
+        css += ":root[data-kobalt-dark] {background:black !important;color:white !important;}"
+               ":root[data-kobalt-dark] body:not([data-kobalt-media=\"1\"]),"
+               ":root[data-kobalt-dark] body :not(:is([data-kobalt-media=\"1\"],[data-kobalt-media=\"1\"] *))"
+               " {color:white !important;-webkit-text-fill-color:white !important;background-color:transparent !important;}"
+               ":root[data-kobalt-dark] [data-kobalt-media=\"1\"] {color:var(--kobalt-media-ink) !important;"
+               "-webkit-text-fill-color:var(--kobalt-media-fill) !important;"
+               "background-color:white !important;background-image:var(--kobalt-media-image),"
+               "linear-gradient(var(--kobalt-media-paper),var(--kobalt-media-paper)) !important;}";
     appearance = webkit_user_style_sheet_new_for_world(
             css.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_STYLE_LEVEL_USER, world,
             nullptr, nullptr);
@@ -983,6 +1035,16 @@ void View::layout(unsigned previewColumns, bool freshDocument)
                           g_variant_new_uint32(candidate.appearance.opticalSize));
     g_variant_builder_add(&args, "{sv}", "textAlignment",
                           g_variant_new_uint32(unsigned(candidate.appearance.alignment)));
+    g_variant_builder_add(&args, "{sv}", "paragraphSpacing",
+                          g_variant_new_int32(candidate.appearance.paragraphSpacing));
+    g_variant_builder_add(&args, "{sv}", "paragraphIndent",
+                          g_variant_new_int32(candidate.appearance.paragraphIndent));
+    g_variant_builder_add(&args, "{sv}", "wordSpacing",
+                          g_variant_new_uint32(candidate.appearance.wordSpacing));
+    g_variant_builder_add(&args, "{sv}", "pageDarkMode",
+                          g_variant_new_uint32(candidate.appearance.darkMode));
+    g_variant_builder_add(&args, "{sv}", "defaultLanguage",
+                          g_variant_new_string(candidate.language.c_str()));
     g_variant_builder_add(&args, "{sv}", "axesProtectedText", g_variant_new_string(protectedText));
     g_variant_builder_add(&args, "{sv}", "skipImageDecode", g_variant_new_uint32(skipImageDecode));
     const bool cold = freshDocument && !restoring && !previewing;

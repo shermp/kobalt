@@ -1139,6 +1139,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     webKitWeightChanged_ = false;
     webKitOpticalSizeChanged_ = false;
     webKitAlignmentChanged_ = false;
+    webKitHyphenationChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     const auto renderer = selection.renderer;
     webKit_ = selection.backend == renderingEngine::Backend::WebKit;
@@ -1349,7 +1350,20 @@ retained::Appearance webKitAppearance(const QJsonObject &state, QSize body,
     };
     const auto family = QString::fromStdString(result.fontFamily);
     result.alignment = webKitAlignment(state.value("text_alignment").toString("left"));
+    result.paragraphSpacing =
+            int16_t(appearance::paragraphSpacing(state.value("paragraph_spacing")));
+    result.paragraphIndent = int16_t(appearance::paragraphIndent(state.value("paragraph_indent")));
+    result.wordSpacing = uint8_t(state.value("word_spacing").toInt(100));
+    const auto widows = state.value("widows_orphans").toString();
+    result.widowsOrphans = widows == "avoid" ? retained::WidowsOrphans::Avoid
+            : widows == "allow"              ? retained::WidowsOrphans::Allow
+                                             : retained::WidowsOrphans::Publisher;
     const auto weight = webKitWeightAxis(catalog, family);
+    const auto hyphenation = state.value("hyphenation").toString("off");
+    result.hyphenation = hyphenation == "on" ? retained::Hyphenation::On
+            : hyphenation == "auto"          ? retained::Hyphenation::Publisher
+                                             : retained::Hyphenation::Off;
+    result.darkMode = state.value("dark_mode").toBool();
     if (!family.isEmpty() && weight.available()) {
         result.fontWeight = uint16_t(
                 qBound(weight.minimum, state.value("font_weight").toInt(defaultVariableFontWeight),
@@ -1386,8 +1400,7 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     frame.image = page.image;
     frame.imageBodySize = page.viewport.body;
     frame.imageOrigin = page.viewport.content.topLeft();
-    // WebKit's supported reading paper is opaque white until dark styling is integrated.
-    frame.imagePaper = Qt::white;
+    frame.imagePaper = page.appearance.darkMode ? Qt::black : Qt::white;
     frame.state["columns"] = int(page.appearance.columns);
     frame.state["column_spacing"] = int(page.appearance.gap);
     frame.state["margin_pixels"] = page.viewport.content.left();
@@ -1573,6 +1586,8 @@ void ReaderSession::dispatchWebKit()
                             != applied.fields().value("font_optical_size");
                     guard->webKitAlignmentChanged_ |= guard->frame.state.value("text_alignment")
                             != applied.fields().value("text_alignment");
+                    guard->webKitHyphenationChanged_ |= guard->frame.state.value("hyphenation")
+                            != applied.fields().value("hyphenation");
                     applied.replaceIn(guard->frame.state);
                     applyWebKitPage(guard->frame, result, job, delta, guard->fingerprint);
                 } else if (!result.boundary) {
@@ -1902,6 +1917,36 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
                 && webKitAlignment(alignment.toString()) == retained::Alignment::Publisher))
             return;
         supported["text_alignment"] = alignment;
+        for (const auto *key : { "paragraph_spacing", "paragraph_indent" }) {
+            const auto value = next.value(key);
+            const auto percent = value.toInt(-2);
+            const auto maximum = key == QStringLiteral("paragraph_spacing") ? 200 : 300;
+            if (!value.isDouble() || value.toDouble() != percent || percent < -1
+                || percent > maximum)
+                return;
+            supported[key] = percent;
+        }
+        const auto wordValue = next.value("word_spacing");
+        const auto wordSpacing = wordValue.toInt();
+        if (!wordValue.isDouble() || wordValue.toDouble() != wordSpacing
+            || !appearance::validWordSpacing(wordSpacing))
+            return;
+        supported["word_spacing"] = wordSpacing;
+        const auto widowsValue = next.value("widows_orphans");
+        const auto widows = widowsValue.toString();
+        if (!widowsValue.isString()
+            || (widows != "publisher" && widows != "avoid" && widows != "allow"))
+            return;
+        supported["widows_orphans"] = widows;
+        const auto hyphenationValue = next.value("hyphenation");
+        const auto hyphenation = hyphenationValue.toString();
+        if (!hyphenationValue.isString()
+            || (hyphenation != "auto" && hyphenation != "on" && hyphenation != "off"))
+            return;
+        supported["hyphenation"] = hyphenation;
+        if (!next.value("dark_mode").isBool())
+            return;
+        supported["dark_mode"] = next.value("dark_mode");
         for (const auto *key : appearance::marginKeys) {
             const auto value = next.value(key);
             if (!value.isUndefined()) {
@@ -2013,8 +2058,6 @@ bool ReaderSession::style(int pixels, int spacing, const QString &face, int marg
 
 void ReaderSession::setDarkMode(bool enabled)
 {
-    if (usesWebKit())
-        return;
     if (temporaryTypography())
         return;
     if (desired.value("dark_mode").toBool(false) == enabled)

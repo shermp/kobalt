@@ -467,6 +467,7 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             }
             source.lease = job.lease;
             source.spine = scope->spine();
+            source.language = scope->language();
             for (const auto &href : source.spine) {
                 const auto uri = scope->url(href);
                 if (uri.size() > int(spike::maxBookHref)
@@ -499,8 +500,25 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
                     job.saved.value("font_optical_size").toDouble();
             output.frame.state["text_alignment"] =
                     job.saved.value("text_alignment").toString("left");
+            output.frame.state["paragraph_spacing"] =
+                    appearance::paragraphSpacing(job.saved.value("paragraph_spacing"));
+            output.frame.state["paragraph_indent"] =
+                    appearance::paragraphIndent(job.saved.value("paragraph_indent"));
+            const auto wordSpacing = job.saved.value("word_spacing").toInt(100);
+            output.frame.state["word_spacing"] =
+                    appearance::validWordSpacing(wordSpacing) ? wordSpacing : 100;
+            const auto widows = job.saved.value("widows_orphans").toString();
+            output.frame.state["widows_orphans"] =
+                    widows == "avoid" || widows == "allow" ? widows : "publisher";
             for (const auto *key : appearance::fallbackFontKeys)
                 output.frame.state[key] = job.saved.value(key).toString();
+            const auto savedHyphenation = job.saved.value("hyphenation");
+            const auto hyphenation = savedHyphenation.isBool()
+                    ? (savedHyphenation.toBool() ? QStringLiteral("auto") : QStringLiteral("off"))
+                    : savedHyphenation.toString("off");
+            output.frame.state["hyphenation"] =
+                    hyphenation == "auto" || hyphenation == "on" ? hyphenation : "off";
+            output.frame.state["dark_mode"] = job.saved.value("dark_mode").toBool();
             // applyBookDefaults already resolves global physical margins at this density.
             for (const auto *key : appearance::marginKeys)
                 if (job.saved.contains(key))

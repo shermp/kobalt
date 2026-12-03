@@ -102,7 +102,7 @@ struct PackageItem
 
 struct Package
 {
-    QString path, identifier, title, author, toc, legacyCoverId;
+    QString path, identifier, title, author, language, toc, legacyCoverId;
     QByteArray adobeKey;
     int matchingIdentifiers = 0;
     QMap<QString, PackageItem> items;
@@ -240,9 +240,11 @@ bool readPackage(const ReadPackageResource &read, Package &result, bool scoped)
         } else if (scoped && depth == metadataDepth + 1 && metadataDepth == 2
                    && package.namespaceUri() == QStringLiteral("http://purl.org/dc/elements/1.1/")
                    && (package.name() == QStringLiteral("title")
-                       || package.name() == QStringLiteral("creator"))) {
-            auto &metadata =
-                    package.name() == QStringLiteral("title") ? result.title : result.author;
+                       || package.name() == QStringLiteral("creator")
+                       || package.name() == QStringLiteral("language"))) {
+            auto &metadata = package.name() == QStringLiteral("title") ? result.title
+                    : package.name() == QStringLiteral("creator")      ? result.author
+                                                                       : result.language;
             const auto text = package.readElementText().simplified().left(1024);
             if (metadata.isEmpty())
                 metadata = text;
@@ -503,6 +505,7 @@ std::unique_ptr<WebResources> WebResources::open(const Publication &publication,
     scope->fingerprint_ = publication.fingerprint();
     scope->title_ = package.title;
     scope->author_ = package.author;
+    scope->language_ = package.language;
     const auto toc = package.items.value(package.toc);
     if (toc.media == QStringLiteral("application/x-dtbncx+xml") && cache->contains(toc.path))
         scope->ncx_ = toc.path;

@@ -257,6 +257,8 @@ public:
 
     bool webKitAlignmentChanged() const { return webKitAlignmentChanged_; }
 
+    bool webKitHyphenationChanged() const { return webKitHyphenationChanged_; }
+
     const Location &sourceLocation() const { return frame.sourceLocation; }
 
     // Addressable source positions can be selected before their page is known.
@@ -696,6 +698,7 @@ private:
     bool webKitWeightChanged_ = false;
     bool webKitOpticalSizeChanged_ = false;
     bool webKitAlignmentChanged_ = false;
+    bool webKitHyphenationChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     webkit::BookClient *webKitClient_ = nullptr;
     std::function<void(webkit::Page)> pendingWebKitOpen_;

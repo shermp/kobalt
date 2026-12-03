@@ -982,6 +982,325 @@ private slots:
         QCOMPARE(host.session()->image(), generic);
     }
 
+    // Dark mode changes paper and text without changing geometry or learned
+    // counts; graphics retain their source colors, and light mode restores exactly.
+    void webKitHyphenation()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer with LibHyphen");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] =
+                QJsonObject{ { "font_face", "" },
+                             { "font_pixels", minimumFontPixels() },
+                             { "line_spacing", 100 },
+                             { "line_spacing_version", 1 },
+                             { "hyphenation", "off" } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        const QByteArray head = "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                                "body{font-family:'IBM Plex Sans'}"
+                                "p{width:8em;margin:0;hyphens:none}</style>";
+        const QByteArray body = "</head><body>"
+                + QByteArray("<p>characteristically extraordinary internationalization "
+                             "antidisestablishmentarianism.</p>")
+                          .repeated(100)
+                + "</body></html>";
+        auto files = test::lookupBook();
+        files["one.xhtml"] = head + body;
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "hyphenation.epub", files));
+        files["one.xhtml"] = head + "<style>p{hyphens:auto}</style>" + body;
+        QVERIFY(test::writeBook(books.path(), "reference.epub", files));
+        // An explicit unsupported author language must not be replaced by the
+        // publication's English metadata or silently hyphenated as English.
+        files["one.xhtml"] = (head + body).replace("<html ", "<html lang='zz' ");
+        QVERIFY(test::writeBook(books.path(), "unknown-language.epub", files));
+        const auto path = books.filePath("hyphenation.epub");
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        auto *session = host.session();
+        const auto original = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        session->editAppearance(appearance::Patch(QJsonObject{ { "hyphenation", "on" } }));
+        QTRY_VERIFY(!session->busy() && session->state().value("hyphenation") == "on");
+        const auto automatic = session->image().copy();
+        QVERIFY(automatic != original);
+        QVERIFY(session->sourceLocation() == anchor);
+        QTRY_COMPARE(storage::readPreferences(paths.preferences())
+                             .object.value(appearance::lastTextLayoutKey)
+                             .toObject()
+                             .value("hyphenation"),
+                     QJsonValue("on"));
+        session->editAppearance(appearance::Patch(QJsonObject{ { "hyphenation", "off" } }));
+        QTRY_VERIFY(!session->busy() && session->image() == original);
+        session->editAppearance(appearance::Patch(QJsonObject{ { "hyphenation", "on" } }));
+        QTRY_VERIFY(!session->busy() && session->image() == automatic);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->image(), automatic);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        preferences = storage::readPreferences(paths.preferences()).object;
+        auto last = preferences.value(appearance::lastTextLayoutKey).toObject();
+        last["hyphenation"] = "auto"; // Publisher CSS, independently rendered.
+        preferences[appearance::lastTextLayoutKey] = last;
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        host.open(books.filePath("reference.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
+        QCOMPARE(host.session()->image(), automatic);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(books.filePath("unknown-language.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 4, 10000);
+        const auto unsupported = host.session()->image().copy();
+        const auto revision = host.session()->layoutRevision();
+        host.session()->editAppearance(appearance::Patch(QJsonObject{ { "hyphenation", "on" } }));
+        QTRY_VERIFY(!host.session()->busy() && host.session()->layoutRevision() > revision);
+        QCOMPARE(host.session()->image(), unsupported);
+    }
+
+    void webKitDarkMode()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences["dark_mode"] = false;
+        preferences[appearance::lastTextLayoutKey] =
+                QJsonObject{ { "font_face", "" },
+                             { "font_pixels", minimumFontPixels() },
+                             { "line_spacing", 100 },
+                             { "line_spacing_version", 1 },
+                             { "text_alignment", "publisher" } };
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        files["one.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                             "body{font-family:'IBM Plex Sans';color:black;background:white}"
+                             "p{margin:0;color:black;background:white}svg{display:block}"
+                             "p::first-letter{color:black}"
+                             "</style></head><body>"
+                             "<svg xmlns='http://www.w3.org/2000/svg' width='240' height='80'>"
+                             "<rect x='10' y='10' width='20' height='20' fill='currentColor'/>"
+                             "<rect x='50' y='10' width='20' height='20' fill='#808080'/></svg>"
+                + QByteArray("<p>Ordinary reading text with publisher ink and paper.</p>")
+                          .repeated(100)
+                + "</body></html>";
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "dark.epub", files));
+        const auto path = books.filePath("dark.epub");
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        const auto initial = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        const auto graphic = initial.copy(0, 0, 240, 80);
+        QCOMPARE(session->imagePaper(), QColor(Qt::white));
+        QVERIFY(session->goToChapter(1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "two.xhtml");
+        QVERIFY(session->goToChapter(0));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "one.xhtml");
+        const auto known = session->bookPages();
+        QVERIFY(known > session->pages());
+        session->setDarkMode(true);
+        QTRY_VERIFY(!session->busy() && session->state().value("dark_mode").toBool());
+        QCOMPARE(session->imagePaper(), QColor(Qt::black));
+        QCOMPARE(session->bookPages(), known);
+        QVERIFY(session->sourceLocation() == anchor);
+        const auto dark = session->image().copy();
+        QVERIFY(dark != initial);
+        QCOMPARE(dark.copy(0, 0, 240, 80), graphic);
+        QCOMPARE(dark.pixelColor(dark.width() - 1, dark.height() - 1), QColor(Qt::black));
+        auto *page = static_cast<ReadingPage *>(host.window()->findChild<QWidget *>("readingPage"));
+        QVERIFY(page);
+        QTRY_COMPARE(page->imagePaper, QColor(Qt::black));
+        QCOMPARE(page->snapshot().pixelColor(
+                         1, page->topHeight() + session->imageBodySize().height() / 2),
+                 QColor(Qt::black));
+        bool previewed = false;
+        session->previewAdjacentPage(1, { 320, 240 }, {}, [&](QImage image, bool) {
+            QVERIFY(!image.isNull());
+            previewed = true;
+        });
+        QTRY_VERIFY(previewed);
+        QCOMPARE(session->image(), dark);
+        QVERIFY(session->sourceLocation() == anchor);
+        session->setDarkMode(false);
+        QTRY_VERIFY(!session->busy() && !session->state().value("dark_mode").toBool());
+        QCOMPARE(session->image(), initial);
+        QCOMPARE(session->imagePaper(), QColor(Qt::white));
+        QCOMPARE(session->bookPages(), known);
+        session->setDarkMode(true);
+        QTRY_VERIFY(!session->busy() && session->state().value("dark_mode").toBool());
+        QTRY_COMPARE(storage::readPreferences(paths.preferences()).object.value("dark_mode"),
+                     QJsonValue(true));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->image(), dark);
+        QCOMPARE(host.session()->imagePaper(), QColor(Qt::black));
+    }
+
+    void webKitParagraphs_data()
+    {
+        QTest::addColumn<bool>("rtl");
+        QTest::newRow("ltr") << false;
+        QTest::newRow("rtl") << true;
+    }
+
+    // Paragraph adjustments preserve special content and scene gaps, use native
+    // font-space percentages, restore publisher styling and persist globally.
+    void webKitParagraphs()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        QFETCH(bool, rtl);
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] =
+                QJsonObject{ { "font_face", "" },
+                             { "font_pixels", minimumFontPixels() },
+                             { "line_spacing", 100 },
+                             { "line_spacing_version", 1 },
+                             { "text_alignment", "publisher" } };
+        const QJsonObject defaults{ { "paragraph_spacing", -1 },
+                                    { "paragraph_indent", -1 },
+                                    { "word_spacing", 100 },
+                                    { "widows_orphans", "publisher" } };
+        const QJsonObject custom{ { "paragraph_spacing", 100 },
+                                  { "paragraph_indent", 150 },
+                                  { "word_spacing", 80 },
+                                  { "widows_orphans", "avoid" } };
+        for (auto it = defaults.begin(); it != defaults.end(); ++it)
+            preferences[it.key()] = it.value();
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        const QByteArray head = QByteArray("<html xmlns='http://www.w3.org/1999/xhtml'")
+                + (rtl ? " dir='rtl'" : "")
+                + "><head><style>"
+                  "body{font-family:'IBM Plex Sans'}"
+                  "p{margin:.2em 0 .4em;padding:.1em 0;text-indent:.6em;word-spacing:.1em;widows:4;orphans:4}"
+                  "h1{font-size:1em;margin:0}.center{text-align:center}.large{margin-block-start:3em}"
+                  ".box{border:1px solid black}.paint{background:#ddd}"
+                  "</style>";
+        const QByteArray body =
+                "</head><body><h1>Publisher heading</h1>"
+                "<p class='ordinary indent word'>Ordinary <span>flowing text with inline words</span> "
+                + QByteArray("to demonstrate paragraph and word spacing. ").repeated(8)
+                + "</p><p class='scene-break large indent word'>A named scene break.</p>"
+                  "<p class='ordinary indent word'>Ordinary neighboring paragraph.</p>"
+                  "<p class='large indent word'>An isolated large publisher gap.</p>"
+                  "<p class='ordinary indent word'>The next ordinary paragraph.</p>"
+                  "<p class='center'>Centered publisher text.</p>"
+                  "<p class='verse word'>Verse keeps its paragraph formatting.</p>"
+                  "<blockquote><p class='word'>Quotation paragraph.</p></blockquote>"
+                  "<ul><li><p class='word'>List paragraph.</p></li></ul>"
+                  "<p class='footnote word'>A note paragraph.</p>"
+                  "<p class='box word'>A decorated paragraph.</p>"
+                  "<p class='paint word'>A paragraph with its own paper.</p>"
+                  "<pre><code>Preformatted code sample.</code></pre>"
+                  "<figure><p>Figure caption.</p></figure>"
+                + QByteArray("<p class='ordinary indent word'>More ordinary reading text.</p>")
+                          .repeated(100)
+                + "</body></html>";
+        auto files = test::lookupBook();
+        files["one.xhtml"] = head + body;
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "paragraphs.epub", files));
+        QVERIFY(test::writeBook(books.path(), "inherited.epub", files));
+        files["one.xhtml"] = head
+                + "<style>.ordinary{margin-block-start:0!important;margin-block-end:1em!important;"
+                  "padding-block-start:0!important;padding-block-end:0!important}"
+                  ".indent{text-indent:1.5em!important}.word,.word span{word-spacing:-20%!important}"
+                  "*{widows:2!important;orphans:2!important}</style>"
+                + body;
+        QVERIFY(test::writeBook(books.path(), "reference.epub", files));
+        const auto path = books.filePath("paragraphs.epub");
+        const auto identity = QUrl::fromLocalFile(path).toString();
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        const auto original = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        for (auto it = custom.begin(); it != custom.end(); ++it) {
+            const auto revision = session->layoutRevision();
+            session->editAppearance(appearance::Patch(QJsonObject{ { it.key(), it.value() } }));
+            QTRY_VERIFY(!session->busy() && session->layoutRevision() > revision);
+            QCOMPARE(session->state().value(it.key()), it.value());
+            QVERIFY(session->sourceLocation() == anchor);
+            QTRY_COMPARE(storage::readPreferences(paths.preferences()).object.value(it.key()),
+                         it.value());
+        }
+        const auto selected = session->image().copy();
+        QVERIFY(selected != original);
+        const auto revision = session->layoutRevision();
+        for (const auto &invalid :
+             { QJsonObject{ { "paragraph_spacing", 201 } },
+               QJsonObject{ { "paragraph_indent", 301 } },
+               QJsonObject{ { "paragraph_indent", 50.5 } }, QJsonObject{ { "word_spacing", 90 } },
+               QJsonObject{ { "widows_orphans", "unknown" } } })
+            session->editAppearance(appearance::Patch(invalid));
+        QCOMPARE(session->layoutRevision(), revision);
+        QVERIFY(session->goToChapter(1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "two.xhtml");
+        QVERIFY(session->goToChapter(0));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "one.xhtml");
+        QVERIFY(session->bookPages() > session->pages());
+        session->editAppearance(appearance::Patch(defaults));
+        QTRY_VERIFY(!session->busy() && session->state().value("paragraph_spacing").toInt() == -1);
+        QCOMPARE(session->bookPages(), 0);
+        QCOMPARE(session->image(), original);
+        session->editAppearance(appearance::Patch(custom));
+        QTRY_VERIFY(!session->busy() && session->image() == selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->image(), selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(books.filePath("inherited.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
+        QCOMPARE(host.session()->image(), selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        auto record = storage::readBookState(paths, identity).object;
+        for (auto it = defaults.begin(); it != defaults.end(); ++it)
+            record[it.key()] = it.value();
+        QVERIFY(storage::writeBookState(paths, identity, record));
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 4, 10000);
+        QCOMPARE(host.session()->image(), selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        preferences = storage::readPreferences(paths.preferences()).object;
+        for (auto it = defaults.begin(); it != defaults.end(); ++it) {
+            preferences[it.key()] = it.value();
+            QVERIFY(!preferences.value(appearance::lastTextLayoutKey)
+                             .toObject()
+                             .contains(it.key()));
+        }
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        host.open(books.filePath("reference.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 5, 10000);
+        QCOMPARE(host.session()->image(), selected);
+    }
+
     void webKitAlignment_data()
     {
         QTest::addColumn<bool>("rtl");

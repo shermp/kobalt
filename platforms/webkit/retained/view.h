@@ -18,6 +18,7 @@ struct Page
     std::string href = {};
     std::optional<Location> location = {};
     std::string fragment = {};
+    std::string language = "en-US";
 };
 
 struct Word

@@ -9,9 +9,27 @@ namespace spike {
 constexpr unsigned maxBookPath = 128;
 constexpr unsigned maxBookHref = 1400;
 constexpr unsigned maxFragmentBytes = 512;
+constexpr unsigned maxBookLanguage = 128;
 constexpr unsigned maxResourceBytes = 8 * 1024 * 1024;
 constexpr unsigned resourceChunk = 4000;
 constexpr uint32_t lastColumn = UINT32_MAX;
+
+inline bool validBookLanguage(const std::string &value)
+{
+    const auto alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    if (value.empty() || value.size() > maxBookLanguage || !alpha(value.front()))
+        return false;
+    unsigned segment = 0;
+    for (const auto c : value) {
+        if (c == '-') {
+            if (!segment)
+                return false;
+            segment = 0;
+        } else if ((!alpha(c) && (c < '0' || c > '9')) || ++segment > 8)
+            return false;
+    }
+    return segment != 0;
+}
 
 // A render command describes a position in the host's admitted spine. The
 // render request ID names the frame, independently of document/layout changes.
@@ -59,6 +77,7 @@ struct BookPage
     uint32_t column = 0;
     retained::Appearance appearance;
     std::string uri, href, fragment;
+    std::string language = "en-US";
     bool restore = false, preview = false;
     BookAnchor anchor;
 
@@ -81,9 +100,17 @@ struct BookPage
         put(data, appearance.normalWeight, 2);
         put(data, appearance.opticalSize, 2);
         put(data, unsigned(appearance.alignment), 1);
+        put(data, unsigned(appearance.paragraphSpacing + 1), 2);
+        put(data, unsigned(appearance.paragraphIndent + 1), 2);
+        put(data, appearance.wordSpacing, 1);
+        put(data, unsigned(appearance.widowsOrphans), 1);
+        put(data, unsigned(appearance.hyphenation), 1);
+        put(data, appearance.darkMode, 1);
+        put(data, language.size(), 2);
         data += appearance.fontFamily;
         for (const auto &family : appearance.genericFamilies)
             data += family;
+        data += language;
         data += uri;
         data += href;
         data += fragment;
@@ -94,7 +121,7 @@ struct BookPage
 
     bool decode(const std::string &data)
     {
-        constexpr unsigned header = 83;
+        constexpr unsigned header = 93;
         if (data.size() < header || !FrameSpec::decode(data, frame) || frame.color)
             return false;
         const auto *p = data.data();
@@ -120,7 +147,19 @@ struct BookPage
         appearance.normalWeight = uint16_t(read(p + 78, 2));
         appearance.opticalSize = uint16_t(read(p + 80, 2));
         appearance.alignment = retained::Alignment(read(p + 82, 1));
-        const auto end = header + namesSize + uriSize + hrefSize + fragmentSize;
+        const auto paragraphSpacing = read(p + 83, 2), paragraphIndent = read(p + 85, 2);
+        if (paragraphSpacing > 201 || paragraphIndent > 301)
+            return false;
+        appearance.paragraphSpacing = int(paragraphSpacing) - 1;
+        appearance.paragraphIndent = int(paragraphIndent) - 1;
+        appearance.wordSpacing = uint8_t(read(p + 87, 1));
+        appearance.widowsOrphans = retained::WidowsOrphans(read(p + 88, 1));
+        appearance.hyphenation = retained::Hyphenation(read(p + 89, 1));
+        const auto dark = read(p + 90, 1), languageSize = read(p + 91, 2);
+        if (dark > 1 || !languageSize || languageSize > maxBookLanguage)
+            return false;
+        appearance.darkMode = dark;
+        const auto end = header + namesSize + languageSize + uriSize + hrefSize + fragmentSize;
         if (!revision.document || !revision.layout || !revision.frame
             || fontSize > retained::Appearance::maxFontFamilyBytes
             || (column > 65535 && column != lastColumn) || !uriSize || uriSize > maxBookHref
@@ -133,6 +172,10 @@ struct BookPage
             appearance.genericFamilies[i] = data.substr(next, genericSizes[i]);
             next += genericSizes[i];
         }
+        language = data.substr(next, languageSize);
+        if (!validBookLanguage(language))
+            return false;
+        next += languageSize;
         if (!appearance.valid(frame.width))
             return false;
         uri = data.substr(next, uriSize);

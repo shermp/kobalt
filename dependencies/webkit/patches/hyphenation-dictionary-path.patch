@@ -1,0 +1,13 @@
+--- a/Source/WebCore/platform/text/hyphen/HyphenationLibHyphen.cpp
++++ b/Source/WebCore/platform/text/hyphen/HyphenationLibHyphen.cpp
+@@ -88,6 +88,10 @@
+         for (size_t i = 0; i < std::size(gDictionaryDirectories); i++)
+             scanDirectoryForDictionaries(gDictionaryDirectories[i], availableLocales);
+ 
++        // Relocatable embedders may supply dictionaries without writing system directories.
++        if (const char* directory = getenv("WEBKIT_HYPHENATION_DICTDIR"))
++            scanDirectoryForDictionaries(directory, availableLocales);
++
+         scannedLocales = true;
+     }
+ 

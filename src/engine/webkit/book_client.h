@@ -33,6 +33,7 @@ struct Source
     QStringList spine;
     QVector<QByteArray> uris;
     std::shared_ptr<FontConfig> fonts;
+    QString language = "en-US";
 };
 
 struct Page

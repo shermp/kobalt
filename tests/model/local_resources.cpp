@@ -96,6 +96,7 @@ QByteArray zip(const QMap<QString, QByteArray> &files, bool deflated = false, bo
     u16(bytes, 0);
     return bytes;
 }
+
 void checkWebResources(const QString &fixture, const QString &scratch)
 {
     auto checkBook = [](const QString &path) {
@@ -113,6 +114,8 @@ void checkWebResources(const QString &fixture, const QString &scratch)
     };
 
     auto [book, cache, lease] = checkBook(fixture);
+    require(book->language().startsWith("en"),
+            "The admitted publication lost its language metadata");
     require(book->spine().contains(QStringLiteral("OEBPS/chapter1.xhtml"))
                     && book->navigation() == QStringLiteral("OEBPS/nav.xhtml"),
             "Type Tester has incorrect manifest order or navigation");
@@ -134,13 +137,12 @@ void checkWebResources(const QString &fixture, const QString &scratch)
             "The admitted cover did not fit its requested bounds");
     const auto prefix = chapter.left(chapter.indexOf("/OEBPS/"));
     const auto requests = cache->statistics()["requests"].toInt();
-    for (const auto &url : {QByteArray("https://example.org/OEBPS/chapter1.xhtml"),
-                            QByteArray("file:///OEBPS/chapter1.xhtml"),
-                            prefix + "/OEBPS/../OEBPS/chapter1.xhtml",
-                            prefix + "/OEBPS/%2e%2e/OEBPS/chapter1.xhtml",
-                            prefix + "/OEBPS%2Fchapter1.xhtml",
-                            prefix + "/META-INF/container.xml",
-                            prefix + "/OEBPS/toc.ncx", chapter + "?x", chapter + "#anchor"}) {
+    for (const auto &url :
+         { QByteArray("https://example.org/OEBPS/chapter1.xhtml"),
+           QByteArray("file:///OEBPS/chapter1.xhtml"), prefix + "/OEBPS/../OEBPS/chapter1.xhtml",
+           prefix + "/OEBPS/%2e%2e/OEBPS/chapter1.xhtml", prefix + "/OEBPS%2Fchapter1.xhtml",
+           prefix + "/META-INF/container.xml", prefix + "/OEBPS/toc.ncx", chapter + "?x",
+           chapter + "#anchor" }) {
         require(book->read(url).bytes.isNull(), "Unauthorized URI was served");
     }
     auto [other, otherCache, otherLease] = checkBook(fixture);
@@ -152,16 +154,17 @@ void checkWebResources(const QString &fixture, const QString &scratch)
             "Revoked opening served cached publication bytes");
 
     QMap<QString, QByteArray> files{
-        {"mimetype", "application/epub+zip"},
-        {"META-INF/container.xml",
-         "<container xmlns='urn:oasis:names:tc:opendocument:xmlns:container'><rootfiles>"
-         "<rootfile full-path='OPS/book.opf' media-type='application/oebps-package+xml'/>"
-         "</rootfiles></container>"},
-        {"OPS/ch ap.xhtml", "<html xmlns='http://www.w3.org/1999/xhtml'><body>Test</body></html>"},
-        {"OPS/spoof.png", "<html>not a bitmap</html>"},
-        {"OPS/big.css", QByteArray(2 * 1024 * 1024 + 1, 'x')},
-        {"OPS/font.woff2", QByteArray("wOF2fixture")},
-        {"OPS/hidden.xhtml", "<html>undeclared</html>"},
+        { "mimetype", "application/epub+zip" },
+        { "META-INF/container.xml",
+          "<container xmlns='urn:oasis:names:tc:opendocument:xmlns:container'><rootfiles>"
+          "<rootfile full-path='OPS/book.opf' media-type='application/oebps-package+xml'/>"
+          "</rootfiles></container>" },
+        { "OPS/ch ap.xhtml",
+          "<html xmlns='http://www.w3.org/1999/xhtml'><body>Test</body></html>" },
+        { "OPS/spoof.png", "<html>not a bitmap</html>" },
+        { "OPS/big.css", QByteArray(2 * 1024 * 1024 + 1, 'x') },
+        { "OPS/font.woff2", QByteArray("wOF2fixture") },
+        { "OPS/hidden.xhtml", "<html>undeclared</html>" },
     };
     const QByteArray opf =
             "<package xmlns='http://www.idpf.org/2007/opf'><manifest>"
@@ -177,18 +180,20 @@ void checkWebResources(const QString &fixture, const QString &scratch)
         const auto bytes = zip(files, true);
         QFile file(scratch);
         require(file.open(QIODevice::WriteOnly | QIODevice::Truncate)
-                        && file.write(bytes) == bytes.size(), "write scoped EPUB");
+                        && file.write(bytes) == bytes.size(),
+                "write scoped EPUB");
         file.close();
         Publication publication;
         QString error;
-        require(publication.inspect(bytes, &error) == expectedAdmission, "Unexpected ZIP admission");
+        require(publication.inspect(bytes, &error) == expectedAdmission,
+                "Unexpected ZIP admission");
         return openLocalWebResources(scratch, std::make_shared<SourceLease>(), &error);
     };
     auto scoped = openSynthetic(opf);
     require(scoped && !scoped->read(scoped->url("OPS/ch ap.xhtml")).bytes.isNull()
                     && scoped->read(scoped->url("OPS/font.woff2")).mediaType == "font/woff2",
             "Canonical escaped name or supported font failed");
-    for (const auto *member : {"OPS/big.css", "OPS/wrong.png", "OPS/hidden.xhtml"}) {
+    for (const auto *member : { "OPS/big.css", "OPS/wrong.png", "OPS/hidden.xhtml" }) {
         require(scoped->url(QString::fromLatin1(member)).isEmpty(),
                 "Oversized, mistyped or unlisted member was authorized");
     }
@@ -198,7 +203,8 @@ void checkWebResources(const QString &fixture, const QString &scratch)
     const auto pinnedChapter = scoped->url("OPS/ch ap.xhtml");
     auto rewritten = opf;
     require(bool(openSynthetic(rewritten)), "Replacement fixture did not open");
-    require(scoped->read(pinnedChapter).bytes.isNull(), "Changed EPUB served cached resource bytes");
+    require(scoped->read(pinnedChapter).bytes.isNull(),
+            "Changed EPUB served cached resource bytes");
 #ifdef KOBALT_WITH_WEBKIT
     const auto readerPath = scratch + ".link";
     const auto replacementPath = scratch + ".replacement";
@@ -228,8 +234,8 @@ void checkWebResources(const QString &fixture, const QString &scratch)
     auto legacy = openSynthetic(legacyOpf);
     require(legacy && legacy->coverImage(coverBounds) == cover,
             "The declared EPUB 2 cover did not resolve through the admitted manifest");
-    for (const auto *href : {"../../outside.xhtml", "%2e%2e/ch.xhtml",
-                             "dir%2fch.xhtml", "https://example.org/a.xhtml", "//remote/a.xhtml"}) {
+    for (const auto *href : { "../../outside.xhtml", "%2e%2e/ch.xhtml", "dir%2fch.xhtml",
+                              "https://example.org/a.xhtml", "//remote/a.xhtml" }) {
         auto invalid = opf;
         require(!openSynthetic(invalid.replace("ch%20ap.xhtml", href)),
                 "Malformed or external manifest URL was admitted");

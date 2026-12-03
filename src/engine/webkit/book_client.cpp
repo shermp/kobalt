@@ -427,6 +427,8 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
     index_ = displayed_.spineIndex;
     candidate_ = {};
     candidate_.appearance = appearance;
+    const auto language = QString(source_.language).replace('_', '-').toStdString();
+    candidate_.language = spike::validBookLanguage(language) ? language : "en-US";
     candidate_.preview = preview;
     if (target.valid()) {
         index_ = source_.spine.indexOf(target.href);
@@ -796,7 +798,8 @@ void BookClient::accept(Page &page)
     const auto generation = page.pages.chapterPages.generation();
     // Request revisions also change for preferences whose effect is deferred
     // until another orientation. Counts belong to the confirmed layout inputs.
-    if (observedLayout_.session != generation.session || displayed_.appearance != page.appearance
+    if (observedLayout_.session != generation.session
+        || !displayed_.appearance.sameLayout(page.appearance)
         || displayed_.viewport.content.size() != page.viewport.content.size()) {
         chapterPages_.fill(0, source_.spine.size());
     }

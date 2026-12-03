@@ -346,6 +346,7 @@ void BookRender::render(uint64_t id, BookPage request, long long received)
     retained::Page candidate{ page.uri,    page.frame.width, page.frame.height,
                               page.column, page.appearance,  page.href };
     candidate.fragment = page.fragment;
+    candidate.language = page.language;
     if (page.restore)
         candidate.location =
                 retained::Location{ 1,

@@ -37,6 +37,16 @@ if(KOBALT_WEBKIT_TARGET STREQUAL "fw4")
         message(FATAL_ERROR "Pass installed FW4 dependencies in KOBALT_WEBKIT_PREFIXES")
     endif()
 endif()
+set(hyphen_output "${KOBALT_WEBKIT_OUTPUT}/hyphen-${KOBALT_WEBKIT_TARGET}.txt")
+execute_process(COMMAND "${CMAKE_COMMAND}"
+    "-DKOBALT_WEBKIT_TARGET=${KOBALT_WEBKIT_TARGET}"
+    "-DKOBALT_WEBKIT_BUILD_IMAGE=${KOBALT_WEBKIT_BUILD_IMAGE}"
+    "-DKOBALT_WEBKIT_TOOLCHAIN=${KOBALT_WEBKIT_TOOLCHAIN}"
+    "-DKOBALT_WEBKIT_HYPHEN_ARCHIVE=${KOBALT_WEBKIT_HYPHEN_ARCHIVE}"
+    "-DKOBALT_WEBKIT_OUTPUT_FILE=${hyphen_output}"
+    -P "${CMAKE_CURRENT_LIST_DIR}/build-hyphen.cmake" COMMAND_ERROR_IS_FATAL ANY)
+file(STRINGS "${hyphen_output}" hyphen_entry LIMIT_COUNT 1)
+list(APPEND KOBALT_WEBKIT_PREFIXES "${hyphen_entry}/install")
 foreach(prefix IN LISTS KOBALT_WEBKIT_PREFIXES)
     if(NOT IS_ABSOLUTE "${prefix}" OR NOT IS_DIRECTORY "${prefix}/lib/pkgconfig")
         message(FATAL_ERROR "Missing dependency prefix: ${prefix}")
@@ -77,7 +87,7 @@ if(KOBALT_WEBKIT_TARGET STREQUAL "fw4")
         bubblewrap-memfd-fw4 xdgmime-private-symbols)
 endif()
 list(APPEND patches wpe-pagination-api wpe-pagination-invalidation-experiment
-    wpe-pagination-background skia-installed-font-variations)
+    wpe-pagination-background skia-installed-font-variations hyphenation-dictionary-path)
 set(patch_inputs)
 foreach(name IN LISTS patches)
     list(APPEND patch_inputs "patches/${name}.patch")
@@ -110,7 +120,7 @@ foreach(name IN LISTS patches)
     file(APPEND "${output}/patches.sha256" "${patch_hash}  ${name}.patch\n")
 endforeach()
 file(WRITE "${output}/build-identity.txt"
-    "key=${key}\ntarget=${KOBALT_WEBKIT_TARGET}\nsource=${hash}\nimage=${KOBALT_WEBKIT_BUILD_IMAGE}\nrelease_flags=${release_flags}\n")
+    "key=${key}\ntarget=${KOBALT_WEBKIT_TARGET}\nsource=${hash}\nimage=${KOBALT_WEBKIT_BUILD_IMAGE}\nrelease_flags=${release_flags}\nhyphen=${hyphen_entry}\n")
 
 set(target_options)
 if(KOBALT_WEBKIT_TARGET STREQUAL "fw4")

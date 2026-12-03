@@ -33,7 +33,7 @@ WebKit keeps one WebView, follows the shared reader's display refresh and damage
 Confirmed font family, size and line spacing save per book without a page turn. Text size
 uses the shared density-aware 6–48 pt range, and line spacing uses 100–300%.
 Both reflow around the current source location.
-The host and renderer require wire version 6 together; older renderer installations
+The host and renderer require wire version 9 together; older renderer installations
 are rejected cleanly. Additional typography and shared editing controls are still
 being integrated.
 

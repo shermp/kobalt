@@ -18,10 +18,14 @@ grep -qx 'ENABLE_JIT:BOOL=OFF' "$webkit/build/CMakeCache.txt"
 # Shipping every experimental patch would misrepresent the selected runtime.
 test -s "$webkit/patches.sha256"
 test -s "$webkit/build-identity.txt"
+hyphen=$(sed -n 's/^hyphen=//p' "$webkit/build-identity.txt")
+test -n "$hyphen" && test -s "$hyphen/complete"
 (cd "$root/dependencies/webkit/patches" && sha256sum -c "$webkit/patches.sha256")
 mkdir "$out"
 bundle=$out/wpe
 mkdir -p "$bundle/lib" "$bundle/libexec" "$bundle/fonts" "$bundle/notices" "$bundle/provenance"
+mkdir "$bundle/hyphenation"
+install -m 644 "$hyphen/install/share/hyphen/hyph_en_US.dic" "$bundle/hyphenation/"
 program=wpe-book-renderer
 if [ "$#" -eq 7 ]; then
     program=wpe-related-view-probe
@@ -47,14 +51,19 @@ install -m 644 "$root/assets/notices/Noto-OFL" "$bundle/notices/Noto-OFL.txt"
 install -m 644 "$root/LICENSE" "$bundle/notices/Kobalt-LICENSE"
 install -m 644 "$root/dependencies/webkit/sources.json" "$bundle/provenance/fw4-sources.json"
 install -m 644 "$root/dependencies/webkit/text/sources.json" "$bundle/provenance/text-sources.json"
+install -m 644 "$root/dependencies/webkit/hyphen/sources.json" "$bundle/provenance/hyphen-sources.json"
 install -m 644 "$root/dependencies/webkit/runtime/sources.json" "$bundle/provenance/runtime-sources.json"
 install -m 644 "$root/assets/manifest.json" "$bundle/provenance/kobalt-assets.json"
 install -m 644 "$root/dependencies/manifest.json" "$bundle/provenance/kobalt-dependencies.json"
-grep -E '^(ENABLE_(BUBBLEWRAP_SANDBOX|C_LOOP|JIT|DFG_JIT|FTL_JIT|SAMPLING_PROFILER|WEBASSEMBLY)|CMAKE_(C|CXX)_FLAGS_RELEASE):' \
+grep -E '^(ENABLE_(BUBBLEWRAP_SANDBOX|C_LOOP|JIT|DFG_JIT|FTL_JIT|SAMPLING_PROFILER|WEBASSEMBLY)|USE_LIBHYPHEN|CMAKE_(C|CXX)_FLAGS_RELEASE):' \
     "$webkit/build/CMakeCache.txt" >"$bundle/provenance/build-options.txt"
 install -m 644 "$root/dependencies/webkit/configure-fw4.cmake" \
     "$root/dependencies/webkit/configure.cmake" \
+    "$root/dependencies/webkit/build-hyphen.cmake" \
     "$root/dependencies/webkit/headless-options.cmake" "$bundle/provenance/"
+mkdir "$bundle/provenance/hyphen"
+install -m 644 "$root/dependencies/webkit/hyphen/CMakeLists.txt" \
+    "$root/dependencies/webkit/hyphen/sources.json" "$bundle/provenance/hyphen/"
 install -m 644 "$webkit/patches.sha256" "$webkit/build-identity.txt" "$bundle/provenance/"
 mkdir "$bundle/provenance/patches"
 while read -r digest name; do
@@ -84,6 +93,7 @@ notice PCRE2 "$glib/sources/pcre2" COPYING
 notice zlib "$glib/sources/zlib" LICENSE
 notice ICU "$text/sources/icu" LICENSE
 notice HarfBuzz "$text/sources/harfbuzz" COPYING
+notice Hyphen "$hyphen/install/share/licenses/hyphen" COPYING.LGPL COPYING.MPL README_hyph_en_US.txt ushyphmax.tex
 notice Brotli "$runtime/sources/brotli" LICENSE
 notice epoxy "$runtime/sources/epoxy" COPYING
 sed -n '8,17p' "$runtime/sources/egl-headers/api/EGL/egl.h" >"$bundle/notices/Khronos-EGL.txt"
@@ -124,6 +134,7 @@ cd "$root"
 unset LD_PRELOAD
 export LD_LIBRARY_PATH="$root/lib"
 export FONTCONFIG_FILE="${KOBALT_WPE_FONTCONFIG_FILE:-$root/fonts.conf}"
+export WEBKIT_HYPHENATION_DICTDIR="${WEBKIT_HYPHENATION_DICTDIR:-$root/hyphenation}"
 export WEBKIT_EXEC_PATH="$root/libexec"
 export WEBKIT_INJECTED_BUNDLE_PATH="$root/lib"
 export LIBGL_DRIVERS_PATH=/nonexistent __EGL_VENDOR_LIBRARY_FILENAMES=/nonexistent

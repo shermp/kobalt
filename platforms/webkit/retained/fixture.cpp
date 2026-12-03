@@ -657,7 +657,72 @@ int main(int argc, char **argv)
     g_assert_true(decoded.decode(wide.encode()));
     ++wide.appearance.gap;
     g_assert_false(decoded.decode(wide.encode()));
-    g_assert_false(decoded.decode(valid.substr(0, 82)));
+    g_assert_false(decoded.decode(valid.substr(0, 92)));
+    for (const auto &language : { "en", "en-US", "zh-Hant-TW", "x-reader" }) {
+        auto localized = request;
+        localized.language = language;
+        g_assert_true(decoded.decode(localized.encode()));
+        g_assert_true(decoded.language == language);
+    }
+    for (const auto &language : { "", "en_US", "en--US", "en-", "<script>", "123" }) {
+        auto invalid = request;
+        invalid.language = language;
+        g_assert_false(decoded.decode(invalid.encode()));
+    }
+    auto palette = request;
+    palette.appearance.darkMode = true;
+    g_assert_true(decoded.decode(palette.encode()));
+    g_assert_true(decoded.appearance == palette.appearance);
+    g_assert_true(palette.appearance != request.appearance);
+    g_assert_true(palette.appearance.sameLayout(request.appearance));
+    auto malformedPalette = palette.encode();
+    malformedPalette[90] = 2;
+    g_assert_false(decoded.decode(malformedPalette));
+    for (unsigned value = 0; value <= 2; ++value) {
+        auto hyphenated = request;
+        hyphenated.appearance.hyphenation = retained::Hyphenation(value);
+        g_assert_true(decoded.decode(hyphenated.encode()));
+        g_assert_true(decoded.appearance == hyphenated.appearance);
+    }
+    auto invalidHyphens = request;
+    invalidHyphens.appearance.hyphenation = retained::Hyphenation(3);
+    g_assert_false(decoded.decode(invalidHyphens.encode()));
+    for (const auto percent : { -1, 0, 200 }) {
+        auto styled = request;
+        styled.appearance.paragraphSpacing = percent;
+        styled.appearance.paragraphIndent = percent;
+        g_assert_true(decoded.decode(styled.encode()));
+        g_assert_true(decoded.appearance == styled.appearance);
+    }
+    for (const auto percent : { -2, 201, 32767 }) {
+        auto invalid = request;
+        invalid.appearance.paragraphSpacing = percent;
+        g_assert_false(decoded.decode(invalid.encode()));
+    }
+    auto indent = request;
+    indent.appearance.paragraphIndent = 300;
+    g_assert_true(decoded.decode(indent.encode()));
+    indent.appearance.paragraphIndent = 301;
+    g_assert_false(decoded.decode(indent.encode()));
+    for (const auto percent : { 80, 100, 120 }) {
+        auto styled = request;
+        styled.appearance.wordSpacing = percent;
+        g_assert_true(decoded.decode(styled.encode()));
+    }
+    for (const auto percent : { 0, 99, 121, 255 }) {
+        auto invalid = request;
+        invalid.appearance.wordSpacing = percent;
+        g_assert_false(decoded.decode(invalid.encode()));
+    }
+    for (unsigned value = 0; value <= 2; ++value) {
+        auto styled = request;
+        styled.appearance.widowsOrphans = retained::WidowsOrphans(value);
+        g_assert_true(decoded.decode(styled.encode()));
+        g_assert_true(decoded.appearance == styled.appearance);
+    }
+    auto invalidWidows = request;
+    invalidWidows.appearance.widowsOrphans = retained::WidowsOrphans(3);
+    g_assert_false(decoded.decode(invalidWidows.encode()));
     for (unsigned value = 0; value <= 4; ++value) {
         auto aligned = request;
         aligned.appearance.alignment = retained::Alignment(value);

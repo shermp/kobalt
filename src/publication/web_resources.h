@@ -35,6 +35,8 @@ public:
 
     QString author() const { return author_; }
 
+    QString language() const { return language_; }
+
     bool hasEmbeddedFonts() const { return hasEmbeddedFonts_; }
 
     QVector<ChapterLink> chapters();
@@ -81,7 +83,7 @@ private:
 
     QByteArray origin_, fingerprint_, cover_;
     QStringList spine_;
-    QString navigation_, ncx_, title_, author_;
+    QString navigation_, ncx_, title_, author_, language_;
     QMap<QByteArray, Member> members_;
     std::shared_ptr<ResourceCache> cache_;
     std::shared_ptr<SourceLease> lease_;
