@@ -8,6 +8,7 @@
 #include "publication/web_resources.h"
 #include "sync/kosync.h"
 #include "engine/engine_worker.h"
+#include "engine/font_defaults.h"
 #include "render/highlight_paint.h"
 #include "render/page_content.h"
 #include "appearance_settings.h"
@@ -1303,11 +1304,30 @@ retained::Appearance webKitAppearance(const QJsonObject &state, QSize body,
 {
     const auto pixels = state.value("font_pixels").toInt(18);
     const auto columns = webKitColumns(state, body);
-    return { unsigned(pixels), unsigned(columns), unsigned(webKitGap(state, pixels, columns)),
-             uint16_t(state.value("line_spacing").toInt(defaultLineSpacing)),
-             webKitFontFamily(state.value("font_face").toString(),
-                              state.value("default_font_face").toString(defaultFontFace),
-                              catalog) };
+    retained::Appearance result{
+        unsigned(pixels), unsigned(columns), unsigned(webKitGap(state, pixels, columns)),
+        uint16_t(state.value("line_spacing").toInt(defaultLineSpacing)),
+        webKitFontFamily(state.value("font_face").toString(),
+                         state.value("default_font_face").toString(defaultFontFace), catalog)
+    };
+    QString sans = "IBM Plex Sans";
+    for (const auto &font : catalog)
+        if (font.family == publisherSansFontFace)
+            sans = font.family;
+    const std::array<QString, 3> defaults{ QString(defaultFontFace), sans,
+                                           QString(monospaceFontFace) };
+    for (size_t i = 0; i < defaults.size(); ++i) {
+        const auto requested = state.value(appearance::fallbackFontKeys[i]).toString();
+        // Preserve native publisher defaults across the whole publication,
+        // including spine items that do not use its admitted embedded fonts.
+        if (i < 2 && requested.isEmpty() && state.value("wpe_embedded_fonts").toBool())
+            continue;
+        auto family = webKitFontFamily(requested.isEmpty() ? defaults[i] : requested, defaults[i],
+                                       catalog);
+        if (!family.empty())
+            result.genericFamilies[i] = std::move(family);
+    }
+    return result;
 }
 
 void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, int delta,
@@ -1772,13 +1792,21 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
         if (!temporaryTypography())
             settings.replaceIn(next);
         auto supported = desired;
-        const auto face = next.value("font_face");
-        if (!face.isString()
-            || (face != desired.value("font_face") && !face.toString().isEmpty()
-                && (face.toString().size() > 512 || !frame.fonts.contains(face.toString())
-                    || !retained::Appearance::validFontFamily(face.toString().toStdString()))))
+        const auto chooseFamily = [&](const char *key) {
+            const auto face = next.value(key);
+            if (!face.isString()
+                || (face != desired.value(key) && !face.toString().isEmpty()
+                    && (face.toString().size() > 512 || !frame.fonts.contains(face.toString())
+                        || !retained::Appearance::validFontFamily(face.toString().toStdString()))))
+                return false;
+            supported[key] = face;
+            return true;
+        };
+        if (!chooseFamily("font_face"))
             return;
-        supported["font_face"] = face;
+        for (const auto *key : appearance::fallbackFontKeys)
+            if (!chooseFamily(key))
+                return;
         supported["font_pixels"] =
                 qBound(minimumFontPixels(), next.value("font_pixels").toInt(defaultFontPixels()),
                        maximumFontPixels());

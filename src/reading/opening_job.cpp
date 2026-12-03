@@ -478,6 +478,7 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
                 source.uris.append(uri);
             }
             source.resources = std::move(scope);
+            output.frame.state["wpe_embedded_fonts"] = source.resources->hasEmbeddedFonts();
             if (!state.restart)
                 output.webStart = sourceStart;
             output.savedMatches = state.savedMatches;
@@ -492,6 +493,8 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
                     job.saved.value("font_face").toString(defaultFontFace);
             output.frame.state["default_font_face"] =
                     job.saved.value("default_font_face").toString(defaultFontFace);
+            for (const auto *key : appearance::fallbackFontKeys)
+                output.frame.state[key] = job.saved.value(key).toString();
             // applyBookDefaults already resolves global physical margins at this density.
             for (const auto *key : appearance::marginKeys)
                 if (job.saved.contains(key))

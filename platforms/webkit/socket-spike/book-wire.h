@@ -71,11 +71,15 @@ struct BookPage
         put(data, appearance.gap, 2);
         put(data, appearance.lineSpacing, 2);
         put(data, appearance.fontFamily.size(), 2);
+        for (const auto &family : appearance.genericFamilies)
+            put(data, family.size(), 2);
         put(data, uri.size(), 2);
         put(data, href.size(), 2);
         put(data, fragment.size(), 2);
         put(data, unsigned(restore) | (unsigned(preview) << 1), 1);
         data += appearance.fontFamily;
+        for (const auto &family : appearance.genericFamilies)
+            data += family;
         data += uri;
         data += href;
         data += fragment;
@@ -86,7 +90,7 @@ struct BookPage
 
     bool decode(const std::string &data)
     {
-        constexpr unsigned header = 70;
+        constexpr unsigned header = 76;
         if (data.size() < header || !FrameSpec::decode(data, frame) || frame.color)
             return false;
         const auto *p = data.data();
@@ -97,10 +101,18 @@ struct BookPage
         appearance.gap = uint32_t(read(p + 57, 2));
         appearance.lineSpacing = uint16_t(read(p + 59, 2));
         const auto fontSize = read(p + 61, 2);
-        const auto uriSize = read(p + 63, 2), hrefSize = read(p + 65, 2);
-        const auto fragmentSize = read(p + 67, 2);
-        const auto flag = read(p + 69, 1);
-        const auto end = header + fontSize + uriSize + hrefSize + fragmentSize;
+        const std::array<uint64_t, 3> genericSizes{ read(p + 63, 2), read(p + 65, 2),
+                                                    read(p + 67, 2) };
+        auto namesSize = fontSize;
+        for (const auto size : genericSizes) {
+            if (!size || size > retained::Appearance::maxFontFamilyBytes)
+                return false;
+            namesSize += size;
+        }
+        const auto uriSize = read(p + 69, 2), hrefSize = read(p + 71, 2);
+        const auto fragmentSize = read(p + 73, 2);
+        const auto flag = read(p + 75, 1);
+        const auto end = header + namesSize + uriSize + hrefSize + fragmentSize;
         if (!revision.document || !revision.layout || !revision.frame
             || fontSize > retained::Appearance::maxFontFamilyBytes
             || (column > 65535 && column != lastColumn) || !uriSize || uriSize > maxBookHref
@@ -108,11 +120,16 @@ struct BookPage
             || ((flag & 1) && fragmentSize) || end > data.size())
             return false;
         appearance.fontFamily = data.substr(header, fontSize);
+        auto next = header + fontSize;
+        for (size_t i = 0; i < genericSizes.size(); ++i) {
+            appearance.genericFamilies[i] = data.substr(next, genericSizes[i]);
+            next += genericSizes[i];
+        }
         if (!appearance.valid(frame.width))
             return false;
-        uri = data.substr(header + fontSize, uriSize);
-        href = data.substr(header + fontSize + uriSize, hrefSize);
-        fragment = data.substr(header + fontSize + uriSize + hrefSize, fragmentSize);
+        uri = data.substr(next, uriSize);
+        href = data.substr(next + uriSize, hrefSize);
+        fragment = data.substr(next + uriSize + hrefSize, fragmentSize);
         if (uri.compare(0, 19, "kobalt-epub://book-") || uri.find('\0') != std::string::npos
             || href.find('\0') != std::string::npos || fragment.find('\0') != std::string::npos)
             return false;

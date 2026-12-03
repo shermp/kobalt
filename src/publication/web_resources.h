@@ -35,6 +35,8 @@ public:
 
     QString author() const { return author_; }
 
+    bool hasEmbeddedFonts() const { return hasEmbeddedFonts_; }
+
     QVector<ChapterLink> chapters();
     QImage coverImage(QSize maximumSize);
     QString noteText(const QString &spineMember, const QString &fragment);
@@ -85,6 +87,7 @@ private:
     std::shared_ptr<SourceLease> lease_;
     qint64 servedBytes_ = 0;
     int requests_ = 0;
+    bool hasEmbeddedFonts_ = false;
     int searchItem_ = -1;
     QVector<SearchBlock> searchBlocks_;
     QMap<QByteArray, QPair<int, int>> indexedElements_;

@@ -616,7 +616,7 @@ int main(int argc, char **argv)
     g_assert_true(decoded.decode(wide.encode()));
     ++wide.appearance.gap;
     g_assert_false(decoded.decode(wide.encode()));
-    g_assert_false(decoded.decode(valid.substr(0, 69)));
+    g_assert_false(decoded.decode(valid.substr(0, 75)));
     for (const auto &family : std::array<std::string, 9>{
                  std::string("a\0b", 3), std::string("bad\nname"), std::string(2049, 'a'),
                  "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe2\x82", "\x80", "\xc2\x85" }) {
@@ -634,12 +634,26 @@ int main(int argc, char **argv)
     }
     auto largest = request;
     largest.appearance.fontFamily = std::string(2048, 'a');
+    for (auto &family : largest.appearance.genericFamilies)
+        family = std::string(2048, 'b');
     largest.uri.resize(spike::maxBookHref, 'a');
     largest.href.resize(spike::maxBookHref, 'a');
     largest.restore = true;
     largest.anchor.path.resize(spike::maxBookPath, 1);
     g_assert_cmpuint(largest.encode().size(), <=, spike::maxPayload);
     g_assert_true(decoded.decode(largest.encode()));
+    for (size_t i = 0; i < request.appearance.genericFamilies.size(); ++i) {
+        for (const auto &family : std::array<std::string, 4>{ "", "\xed\xa0\x80", "bad\nname",
+                                                              std::string(2049, 'a') }) {
+            auto invalid = request;
+            invalid.appearance.genericFamilies[i] = family;
+            g_assert_false(invalid.appearance.valid(invalid.frame.width));
+            g_assert_false(decoded.decode(invalid.encode()));
+        }
+        auto changed = request.appearance;
+        changed.genericFamilies[i] = "Different family";
+        g_assert_true(changed != request.appearance);
+    }
     for (const auto spacing : { 99u, 301u, 65535u }) {
         auto invalid = request;
         invalid.appearance.lineSpacing = uint16_t(spacing);

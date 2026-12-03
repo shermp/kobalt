@@ -520,6 +520,7 @@ std::unique_ptr<WebResources> WebResources::open(const Publication &publication,
         if (encoded.isEmpty())
             continue;
         scope->members_.insert(encoded, { item.path, media, size });
+        scope->hasEmbeddedFonts_ |= declaredFontType(item.media);
         const auto properties = item.properties.split(whitespace);
         if (media.startsWith("image/")) {
             if (scope->cover_.isEmpty() && properties.contains("cover-image"))

@@ -926,6 +926,185 @@ private slots:
         }
     }
 
+    void webKitGenericFonts_data()
+    {
+        QTest::addColumn<bool>("embedded");
+        QTest::newRow("installed") << false;
+        QTest::newRow("embedded") << true;
+    }
+
+    // Global generic families reflow independently of publisher and reading
+    // fonts, persist without a turn, and survive reopening and preview rollback.
+    void webKitGenericFonts()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        QFETCH(bool, embedded);
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] = QJsonObject{ { "font_face", "" } };
+        for (const auto *key : appearance::fallbackFontKeys)
+            preferences[key] = "";
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        QByteArray head = "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                          "#serif{font-family:serif}#sans{font-family:sans-serif}"
+                          "#named{font-family:'Noto Serif'}";
+        if (embedded) {
+            QString fontPath;
+            for (const auto &file : testFonts.fallbackFiles)
+                if (QFileInfo(file).fileName() == "IBMPlexMono-Regular.ttf")
+                    fontPath = file;
+            QFile font(fontPath);
+            QVERIFY(font.open(QIODevice::ReadOnly));
+            files["font.ttf"] = font.readAll();
+            files["book.opf"].replace("</manifest>",
+                                      "<item id='font' href='font.ttf' "
+                                      "media-type='font/ttf'/></manifest>");
+            head += "@font-face{font-family:EmbeddedProbe;src:url(font.ttf)}"
+                    "#embedded{font-family:EmbeddedProbe}";
+        }
+        head += "</style>";
+        const QByteArray body =
+                "</head><body><p id='serif'>Ordinary serif text.</p>"
+                "<p id='sans'>Ordinary sans-serif text.</p>"
+                "<pre><code>Code <span>keeps the chosen monospace family.</span></code></pre>"
+                "<p id='named'>Named publisher text.</p>"
+                + QByteArray(embedded ? "<p id='embedded'>Embedded publisher text.</p>" : "")
+                + QByteArray("<p>Flowing prose to paginate.</p>").repeated(100) + "</body></html>";
+        files["one.xhtml"] = head + body;
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "generic.epub", files));
+        files["one.xhtml"] = head
+                + "<style>body,#serif{font-family:'IBM Plex Sans'}"
+                  "#sans{font-family:'IBM Plex Mono'}pre,code{font-family:'Noto Serif'}</style>"
+                + body;
+        QVERIFY(test::writeBook(books.path(), "reference.epub", files));
+        files["one.xhtml"] = head
+                + "<style>body,p,#serif,#sans,#named,#embedded{font-family:'IBM Plex Sans'}"
+                  "pre,code{font-family:'Noto Serif'}</style>"
+                + body;
+        QVERIFY(test::writeBook(books.path(), "selected-reference.epub", files));
+        const auto path = books.filePath("generic.epub");
+        const auto identity = QUrl::fromLocalFile(path).toString();
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        host.window()->show();
+        auto *session = host.session();
+        QCOMPARE(session->state().value("wpe_embedded_fonts").toBool(), embedded);
+        const auto original = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        QVERIFY(session->goToChapter(1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "two.xhtml");
+        QVERIFY(session->goToChapter(0));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "one.xhtml");
+        const auto knownPages = session->bookPages();
+        QVERIFY(knownPages > session->pages());
+        const QString unchangedSerif = embedded ? "Noto Serif" : "Libron";
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "serif_font_face", unchangedSerif } }));
+        QTRY_VERIFY(!session->busy()
+                    && session->state().value("serif_font_face").toString() == unchangedSerif);
+        QCOMPARE(session->image(), original);
+        QCOMPARE(session->bookPages(), knownPages);
+        const QJsonObject custom{ { "serif_font_face", "IBM Plex Sans" },
+                                  { "sans_font_face", "IBM Plex Mono" },
+                                  { "monospace_font_face", "Noto Serif" } };
+        session->editAppearance(appearance::Patch(custom));
+        QTRY_VERIFY(!session->busy()
+                    && session->state().value("serif_font_face").toString() == "IBM Plex Sans");
+        QVERIFY(session->sourceLocation() == anchor);
+        QCOMPARE(session->bookPages(), 0);
+        const auto publisher = session->image().copy();
+        QVERIFY(publisher != original);
+        QTRY_COMPARE(
+                storage::readPreferences(paths.preferences()).object.value("monospace_font_face"),
+                QJsonValue("Noto Serif"));
+        auto record = storage::readBookState(paths, identity).object;
+        for (const auto *key : appearance::fallbackFontKeys) {
+            QVERIFY(!record.contains(key));
+            QVERIFY(!storage::readPreferences(paths.preferences())
+                             .object.value(appearance::lastTextLayoutKey)
+                             .toObject()
+                             .contains(key));
+        }
+        bool previewed = false;
+        session->previewAdjacentPage(1, { 320, 240 }, {}, [&](QImage image, bool) {
+            QVERIFY(!image.isNull());
+            previewed = true;
+        });
+        QTRY_VERIFY(previewed);
+        QCOMPARE(session->image(), publisher);
+        QVERIFY(session->sourceLocation() == anchor);
+        QJsonObject reset;
+        for (const auto *key : appearance::fallbackFontKeys)
+            reset[key] = "";
+        session->editAppearance(appearance::Patch(reset));
+        QTRY_VERIFY(!session->busy()
+                    && session->state().value("serif_font_face").toString().isEmpty());
+        QCOMPARE(session->image(), original);
+        session->editAppearance(appearance::Patch(custom));
+        QTRY_VERIFY(!session->busy()
+                    && session->state().value("serif_font_face").toString() == "IBM Plex Sans");
+        QCOMPARE(session->image(), publisher);
+        session->editAppearance(appearance::Patch(QJsonObject{ { "font_face", "IBM Plex Sans" } }));
+        QTRY_VERIFY(!session->busy() && session->fontFace() == "IBM Plex Sans");
+        const auto selected = session->image().copy();
+        session->editAppearance(appearance::Patch(QJsonObject{ { "font_face", "" } }));
+        QTRY_VERIFY(!session->busy() && session->fontFace().isEmpty());
+        QCOMPARE(session->image(), publisher);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        record = storage::readBookState(paths, identity).object;
+        record["serif_font_face"] = "Old book fallback";
+        QVERIFY(storage::writeBookState(paths, identity, record));
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->image(), publisher);
+        QCOMPARE(host.session()->state().value("serif_font_face"), custom.value("serif_font_face"));
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QCOMPARE(storage::readBookState(paths, identity).object.value("serif_font_face"),
+                 QJsonValue("Old book fallback"));
+        preferences = storage::readPreferences(paths.preferences()).object;
+        for (const auto *key : appearance::fallbackFontKeys)
+            preferences[key] = "";
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        host.open(books.filePath("reference.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
+        QCOMPARE(host.session()->image(), publisher);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        host.open(books.filePath("selected-reference.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 4, 10000);
+        QCOMPARE(host.session()->image(), selected);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["serif_font_face"] = "Unavailable saved fallback";
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 5, 10000);
+        session = host.session();
+        QCOMPARE(session->state().value("serif_font_face"),
+                 QJsonValue("Unavailable saved fallback"));
+        const auto fallback = session->image().copy();
+        const auto revision = session->layoutRevision();
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "sans_font_face", "Unavailable new fallback" } }));
+        QCOMPARE(session->layoutRevision(), revision);
+        session->editAppearance(appearance::Patch(QJsonObject{ { "serif_font_face", "Libron" } }));
+        QTRY_VERIFY(!session->busy()
+                    && session->state().value("serif_font_face").toString() == "Libron");
+        QCOMPARE(session->image(), fallback);
+        QTRY_COMPARE(storage::readPreferences(paths.preferences()).object.value("serif_font_face"),
+                     QJsonValue("Libron"));
+    }
+
     // Family reflow preserves source, publisher restoration and protected text;
     // confirmed choices save without a turn and feed last-used new-book defaults.
     void webKitFontFamily()

@@ -566,6 +566,9 @@ void ReadingBook::rememberAppearance()
         for (const auto *key : { "two_columns_landscape", "column_spacing_percent" })
             if (state.contains(key))
                 appearance[key] = state.value(key);
+        for (const auto *key : appearance::fallbackFontKeys)
+            if (state.contains(key))
+                appearance[key] = state.value(key);
     } else {
         appearance::rememberTextLayout(appearance, state);
     }

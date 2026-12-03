@@ -33,19 +33,23 @@ WebKit keeps one WebView, follows the shared reader's display refresh and damage
 Confirmed font family, size and line spacing save per book without a page turn. Text size
 uses the shared density-aware 6–48 pt range, and line spacing uses 100–300%.
 Both reflow around the current source location.
-The host and renderer require wire version 5 together; older renderer installations
+The host and renderer require wire version 6 together; older renderer installations
 are rejected cleanly. Additional typography and shared editing controls are still
 being integrated.
 
 WebKit resolves publisher font declarations against Kobalt's shared reading and
 fallback font files, including decoded firmware and eligible sideloaded fonts.
-Its native generic defaults are Noto Serif, IBM Plex Sans and IBM Plex Mono.
+The shared serif, sans-serif and monospace preferences resolve through native
+WebKit settings. Bundled defaults apply to publications without admitted embedded
+fonts; an unset serif or sans-serif override retains native publisher defaults
+when embedded fonts are present. Explicit named and embedded faces keep precedence.
 The per-opening Fontconfig view is prepared and released on the worker; font bytes
 remain under existing asset ownership. A selected family overrides ordinary text;
 Publisher Fonts removes that override. Headings, code, MathML and SVG retain
 protected styling. Unavailable saved choices keep their names while displaying a
-fallback. Generic fallback overrides, variable axes and shared editing controls
-are still being integrated.
+fallback. Generic choices save globally and remain separate from per-book text
+and last-used typography. Variable axes and shared editing controls are still
+being integrated.
 
 | Upstream behavior | WebKit integration |
 | --- | --- |

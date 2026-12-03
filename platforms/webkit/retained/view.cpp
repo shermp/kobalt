@@ -803,8 +803,19 @@ void View::installAppearance(const Appearance &settings)
 {
     if (appearance && settings.fontPixels == installedAppearance.fontPixels
         && settings.lineSpacing == installedAppearance.lineSpacing
-        && settings.fontFamily == installedAppearance.fontFamily)
+        && settings.fontFamily == installedAppearance.fontFamily
+        && settings.genericFamilies == installedAppearance.genericFamilies)
         return;
+    auto *preferences = webkit_web_view_get_settings(view);
+    if (!appearance || settings.genericFamilies[0] != installedAppearance.genericFamilies[0]) {
+        webkit_settings_set_default_font_family(preferences, settings.genericFamilies[0].c_str());
+        webkit_settings_set_serif_font_family(preferences, settings.genericFamilies[0].c_str());
+    }
+    if (!appearance || settings.genericFamilies[1] != installedAppearance.genericFamilies[1])
+        webkit_settings_set_sans_serif_font_family(preferences,
+                                                   settings.genericFamilies[1].c_str());
+    if (!appearance || settings.genericFamilies[2] != installedAppearance.genericFamilies[2])
+        webkit_settings_set_monospace_font_family(preferences, settings.genericFamilies[2].c_str());
     auto *content = webkit_web_view_get_user_content_manager(view);
     if (appearance) {
         webkit_user_content_manager_remove_style_sheet(content, appearance);

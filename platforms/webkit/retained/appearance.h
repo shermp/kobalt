@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <array>
 #include <string>
 
 namespace retained {
@@ -13,6 +14,9 @@ struct Appearance
     uint16_t lineSpacing = 0;
     // Empty selects publisher fonts. Nonempty names are bounded UTF-8 strings.
     std::string fontFamily = {};
+    // Concrete native defaults for standalone callers; the host resolves its
+    // shared generic-family preferences against the publication and catalog.
+    std::array<std::string, 3> genericFamilies{ "Noto Serif", "IBM Plex Sans", "IBM Plex Mono" };
 
     static bool validFontFamily(const std::string &name)
     {
@@ -59,6 +63,9 @@ struct Appearance
 
     bool valid(uint32_t width) const
     {
+        for (const auto &family : genericFamilies)
+            if (family.empty() || !validFontFamily(family))
+                return false;
         // The host applies the shared physical size range at its screen density.
         return fontPixels >= 1 && fontPixels <= 1024 && columns >= 1 && columns <= 2 && gap <= 3072
                 && (columns == 2 || gap == 0) && gap < width && width - gap >= columns
@@ -69,7 +76,8 @@ struct Appearance
     bool operator==(const Appearance &other) const
     {
         return fontPixels == other.fontPixels && columns == other.columns && gap == other.gap
-                && lineSpacing == other.lineSpacing && fontFamily == other.fontFamily;
+                && lineSpacing == other.lineSpacing && fontFamily == other.fontFamily
+                && genericFamilies == other.genericFamilies;
     }
 
     bool operator!=(const Appearance &other) const { return !(*this == other); }

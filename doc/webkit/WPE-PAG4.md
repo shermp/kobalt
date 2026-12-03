@@ -573,7 +573,7 @@ Noto Serif, IBM Plex Sans and IBM Plex Mono as generic defaults, so unresolved
 desktop defaults do not choose an arbitrary newly available face. Publisher font
 declarations retain precedence. The XML uses native
 [Fontconfig configuration](https://fontconfig.pages.freedesktop.org/fontconfig/fontconfig-user.html).
-Configurable generic fallbacks and variable axes remain F2 work.
+Variable axes remain F2 work.
 
 The real-reader font regression compares a catalog face with the same embedded
 font and compares each generic default with its named face. It also checks cleanup
@@ -600,9 +600,10 @@ roots inheriting the body override while allowing their author declarations to
 take precedence. Removing the family restores publisher styling. Font names are
 quoted and escaped as CSS strings, not interpolated as declarations.
 
-The book request header is 70 bytes and wire version 5 carries the UTF-8 family
-name. The 2048-byte name ceiling accommodates the existing 512-character setting;
-the packet ceiling is 8192 bytes so the largest URI, source anchor and family fit
+The book request header is 76 bytes and wire version 6 carries the UTF-8 reading
+and generic-family names. The 2048-byte name ceiling accommodates the existing
+512-character setting; the packet ceiling is 16384 bytes so the largest URI,
+source anchor and all family names fit
 together. Resource chunks remain 4000 bytes. Malformed UTF-8, control characters,
 oversized names and older peers are rejected. Host and renderer must be updated
 together. Confirmed appearance identity includes the resolved family, so real
@@ -626,6 +627,38 @@ return output or an exit status before the timeout. The login-shell preflight
 confirms FW4 4.38.23852 and the unchanged original plugin and launcher checksums.
 No candidate was deployed. Connection diagnostics and the preflight output are
 kept with the family evidence; no password is stored there.
+
+### Global generic-family fallbacks
+
+The shared `serif_font_face`, `sans_font_face` and `monospace_font_face` choices now
+travel through opening, reflow, confirmed frames, global saving and reopening.
+They use native WebKit default, serif, sans-serif and monospace settings, updated
+only when the resolved names change. The complete appearance snapshot also carries
+them through preview rollback, layout reuse and count-cache identity.
+
+Without an override, publications without admitted embedded fonts use the shared
+bundled defaults: Libron, Legible Next (IBM Plex Sans when unavailable) and IBM Plex
+Mono. An admitted embedded font retains native publisher serif and sans-serif
+defaults across the publication until the user supplies an override. Named and
+embedded publisher faces retain precedence. Code uses the chosen monospace family
+under an explicit reading font as well.
+
+These choices remain global, outside book typography and last-used text. Existing
+stale book fields stay intact and cannot override global preferences. An unavailable
+saved name resolves to a bundled fallback while retaining the original input;
+explicit unavailable selections are rejected. No SDK or saved-data format change
+is required. The publication flag is derived from admitted manifest resources,
+without eagerly loading fonts. It is not a count of usable embedded families.
+
+Installed- and embedded-font reader cases pass with native pagination, the
+body-column control and ASan/UBSan. Publisher-styled references verify all three
+generic choices and code under a reading override. The checks cover restoration,
+global persistence, stale book fields, unavailable saved names, preview rollback
+and count identity. Existing reader cases, quick native tests, Qt5 syntax, source
+guards, retained native/control/sanitized and FW4 ARM fixtures, maximum-payload
+transport, rejection/recovery and frame-pool checks pass. SDK libraries remain
+uninstrumented. Evidence is in `build/pag4/f2/generic-fonts/`. Physical acceptance
+and shared GUI editing remain pending.
 
 ## Limits and next milestone
 
