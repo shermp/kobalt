@@ -12,9 +12,10 @@ continuing and committing validated milestones without further approval stops.
 The production retained renderer now defaults to native page semantics.
 Blaze remains the default engine.
 
-Native pagination, viewport margins, spreads, engine selection and the initial
-appearance paths are integrated. F2 backend typography is implemented; shared GUI editing
-and everyday-reader acceptance remain unfinished. Repeated physical validation
+Native pagination, viewport margins, spreads, engine selection and supported
+F2 through F4 appearance and reader controls are integrated. F5 source progress,
+percentage navigation and publisher navigation are implemented; publisher labels,
+main-text boundaries and the remaining navigation work are in progress. Repeated physical validation
 precedes removing the body-column production implementation. No device deployment
 or profile mutation is needed for PAG4.0.
 
@@ -1110,10 +1111,10 @@ the same XML, nesting and entry limits as Chapters. Only valid, query-free
 targets within admitted spine members are retained. Each list is independent,
 so a malformed optional tail does not discard a completed table of contents.
 
-This supplies navigation destinations, not the current printed-page label or
-main-text boundaries. Those still require native source-marker resolution.
-No renderer protocol, SDK, layout algorithm or saved-data format changes are
-needed for these metadata-driven controls.
+Navigation destinations use admitted metadata directly. Current printed labels
+also use the native source-marker query described below; main-text boundaries
+remain separate work. No SDK, layout algorithm or saved-data format changes are
+needed for these controls.
 
 Bounded parser regressions and the full native reader session pass under
 ASan/UBSan. Quick native tests, Qt 5.2 syntax and source guards pass. Headless
@@ -1138,8 +1139,9 @@ Wire version 13 adds these queries and their validated replies. Batches are
 limited to 16 IDs of at most 512 UTF-8 bytes each, with bounded source paths and
 extents. Host replies belong to the displayed revision; foreground reflow
 discards a superseded query. This is the source-resolution foundation for
-current publisher labels and main-text boundaries; those consumers remain
-separate work. Saved source locations, SDK inputs and pagination are unchanged.
+current publisher labels and main-text boundaries. The current-label consumer is
+described below; main-text boundaries remain separate work. Saved source
+locations, SDK inputs and pagination are unchanged.
 
 Focused host checks pass with native, control, packaged ARM and ASan/UBSan
 renderers. They cover hidden and Unicode markers, missing and outside-body IDs,
@@ -1148,10 +1150,40 @@ Wire bounds and Unicode location checks also pass under sanitizers. The fresh
 ARM package and logs are in `build/pag4/f5/source-markers/`. The existing
 compositor probe was left intact rather than reviving its older API assumptions.
 
+### F5 — current publisher labels
+
+The existing publisher-numbering preference now applies to WebKit and appears
+in its shared System settings. Turning it on or off updates numbering without
+rendering the page. Opening indexes page-list metadata on the worker. The host
+resolves current-document markers in bounded asynchronous batches and caches
+their extents for recently viewed spine documents. Labels follow resolved DOM
+source order, even when the metadata entries are shuffled; missing markers do
+not become guessed positions. The cache belongs to the admitted source lifetime
+and survives appearance reflow without a disk format or SDK change.
+
+The reading menu, header/footer and newly captured return passages use the
+current label when available. A new frame clears the old label before resolving
+its replacement; callbacks check the source lease, revision, request and current
+preference. Pending foreground turns take priority. Current labels do not wait
+for whole-book pagination and do not promote estimated counts. Unresolved labels
+use the shared screen-number fallback. Continuing a label from an earlier spine
+document and resolving arbitrary historical positions remain outstanding.
+
+Current-label and setting interactions pass across the declared screen/theme
+variants, with control and packaged ARM checks on phone and six-inch layouts.
+Focused real-session checks pass normally, under ASan/UBSan and with control and
+packaged ARM renderers, including toggling without rendering, reflow and shutdown.
+The full standalone session contract also passes normally and under sanitizers.
+Quick native tests, Qt 5.2 syntax, source guards and formatting pass. Direct System
+screen comparisons retain the original typography, alignment, spacing and
+dividers. Review round 10 keeps the earlier contexts and correct System page
+identities; evidence is in `build/pag4/f5/current-labels/`. User review and physical
+Forma acceptance remain pending.
+
 ## Limits and next milestone
 
-These results establish backend integration readiness, not completion of the shared
-appearance and everyday-reader features.
+These results integrate the supported appearance and reader controls. The remaining
+navigation features and everyday-reader acceptance are unfinished.
 The matching frames do not resolve PAG3's nested-source, table, orphan,
 `vertical-lr` or authoritative-count limitations. Full firmware UI, physical
 performance and panel-refresh acceptance cohorts remain pending.

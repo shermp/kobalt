@@ -821,7 +821,7 @@ private:
 
     bool publisherPagesEnabled() const
     {
-        return !session->usesWebKit() && preferences.value("publisher_page_numbers").toBool();
+        return preferences.value("publisher_page_numbers").toBool();
     }
 
     QString currentPrintedPage() const

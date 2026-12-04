@@ -734,6 +734,8 @@ private:
                     std::function<void(OpeningResult)>, OpeningProgress);
     void closeWebKit();
     void dispatchWebKit();
+    void refreshWebKitPrintedPage();
+    quint64 webKitPrintedRequest_ = 0;
     void dispatchWebKitPreview();
     bool setWebKitFontPixels(int pixels);
     void scaleWebKitPreview(QImage, webkit::Viewport, QSize, quint64 request, quint64 job,

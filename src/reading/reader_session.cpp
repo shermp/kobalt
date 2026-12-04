@@ -1244,6 +1244,10 @@ void ReaderSession::completeOpening(OpeningOutput output, const QString &identit
                 guard->identity_ = identity;
                 finished(outcome);
                 if (guard) {
+#ifdef KOBALT_WITH_WEBKIT
+                    if (guard->usesWebKit())
+                        guard->refreshWebKitPrintedPage();
+#endif
                     guard->startPendingSearch();
                     // Let the opening callback queue presentation before idle rendering.
                     guard->resumeIdleWork(1, job);
@@ -1422,6 +1426,8 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     frame.sourceLocation = page.anchor;
     frame.links = page.links;
     frame.pageStart = sourcePositionToken(page.anchor, fingerprint);
+    frame.printedPage.clear();
+    frame.printedPosition.clear();
     frame.state["position"] = frame.pageStart;
     frame.markup = {};
     frame.renderId = job;
@@ -1529,6 +1535,29 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
         progress(OpeningStage::Ready, 0);
 }
 
+void ReaderSession::refreshWebKitPrintedPage()
+{
+    if (!usePublisherPageNumbers || !webKitClient_ || !lease_ || lease_->revoked() || busy()
+        || pendingTurn || frame.image.isNull())
+        return;
+    const auto job = revision;
+    const auto lease = lease_;
+    const auto request = ++webKitPrintedRequest_;
+    QPointer<ReaderSession> guard(this);
+    webKitClient_->printedPage([guard, job, lease, request](QString label) {
+        if (!guard || guard->revision != job || guard->lease_ != lease || lease->revoked()
+            || guard->webKitPrintedRequest_ != request || !guard->usePublisherPageNumbers
+            || guard->busy() || guard->frame.printedPage == label)
+            return;
+        guard->frame.printedPage = label;
+        guard->frame.printedPosition = label;
+        if (guard->printedLabelsChanged)
+            guard->printedLabelsChanged();
+        if (guard && guard->updated)
+            guard->updated();
+    });
+}
+
 void ReaderSession::closeWebKit()
 {
     if (auto *client = std::exchange(webKitClient_, nullptr)) {
@@ -1621,6 +1650,8 @@ void ReaderSession::dispatchWebKit()
                     guard->turnBoundary(delta);
                 if (guard && guard->updated)
                     guard->updated();
+                if (guard && guard->revision == job)
+                    guard->refreshWebKitPrintedPage();
                 if (guard && !guard->busy() && guard->revision == job)
                     guard->startPendingSearch();
                 if (!guard || !guard->pendingTurn || guard->revision != job)
@@ -1934,10 +1965,21 @@ void ReaderSession::showFullDocument(quint64 job)
 
 void ReaderSession::setPublisherPageNumbers(bool enabled)
 {
-    enabled = enabled && !usesWebKit();
     if (usePublisherPageNumbers == enabled)
         return;
     usePublisherPageNumbers = enabled;
+#ifdef KOBALT_WITH_WEBKIT
+    if (usesWebKit()) {
+        ++webKitPrintedRequest_;
+        if (enabled)
+            refreshWebKitPrintedPage();
+        else {
+            frame.printedPage.clear();
+            frame.printedPosition.clear();
+        }
+        return;
+    }
+#endif
     if (enabled && layoutReady_ && !frame.image.isNull() && !frame.printedPages.isEmpty())
         request();
 }

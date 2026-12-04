@@ -647,9 +647,8 @@ void Reader::showSettingsPage(SettingsPage section)
     auto *panel = static_cast<SettingsPanel *>(general);
     if (session->usesWebKit()) {
         for (auto *widget : std::initializer_list<QWidget *>{
-                     panel->publisherPageOption, panel->bionicOption, panel->inpageFootnotesOption,
-                     panel->trackingButton, panel->hangingPunctuationButton,
-                     panel->verticalSpacingButton })
+                     panel->bionicOption, panel->inpageFootnotesOption, panel->trackingButton,
+                     panel->hangingPunctuationButton, panel->verticalSpacingButton })
             if (widget)
                 widget->hide();
         for (const auto *name : { "settingsStylingVerticalSpacingHeading" })
@@ -1245,10 +1244,10 @@ void Reader::applySettings()
                 next.remove(key);
         };
         for (const auto *key :
-             { "publisher_page_numbers", "bold_reading", "bionic_reading", "weight_steps",
-               "inpage_footnotes", "vertical_justification", "vertical_spacing_scope",
-               "justification_tracking", "hanging_punctuation", "chapter_starts_spread",
-               "book_beautifier", "avoid_wasteful_styling" })
+             { "bold_reading", "bionic_reading", "weight_steps", "inpage_footnotes",
+               "vertical_justification", "vertical_spacing_scope", "justification_tracking",
+               "hanging_punctuation", "chapter_starts_spread", "book_beautifier",
+               "avoid_wasteful_styling" })
             preserve(key);
         for (const auto *key : appearance::beautifierKeys)
             preserve(key);
@@ -1285,8 +1284,8 @@ void Reader::finishSettingsWrite(const QJsonObject &next, bool saved)
     }
     if (zenMode() != next.value("zen_mode").toBool(false))
         flashAfterZenSwitch = true;
-    const bool pageLabelsChanged = !session->usesWebKit()
-            && publisherPagesEnabled() != next.value("publisher_page_numbers").toBool();
+    const bool pageLabelsChanged =
+            publisherPagesEnabled() != next.value("publisher_page_numbers").toBool();
     preferences = next;
     session->setPublisherPageNumbers(publisherPagesEnabled());
     if (pageLabelsChanged) {

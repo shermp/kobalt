@@ -6,7 +6,7 @@ In Chapters, tap the three dots beside Close for publisher navigation.
   - Go is available when the publisher supplied the number. Other page labels lists entries such as Roman numerals. If the book has only those labels, the list opens directly. These labels stay the same when the text size changes.
   - View book landmarks opens named sections such as the bibliography. If the book has no printed page numbers, Go to printed page is dimmed with an explanation. View book landmarks appears only when the book supplies landmarks.
   - From either list, the same menu can take you back to Chapters.
-  - WebKit uses the EPUB navigation document's page list and landmarks, or an NCX page list. Targets must belong to the admitted spine. These jumps are available independently of the current printed-page label in the header/footer, which WebKit does not yet supply.
+  - WebKit uses the EPUB navigation document's page list and landmarks, or an NCX page list. Targets must belong to the admitted spine. With publisher numbering enabled, it resolves the current printed label from markers in the displayed spine document without counting the whole book. Unresolved labels use the existing screen-number fallback. Labels continuing from earlier spine documents and arbitrary historical positions are not yet resolved.
 
 - An illustrated EPUB 3 chapter entry shows the publisher’s alternative text.
   - If the label contains only an image, tap the circled image icon before the page number to view the artwork without leaving your reading position.

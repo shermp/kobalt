@@ -21779,10 +21779,13 @@ private slots:
         const auto previousBook = captureBook;
         captureBook = { { "title", "Native publisher navigation fixture" } };
         const auto restoreBook = qScopeGuard([previousBook] { captureBook = previousBook; });
-        Fixture fixture(dark);
+        Fixture fixture(dark, false, false, true, false, false, [](ReaderHostServices &services) {
+            services.development.detailedStateReports = true;
+        });
         QVERIFY(fixture.prepared);
         auto preferences = storage::readJson(fixture.paths.preferences());
         preferences["rendering_engine"] = "webkit";
+        preferences["publisher_page_numbers"] = true;
         preferences["default_menu_view"] = "none";
         QVERIFY(storage::writeJson(fixture.paths.preferences(), preferences));
         auto files = test::lookupBook();
@@ -21807,8 +21810,9 @@ private slots:
                 "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1 id='p12'>Printed page 12</h1>"
                 + QByteArray("<p>Story text between the publisher's page markers.</p>")
                           .repeated(150)
-                + "<h1 id='p13' style='break-before:page'>Printed page 13</h1>"
-                  "<p>References after the story.</p></body></html>";
+                + "<div style='-webkit-column-break-before:always'>"
+                  "<h1 id='p13' style='break-before:page'>Printed page 13</h1>"
+                  "<p>References after the story.</p></div></body></html>";
         QVERIFY(test::writeBook(fixture.directory.path(), "publisher-navigation.epub", files));
         selectPreview(fixture, preset);
         QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
@@ -21819,6 +21823,7 @@ private slots:
         const auto opening = page->image.copy();
         const auto name = screenshotVariant(preset, dark);
         const auto inspect = [&] { return fixture.window.readerWindow()->inspect(); };
+        QTRY_COMPARE(inspect().value("main_page_label").toString(), QString("iv"));
         const auto openContents = [&] {
             if (!fixture.visible("navigationChapters") && !fixture.press("readingPage"))
                 return false;
@@ -21840,6 +21845,7 @@ private slots:
         QVERIFY(fixture.press("printedPageGo"));
         QTRY_VERIFY(!inspect().value("busy").toBool()
                     && inspect().value("chapter_title").toString() == "Story");
+        QTRY_COMPARE(inspect().value("main_page_label").toString(), QString("12"));
         const auto story = page->image.copy();
         QVERIFY(story != opening);
         QVERIFY(openContents());
@@ -21855,6 +21861,7 @@ private slots:
         QTRY_VERIFY(!inspect().value("busy").toBool()
                     && inspect().value("chapter_title").toString() == "Opening");
         QCOMPARE(page->image, opening);
+        QTRY_COMPARE(inspect().value("main_page_label").toString(), QString("iv"));
         QVERIFY(openContents());
         QVERIFY(fixture.press("contentsMore"));
         QVERIFY(fixture.press("contentsShowLandmarks"));
@@ -21864,6 +21871,36 @@ private slots:
         QTRY_VERIFY(!inspect().value("busy").toBool()
                     && inspect().value("chapter_title").toString() == "Story");
         QCOMPARE(page->image, story);
+        QTRY_COMPARE(inspect().value("main_page_label").toString(), QString("12"));
+        QVERIFY(openContents());
+        QVERIFY(fixture.press("contentsMore"));
+        QVERIFY(fixture.press("contentsShowLandmarks"));
+        QVERIFY(fixture.press("landmark1"));
+        QTRY_COMPARE(inspect().value("main_page_label").toString(), QString("13"));
+        QVERIFY(page->image != story);
+        const auto reference = page->image.copy();
+        for (const bool enabled : { false, true }) {
+            if (!fixture.visible("readingMenuSettings"))
+                QVERIFY(fixture.press("readingPage"));
+            QVERIFY(fixture.press("readingMenuSettings"));
+            QVERIFY(fixture.press("settingsSystem"));
+            QVERIFY(revealSettingsOption(fixture, "settingsPublisherPageNumbers"));
+            if (!enabled) {
+                rewindPager(fixture, "settingsOptionsPrevious");
+                capturePages(fixture, name + "-settings-system", "settingsOptions");
+                QVERIFY(revealSettingsOption(fixture, "settingsPublisherPageNumbers"));
+            }
+            QVERIFY(fixture.press("settingsPublisherPageNumbers"));
+            QVERIFY(fixture.press("settingsClose"));
+            QTRY_VERIFY(!fixture.visible("settingsPanel"));
+            QTRY_COMPARE(storage::readJson(fixture.paths.preferences())
+                                 .value("publisher_page_numbers")
+                                 .toBool(),
+                         enabled);
+            if (enabled)
+                QTRY_COMPARE(inspect().value("main_page_label").toString(), QString("13"));
+            QCOMPARE(page->image, reference);
+        }
         fixture.window.readerWindow()->close();
         QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
     }

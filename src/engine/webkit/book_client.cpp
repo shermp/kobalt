@@ -309,6 +309,70 @@ void BookClient::rangeGeometry(const QString &start, const QString &end,
                [finished](QueryReply reply) { finished(std::move(reply.range)); });
 }
 
+void BookClient::printedPage(std::function<void(QString)> finished)
+{
+    const auto href = displayed_.anchor.href;
+    if (!displayed_.source.valid() || !source_.printedPages.contains(href)) {
+        finished({});
+        return;
+    }
+    auto document = printedDocuments_.value(href);
+    if (!document) {
+        document = std::make_shared<PrintedDocument>();
+        document->targets = source_.printedPages.value(href);
+        if (document->targets.size() > 10000) {
+            finished({});
+            return;
+        }
+        document->extents.resize(document->targets.size());
+        printedDocuments_.insert(href, document);
+    }
+    printedDocumentOrder_.removeAll(href);
+    printedDocumentOrder_.append(href);
+    while (printedDocumentOrder_.size() > 8)
+        printedDocuments_.remove(printedDocumentOrder_.takeFirst());
+    resolvePrintedPage(std::move(document), displayed_.revision, std::move(finished));
+}
+
+void BookClient::resolvePrintedPage(std::shared_ptr<PrintedDocument> document,
+                                    spike::Revision revision, std::function<void(QString)> finished)
+{
+    if (complete_ || closing_ || failed_ || !(revision == displayed_.revision)) {
+        finished({});
+        return;
+    }
+    if (document->next >= document->targets.size()) {
+        const auto current = displayed_.source;
+        QString label;
+        uint32_t before = 0;
+        for (int i = 0; i < document->targets.size(); ++i) {
+            const auto extent = document->extents[i];
+            if (extent.valid() && extent.total == current.total && extent.before <= current.before
+                && (label.isEmpty() || extent.before >= before)) {
+                before = extent.before;
+                label = document->targets[i].label;
+            }
+        }
+        finished(label);
+        return;
+    }
+    const int first = document->next;
+    const int count = qMin(int(spike::maxSourceMarkers), int(document->targets.size()) - first);
+    QStringList fragments;
+    for (int i = 0; i < count; ++i)
+        fragments.append(document->targets[first + i].fragment);
+    sourceMarkers(fragments, [this, document, revision, finished, first, count](auto markers) {
+        if (markers.size() != count || complete_ || !(revision == displayed_.revision)) {
+            finished({});
+            return;
+        }
+        for (int i = 0; i < count; ++i)
+            document->extents[first + i] = markers[i].source;
+        document->next = qMax(document->next, first + count);
+        resolvePrintedPage(document, revision, finished);
+    });
+}
+
 void BookClient::sourceMarkers(const QStringList &fragments,
                                std::function<void(QVector<SourceMarker>)> finished)
 {
@@ -791,6 +855,7 @@ bool BookClient::handle(const spike::Message &message)
     page.pages.sourceProgress = packet.source.valid()
             ? source_.progress.progress(index_, packet.source.fraction(), hideNonlinear_)
             : Query<double>::unsupported(QStringLiteral("Source progress is unavailable"));
+    page.source = packet.source;
     page.before = nextSpineIndex(index_, -1, hideNonlinear_) >= 0;
     page.after = nextSpineIndex(index_, 1, hideNonlinear_) < source_.spine.size();
     page.anchor.href = source_.spine.value(index_);

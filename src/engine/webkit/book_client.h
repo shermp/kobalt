@@ -28,6 +28,11 @@ class FontConfig;
 
 struct Source
 {
+    struct PrintedPage
+    {
+        QString fragment, label;
+    };
+
     std::shared_ptr<WebResources> resources;
     std::shared_ptr<SourceLease> lease;
     QStringList spine;
@@ -37,6 +42,7 @@ struct Source
     QVector<bool> linearSpine;
     QByteArray userStyleSheet;
     SpineProgress progress;
+    QHash<QString, QVector<PrintedPage>> printedPages;
 };
 
 struct Page
@@ -56,6 +62,7 @@ struct Page
     bool before = false, after = false, boundary = false;
     bool hideNonlinear = false;
     QString error;
+    retained::SourceExtent source;
 };
 
 struct SourceMarker
@@ -105,6 +112,9 @@ public:
     // Resolves only the displayed spine document. Empty fragments name its body;
     // missing IDs remain unavailable in their corresponding result slot.
     void sourceMarkers(const QStringList &fragments, std::function<void(QVector<SourceMarker>)>);
+    // The current label is independent of viewport counts. Resolving a new
+    // document yields between bounded marker batches and never navigates it.
+    void printedPage(std::function<void(QString)>);
     void searchText(const QString &, SearchCursor, SearchScope, bool first,
                     std::shared_ptr<std::atomic_bool>, std::function<void(SearchBatch)>);
     // Close detaches completions immediately. The object deletes itself after
@@ -139,6 +149,18 @@ private:
 
     void startQuery(spike::Type, std::string, std::function<void(QueryReply)>);
     void finishQuery(QueryReply = {});
+
+    struct PrintedDocument
+    {
+        QVector<Source::PrintedPage> targets;
+        QVector<retained::SourceExtent> extents;
+        int next = 0;
+    };
+
+    void resolvePrintedPage(std::shared_ptr<PrintedDocument>, spike::Revision,
+                            std::function<void(QString)>);
+    QHash<QString, std::shared_ptr<PrintedDocument>> printedDocuments_;
+    QStringList printedDocumentOrder_;
 
     std::unique_ptr<Transport> transport_;
     QString executable_;

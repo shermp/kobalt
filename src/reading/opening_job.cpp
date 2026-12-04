@@ -13,6 +13,7 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
+#include <QUrl>
 #ifdef KOBALT_WITH_WEBKIT
 #  include "engine/webkit/font_config.h"
 #endif
@@ -544,6 +545,14 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             output.frame.chapters = navigation.chapters;
             output.frame.printedPages = navigation.printedPages;
             output.frame.landmarks = navigation.landmarks;
+            for (const auto &page : navigation.printedPages) {
+                const QUrl target(page.position);
+                auto href = target.path(QUrl::FullyDecoded);
+                if (href.startsWith('/'))
+                    href.remove(0, 1);
+                source.printedPages[href].append(
+                        { target.fragment(QUrl::FullyDecoded), page.title });
+            }
             if (output.frame.chapters.isEmpty()) {
                 for (int i = 0; i < source.uris.size(); ++i)
                     output.frame.chapters.append({ QFileInfo(source.spine[i]).completeBaseName(),

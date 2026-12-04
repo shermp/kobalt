@@ -4,7 +4,9 @@
 #include "publication/local_resources.h"
 #include "publication/source_lease.h"
 #include "support/qt_compat.h"
+#include "reading/reader_session.h"
 #include "book_fixtures.h"
+#include "reader_inputs.h"
 
 #include <QGuiApplication>
 #include <QTemporaryDir>
@@ -28,6 +30,13 @@ int main(int argc, char **argv)
                 + "'>Ordinary source text 𐐀 with whitespace and punctuation.</p>";
     body += "<p id='tail'><span id='尾' style='display:none'></span>Endmarker</p></body></html>";
     files["one.xhtml"] = body;
+    files["book.opf"].replace("</manifest>",
+                              "<item id='nav' href='nav.xhtml' media-type='application/xhtml+xml' "
+                              "properties='nav'/></manifest>");
+    files["nav.xhtml"] =
+            "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'>"
+            "<body><nav epub:type='page-list'><ol><li><a href='one.xhtml#p0'>iv</a></li>"
+            "<li><a href='one.xhtml#p90'>12</a></li></ol></nav></body></html>";
     require(test::writeBook(fixture.path(), "markers.epub", files), "Could not write source EPUB");
     auto lease = std::make_shared<SourceLease>();
     webkit::Source source;
@@ -43,6 +52,13 @@ int main(int argc, char **argv)
                 source.spine = source.resources->spine();
                 for (const auto &href : source.spine)
                     source.uris.append(source.resources->url(href));
+                auto &pages = source.printedPages[source.spine.first()];
+                for (int i = 0; i < 20; ++i)
+                    pages.append({ QStringLiteral("missing%1").arg(i), "invalid" });
+                // Deliberately shuffled metadata must follow resolved DOM order.
+                pages.append(webkit::Source::PrintedPage{ "p90", "12" });
+                pages.append(webkit::Source::PrintedPage{ "p0", "iv" });
+                pages.append(webkit::Source::PrintedPage{ "tail", "13" });
                 qt::invoke(&app, [&] { admitted.quit(); }, Qt::QueuedConnection);
             },
             Qt::QueuedConnection);
@@ -80,8 +96,22 @@ int main(int argc, char **argv)
             loop.exec();
         return result;
     };
+    const auto printedPage = [&] {
+        QEventLoop loop;
+        QString label;
+        bool complete = false;
+        client->printedPage([&](QString value) {
+            label = value;
+            complete = true;
+            loop.quit();
+        });
+        if (!complete)
+            loop.exec();
+        return label;
+    };
     auto first = render(QSize(480, 640), 24);
     const auto original = first.image.copy();
+    require(printedPage() == "iv", "Current publisher label did not resolve across marker batches");
     const QStringList fragments = { "",       "p0",     "p90", "tail", QString::fromUtf8("尾"),
                                     "absent", "outside" };
     const auto before = markers(fragments);
@@ -102,6 +132,7 @@ int main(int argc, char **argv)
     require(first.image == original, "Source query changed displayed pixels");
     first.image = {};
     auto reflow = render(QSize(620, 780), 32);
+    require(printedPage() == "iv", "Current publisher label changed after reflow");
     const auto after = markers(fragments);
     require(after.size() == before.size(), "Source markers lost after reflow");
     for (int i = 0; i < before.size(); ++i)
@@ -123,6 +154,46 @@ int main(int argc, char **argv)
     client->close();
     QEventLoop drained;
     webkit::BookClient::drain([&] { drained.quit(); });
+    drained.exec();
+    auto session = std::make_unique<ReaderSession>(test::readerFonts(), test::readerPlaceholder());
+    session->setPublisherPageNumbers(true);
+    const auto path = fixture.filePath("markers.epub");
+    const auto sessionLease = std::make_shared<SourceLease>();
+    OpenRequest request{
+        path, path, QSize(480, 640), {}, {}, sessionLease, localResourceFactory(path, sessionLease)
+    };
+    request.backend = renderingEngine::Backend::WebKit;
+    request.webKitRenderer = QString::fromLocal8Bit(argv[1]);
+    QEventLoop reading;
+    const auto ready = [&] {
+        if (!session->busy() && session->currentPrintedPage() == "iv")
+            reading.quit();
+    };
+    session->updated = ready;
+    session->open(std::move(request), [&](OpeningResult result) {
+        require(result.ready(), "Publisher-label session could not open");
+        ready();
+    });
+    reading.exec();
+    const auto firstSessionImage = session->image().copy();
+    const auto firstSessionLayout = session->layoutRevision();
+    require(session->currentPrintedPosition() == "iv", "Current passage lost its publisher label");
+    session->setPublisherPageNumbers(false);
+    require(session->currentPrintedPage().isEmpty() && session->currentPrintedPosition().isEmpty()
+                    && session->image() == firstSessionImage
+                    && session->layoutRevision() == firstSessionLayout,
+            "Turning publisher labels off retained stale labels or rendered the page");
+    session->setPublisherPageNumbers(true);
+    if (session->currentPrintedPage() != "iv")
+        reading.exec();
+    require(session->image() == firstSessionImage
+                    && session->layoutRevision() == firstSessionLayout,
+            "Turning publisher labels on rendered the page");
+    session->editAppearance(appearance::Patch(qt::object({ { "font_pixels", 32 } })));
+    reading.exec();
+    require(session->currentPrintedPage() == "iv", "Session reflow lost its publisher label");
+    session.reset();
+    ReaderSession::drain([&] { drained.quit(); });
     drained.exec();
     qInfo("Native publisher source markers: bounded DOM resolution and reflow stability passed");
     QTimer::singleShot(0, &app, &QCoreApplication::quit);
