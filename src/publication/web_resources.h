@@ -17,6 +17,11 @@ class SourceLease;
 class WebResources
 {
 public:
+    struct Navigation
+    {
+        QVector<ChapterLink> chapters, printedPages, landmarks;
+    };
+
     struct Resource
     {
         QByteArray bytes;
@@ -45,6 +50,7 @@ public:
     bool hasEmbeddedFonts() const { return hasEmbeddedFonts_; }
 
     QVector<ChapterLink> chapters();
+    Navigation navigationData();
     QImage coverImage(QSize maximumSize);
     QString noteText(const QString &spineMember, const QString &fragment);
     SearchBatch searchText(const QString &query, SearchCursor, int lastItem, SearchScope,

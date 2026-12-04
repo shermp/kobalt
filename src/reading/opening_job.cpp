@@ -540,7 +540,10 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             if (output.frame.title.isEmpty())
                 output.frame.title = QFileInfo(job.path).completeBaseName();
             output.frame.author = source.resources->author();
-            output.frame.chapters = source.resources->chapters();
+            const auto navigation = source.resources->navigationData();
+            output.frame.chapters = navigation.chapters;
+            output.frame.printedPages = navigation.printedPages;
+            output.frame.landmarks = navigation.landmarks;
             if (output.frame.chapters.isEmpty()) {
                 for (int i = 0; i < source.uris.size(); ++i)
                     output.frame.chapters.append({ QFileInfo(source.spine[i]).completeBaseName(),

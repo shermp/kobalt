@@ -558,7 +558,12 @@ std::unique_ptr<WebResources> WebResources::open(const Publication &publication,
 
 QVector<ChapterLink> WebResources::chapters()
 {
-    QVector<ChapterLink> result;
+    return navigationData().chapters;
+}
+
+WebResources::Navigation WebResources::navigationData()
+{
+    Navigation result;
     const bool ncx = navigation_.isEmpty();
     const auto member = ncx ? ncx_ : navigation_;
     if (member.isEmpty() || lease_->revoked())
@@ -566,88 +571,110 @@ QVector<ChapterLink> WebResources::chapters()
     // The admitted OPF names the document. Read within the same cache and
     // bound as the package. Only resolved spine members become menu targets.
     const auto bytes = cache_->readBounded(member, packageLimit);
-    QXmlStreamReader xml(bytes);
+    const auto parse = [&](const QString &kind) -> QVector<ChapterLink> {
+        QVector<ChapterLink> items;
+        QXmlStreamReader xml(bytes);
+        const bool pages = kind == QLatin1String("page-list");
+        const auto container = ncx ? (pages ? QStringLiteral("pageList") : QStringLiteral("navMap"))
+                                   : QStringLiteral("nav");
+        const auto row = ncx ? (pages ? QStringLiteral("pageTarget") : QStringLiteral("navPoint"))
+                             : QStringLiteral("li");
 
-    struct Entry
-    {
-        QString title, link;
-    };
+        struct Entry
+        {
+            QString title, link, fallback;
+        };
 
-    QVector<Entry> entries;
-    int depth = 0, navigationDepth = -1, textDepth = -1;
-    auto append = [&](const Entry &entry, int level) {
-        QUrl href(entry.link, QUrl::StrictMode);
-        const auto fragment = href.fragment(QUrl::FullyDecoded);
-        href.setFragment(QString());
-        const auto name = entry.link.startsWith('#')
-                ? member
-                : packageMember(member, href.toString(QUrl::FullyEncoded), true);
-        if (entry.title.isEmpty() || fragment.size() > 512 || !spine_.contains(name))
-            return;
-        auto target = QUrl::fromEncoded(url(name));
-        if (!fragment.isEmpty())
-            target.setFragment(fragment, QUrl::DecodedMode);
-        result.append({ entry.title.simplified().left(1024), target.toString(QUrl::FullyEncoded),
-                        -1, level });
-    };
-    while (!xml.atEnd() && result.size() < maximumChapterEntries && !lease_->revoked()) {
-        xml.readNext();
-        if (!cleanXml(xml)
-            && !(xml.tokenType() == QXmlStreamReader::DTD
-                 && xml.text().toString().trimmed() == QStringLiteral("<!DOCTYPE html>")))
-            return {};
-        const auto tag = xml.name();
-        const auto attributes = xml.attributes();
-        if (xml.isStartElement()) {
-            if (++depth > 128)
+        QVector<Entry> entries;
+        int depth = 0, navigationDepth = -1, textDepth = -1;
+        auto append = [&](const Entry &entry, int level) {
+            QUrl href(entry.link, QUrl::StrictMode);
+            if (!href.isValid() || href.hasQuery())
+                return;
+            const auto fragment = href.fragment(QUrl::FullyDecoded);
+            href.setFragment(QString());
+            const auto name = entry.link.startsWith('#')
+                    ? member
+                    : packageMember(member, href.toString(QUrl::FullyEncoded), true);
+            const auto title = entry.title.simplified().isEmpty() ? entry.fallback.simplified()
+                                                                  : entry.title.simplified();
+            if (title.isEmpty() || fragment.toUtf8().size() > 512 || fragment.contains(QChar(0))
+                || !spine_.contains(name))
+                return;
+            auto target = QUrl::fromEncoded(url(name));
+            if (!fragment.isEmpty())
+                target.setFragment(fragment, QUrl::DecodedMode);
+            items.append({ title.left(1024), target.toString(QUrl::FullyEncoded), -1, level });
+        };
+        while (!xml.atEnd() && items.size() < maximumChapterEntries && !lease_->revoked()) {
+            xml.readNext();
+            if (!cleanXml(xml)
+                && !(xml.tokenType() == QXmlStreamReader::DTD
+                     && xml.text().toString().trimmed() == QStringLiteral("<!DOCTYPE html>")))
                 return {};
-            if (attributes.hasAttribute(QStringLiteral("http://www.w3.org/XML/1998/namespace"),
-                                        QStringLiteral("base")))
-                return {};
-            if (navigationDepth < 0
-                && (ncx ? tag == QStringLiteral("navMap")
-                        : tag == QStringLiteral("nav")
-                                    && attributes.value(
-                                               QStringLiteral("http://www.idpf.org/2007/ops"),
-                                               QStringLiteral("type"))
-                                            == QStringLiteral("toc")))
-                navigationDepth = depth;
-            if (navigationDepth < 0)
-                continue;
-            if (tag == (ncx ? QStringLiteral("navPoint") : QStringLiteral("li")))
-                entries.append(Entry{});
-            if (!entries.isEmpty()
-                && (ncx ? tag == QStringLiteral("content") : tag == QStringLiteral("a"))) {
-                auto &entry = entries.last();
-                entry.link = attributes.value(ncx ? "src" : "href").toString();
-                if (ncx) {
-                    // NCX places the label before the target and before nested rows.
-                    append(entry, entries.size() - 1);
-                } else {
+            const auto tag = xml.name();
+            const auto attributes = xml.attributes();
+            if (xml.isStartElement()) {
+                if (++depth > 128)
+                    return {};
+                if (attributes.hasAttribute(QStringLiteral("http://www.w3.org/XML/1998/namespace"),
+                                            QStringLiteral("base")))
+                    return {};
+                if (navigationDepth < 0 && tag == container
+                    && (ncx
+                        || attributes
+                                   .value(QStringLiteral("http://www.idpf.org/2007/ops"),
+                                          QStringLiteral("type"))
+                                   .toString()
+                                   .split(QRegularExpression(QStringLiteral("\\s+")))
+                                   .contains(kind)))
+                    navigationDepth = depth;
+                if (navigationDepth < 0)
+                    continue;
+                if (tag == row) {
+                    entries.append(Entry{});
+                    if (ncx && pages)
+                        entries.last().fallback = attributes.value("value").toString().left(1024);
+                }
+                if (!entries.isEmpty()
+                    && (ncx ? tag == QStringLiteral("content") : tag == QStringLiteral("a"))) {
+                    auto &entry = entries.last();
+                    entry.link = attributes.value(ncx ? "src" : "href").toString();
+                    if (ncx) {
+                        // NCX places the label before the target and before nested rows.
+                        append(entry, entries.size() - 1);
+                    } else {
+                        textDepth = depth;
+                    }
+                }
+                if (ncx && !entries.isEmpty() && tag == QStringLiteral("text")) {
+                    entries.last().title.clear();
                     textDepth = depth;
                 }
+            } else if (xml.isCharacters() && textDepth >= 0 && !entries.isEmpty()) {
+                auto &title = entries.last().title;
+                if (title.size() < 1024)
+                    title += xml.text().toString().left(1024 - title.size());
+            } else if (xml.isEndElement()) {
+                if (depth == textDepth) {
+                    if (!ncx && !entries.isEmpty())
+                        append(entries.last(), entries.size() - 1);
+                    textDepth = -1;
+                }
+                if (!entries.isEmpty() && tag == row)
+                    entries.removeLast();
+                if (depth == navigationDepth)
+                    break;
+                --depth;
             }
-            if (ncx && !entries.isEmpty() && tag == QStringLiteral("text"))
-                textDepth = depth;
-        } else if (xml.isCharacters() && textDepth >= 0 && !entries.isEmpty()) {
-            auto &title = entries.last().title;
-            if (title.size() < 1024)
-                title += xml.text().toString().left(1024 - title.size());
-        } else if (xml.isEndElement()) {
-            if (depth == textDepth) {
-                if (!ncx && !entries.isEmpty())
-                    append(entries.last(), entries.size() - 1);
-                textDepth = -1;
-            }
-            if (!entries.isEmpty()
-                && tag == (ncx ? QStringLiteral("navPoint") : QStringLiteral("li")))
-                entries.removeLast();
-            if (depth == navigationDepth)
-                break;
-            --depth;
         }
-    }
-    return xml.hasError() || lease_->revoked() ? QVector<ChapterLink>{} : result;
+        return xml.hasError() || lease_->revoked() ? QVector<ChapterLink>{} : items;
+    };
+    result.chapters = parse(QStringLiteral("toc"));
+    result.printedPages = parse(QStringLiteral("page-list"));
+    if (!ncx)
+        result.landmarks = parse(QStringLiteral("landmarks"));
+    return lease_->revoked() ? Navigation{} : result;
 }
 
 QString WebResources::noteText(const QString &spineMember, const QString &fragment)

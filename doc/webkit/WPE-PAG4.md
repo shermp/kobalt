@@ -1099,6 +1099,32 @@ and source-based return actions. Evidence is in `build/pag4/f5/count-confidence/
 Review round 8 adds the updated return caption and keeps the earlier appearance
 contexts and original baseline. Physical Forma acceptance is still pending.
 
+### F5 — publisher navigation metadata
+
+Native openings now carry the admitted navigation document's page list and
+landmarks into the shared Chapters controls. NCX-only books also expose their
+page list, using the publisher label or its page-target value. Numeric labels
+use the existing keypad; other labels and landmarks use the existing lists.
+The worker reads the bounded navigation member once and parses each list with
+the same XML, nesting and entry limits as Chapters. Only valid, query-free
+targets within admitted spine members are retained. Each list is independent,
+so a malformed optional tail does not discard a completed table of contents.
+
+This supplies navigation destinations, not the current printed-page label or
+main-text boundaries. Those still require native source-marker resolution.
+No renderer protocol, SDK, layout algorithm or saved-data format changes are
+needed for these metadata-driven controls.
+
+Bounded parser regressions and the full native reader session pass under
+ASan/UBSan. Quick native tests, Qt 5.2 syntax and source guards pass. Headless
+interaction checks cover the declared screen and theme variants, with control
+and packaged ARM checks on the phone and six-inch layouts. Phone landscape
+uses the existing modal pager to reach Other page labels. Direct comparisons
+retain the original keypad and list typography, spacing and dividers. Review
+round 9 adds these controls while preserving earlier contexts and original
+checksums. Evidence is in `build/pag4/f5/publisher-navigation/`; physical Forma
+acceptance and the user's review remain pending.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

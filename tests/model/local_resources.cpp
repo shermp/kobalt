@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QUrl>
 #include <QtEndian>
 
 #include <thread>
@@ -199,6 +200,106 @@ void checkWebResources(const QString &fixture, const QString &scratch)
             resourceLease = std::make_shared<SourceLease>();
         return openLocalWebResources(scratch, std::move(resourceLease), &error);
     };
+    auto navigationOpf = opf;
+    navigationOpf.replace("</manifest>",
+                          "<item id='nav' href='nav.xhtml' media-type='application/xhtml+xml' "
+                          "properties='nav'/></manifest>");
+    const QByteArray navigationHead = "<html xmlns='http://www.w3.org/1999/xhtml' "
+                                      "xmlns:epub='http://www.idpf.org/2007/ops'><body>";
+    const QByteArray contents =
+            "<nav epub:type='toc supplementary'><ol><li><a href='ch%20ap.xhtml'>"
+            "A <span>chapter</span></a></li></ol></nav>";
+    files["OPS/nav.xhtml"] = navigationHead
+            + "<nav epub:type='page-list'><ol><li><a href='ch%20ap.xhtml#p12'>12</a></li>"
+              "<li><a href='ch%20ap.xhtml#roman'>iv</a></li>"
+              "<li><a href='ch%20ap.xhtml#p-𐐀'>二</a></li>"
+              "<li><a href='https://example.org/book'>External</a></li>"
+              "<li><a href='hidden.xhtml#p'>Undeclared</a></li>"
+              "<li><a href='nav.xhtml#p'>Outside spine</a></li>"
+              "<li><a href='ch%20ap.xhtml?query'>Query</a></li>"
+              "<li><a href='ch%20ap.xhtml#bad%zz'>Bad escape</a></li>"
+              "<li><a href='ch%20ap.xhtml#"
+            + QString(200, QChar(0x65e5)).toUtf8()
+            + "'>Oversized UTF-8 fragment</a></li></ol></nav>" + contents
+            + "<nav epub:type='landmarks'><ol><li><a epub:type='bodymatter' "
+              "href='ch%20ap.xhtml#main'>Main text</a></li></ol></nav></body></html>";
+    {
+        auto navigation = openSynthetic(navigationOpf);
+        require(bool(navigation), "Could not admit navigation fixture");
+        const auto data = navigation->navigationData();
+        require(data.chapters.size() == 1 && data.chapters.first().title == "A chapter"
+                        && data.printedPages.size() == 3 && data.landmarks.size() == 1,
+                "Navigation groups, tokenized types or unsafe-target filtering failed");
+        const auto base = QString::fromLatin1(navigation->url("OPS/ch ap.xhtml"));
+        require(data.printedPages[0].title == "12" && data.printedPages[0].position == base + "#p12"
+                        && data.printedPages[1].title == "iv"
+                        && data.printedPages[1].position == base + "#roman"
+                        && data.printedPages[2].title == QString::fromUtf8("二")
+                        && QUrl(data.printedPages[2].position).fragment(QUrl::FullyDecoded)
+                                == QString::fromUtf8("p-𐐀")
+                        && data.landmarks.first().position == base + "#main"
+                        && data.printedPages[0].page == -1,
+                "Publisher labels lost their source target or acquired layout page numbers");
+#ifdef KOBALT_WITH_WEBKIT
+        OpeningJob opening;
+        opening.path = scratch;
+        opening.lease = std::make_shared<SourceLease>();
+        opening.factory = localResourceFactory(scratch, opening.lease);
+        const auto output = runWebKitOpening(opening);
+        require(output.outcome.ready() && output.frame.chapters.size() == 1
+                        && output.frame.printedPages.size() == 3
+                        && output.frame.landmarks.size() == 1,
+                "Native opening did not deliver admitted publisher navigation to the shared UI");
+#endif
+    }
+    files["OPS/nav.xhtml"] = navigationHead + contents + "<broken";
+    {
+        auto navigation = openSynthetic(navigationOpf);
+        const auto data = navigation->navigationData();
+        require(data.chapters.size() == 1 && data.printedPages.isEmpty()
+                        && data.landmarks.isEmpty(),
+                "Malformed optional navigation discarded the completed table of contents");
+    }
+    files["OPS/nav.xhtml"] = navigationHead + contents + "<nav epub:type='page-list'><ol>"
+            + QByteArray("<li><a href='ch%20ap.xhtml#p'>1</a></li>")
+                      .repeated(maximumChapterEntries + 1)
+            + "</ol></nav></body></html>";
+    {
+        auto resourceLease = std::make_shared<SourceLease>();
+        auto navigation = openSynthetic(navigationOpf, true, resourceLease);
+        require(navigation->navigationData().printedPages.size() == maximumChapterEntries,
+                "Publisher navigation exceeded its bounded entry limit");
+        resourceLease->revoke();
+        const auto revoked = navigation->navigationData();
+        require(revoked.chapters.isEmpty() && revoked.printedPages.isEmpty()
+                        && revoked.landmarks.isEmpty(),
+                "Revoked publication exposed navigation destinations");
+    }
+    auto ncxOpf = opf;
+    ncxOpf.replace("</manifest>",
+                   "<item id='ncx' href='toc.ncx' media-type='application/x-dtbncx+xml'/>"
+                   "</manifest>");
+    ncxOpf.replace("<spine>", "<spine toc='ncx'>");
+    files["OPS/toc.ncx"] =
+            "<ncx xmlns='http://www.daisy.org/z3986/2005/ncx/'><navMap><navPoint>"
+            "<navLabel><text>NCX chapter</text></navLabel>"
+            "<content src='ch%20ap.xhtml'/></navPoint></navMap><pageList>"
+            "<pageTarget value='12'><navLabel><text>12</text></navLabel>"
+            "<content src='ch%20ap.xhtml#p12'/></pageTarget>"
+            "<pageTarget value='13'><content src='ch%20ap.xhtml#p13'/></pageTarget>"
+            "<pageTarget value='4'><navLabel><text>iv</text></navLabel>"
+            "<content src='ch%20ap.xhtml#roman'/></pageTarget>"
+            "<pageTarget value='  '><content src='ch%20ap.xhtml#empty'/></pageTarget>"
+            "</pageList></ncx>";
+    {
+        auto navigation = openSynthetic(ncxOpf);
+        const auto data = navigation->navigationData();
+        require(data.chapters.size() == 1 && data.chapters.first().title == "NCX chapter"
+                        && data.printedPages.size() == 3 && data.printedPages[0].title == "12"
+                        && data.printedPages[1].title == "13" && data.printedPages[2].title == "iv"
+                        && data.landmarks.isEmpty(),
+                "NCX page labels or numeric fallback were lost");
+    }
     auto nonlinearOpf = opf;
     nonlinearOpf.replace(
             "</manifest>",

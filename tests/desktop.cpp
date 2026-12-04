@@ -21768,6 +21768,106 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
     }
 
+    void webKitPublisherNavigation_data() { screenshotVariants(); }
+
+    void webKitPublisherNavigation()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        QFETCH(int, preset);
+        QFETCH(bool, dark);
+        const auto previousBook = captureBook;
+        captureBook = { { "title", "Native publisher navigation fixture" } };
+        const auto restoreBook = qScopeGuard([previousBook] { captureBook = previousBook; });
+        Fixture fixture(dark);
+        QVERIFY(fixture.prepared);
+        auto preferences = storage::readJson(fixture.paths.preferences());
+        preferences["rendering_engine"] = "webkit";
+        preferences["default_menu_view"] = "none";
+        QVERIFY(storage::writeJson(fixture.paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        files["book.opf"].replace(
+                "</manifest>",
+                "<item id='nav' href='nav.xhtml' media-type='application/xhtml+xml' "
+                "properties='nav'/></manifest>");
+        files["nav.xhtml"] =
+                "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'>"
+                "<body><nav epub:type='toc'><ol><li><a href='one.xhtml'>Opening</a></li>"
+                "<li><a href='two.xhtml'>Story</a></li></ol></nav>"
+                "<nav epub:type='page-list'><ol><li><a href='one.xhtml#prelim'>iv</a></li>"
+                "<li><a href='two.xhtml#p12'>12</a></li><li><a href='two.xhtml#p13'>13</a></li>"
+                "</ol></nav><nav epub:type='landmarks'><ol>"
+                "<li><a epub:type='bodymatter' href='two.xhtml#p12'>Start of text</a></li>"
+                "<li><a epub:type='bibliography' href='two.xhtml#p13'>References</a></li>"
+                "</ol></nav></body></html>";
+        files["one.xhtml"] =
+                "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1 id='prelim'>Opening material</h1>"
+                "<p>Publisher page iv precedes the story.</p></body></html>";
+        files["two.xhtml"] =
+                "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1 id='p12'>Printed page 12</h1>"
+                + QByteArray("<p>Story text between the publisher's page markers.</p>")
+                          .repeated(150)
+                + "<h1 id='p13' style='break-before:page'>Printed page 13</h1>"
+                  "<p>References after the story.</p></body></html>";
+        QVERIFY(test::writeBook(fixture.directory.path(), "publisher-navigation.epub", files));
+        selectPreview(fixture, preset);
+        QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
+        fixture.window.openBook(fixture.directory.filePath("publisher-navigation.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        auto *page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
+        QVERIFY(page);
+        const auto opening = page->image.copy();
+        const auto name = screenshotVariant(preset, dark);
+        const auto inspect = [&] { return fixture.window.readerWindow()->inspect(); };
+        const auto openContents = [&] {
+            if (!fixture.visible("navigationChapters") && !fixture.press("readingPage"))
+                return false;
+            return fixture.press("navigationChapters");
+        };
+        QVERIFY(openContents());
+        QVERIFY(fixture.press("contentsMore"));
+        QTRY_VERIFY(fixture.visible("contentsShowPrinted"));
+        QVERIFY(fixture.widget("contentsShowPrinted")->isEnabled());
+        QVERIFY(fixture.widget("contentsShowLandmarks")->isEnabled());
+        QVERIFY(capture(fixture, name + "-chapter-navigation-menu"));
+        QVERIFY(fixture.press("contentsShowPrinted"));
+        QTRY_VERIFY(fixture.visible("printedPageNumber"));
+        QVERIFY(capture(fixture, name + "-printed-page-input"));
+        QVERIFY(fixture.press("printedPageKey0"));
+        QVERIFY(!fixture.widget("printedPageGo")->isEnabled());
+        QVERIFY(fixture.press("printedPageKey1"));
+        QVERIFY(fixture.widget("printedPageGo")->isEnabled());
+        QVERIFY(fixture.press("printedPageGo"));
+        QTRY_VERIFY(!inspect().value("busy").toBool()
+                    && inspect().value("chapter_title").toString() == "Story");
+        const auto story = page->image.copy();
+        QVERIFY(story != opening);
+        QVERIFY(openContents());
+        QVERIFY(fixture.press("contentsMore"));
+        QVERIFY(fixture.press("contentsShowPrinted"));
+        auto *otherLabels = fixture.widget("printedOtherLabels");
+        QVERIFY(otherLabels);
+        QVERIFY(fixture.revealCardRow(otherLabels));
+        QVERIFY(otherLabels->isVisible());
+        QVERIFY(fixture.press("printedOtherLabels"));
+        QTRY_COMPARE(labelText(fixture, "printedPage0Title"), QString("iv"));
+        QVERIFY(fixture.press("printedPage0"));
+        QTRY_VERIFY(!inspect().value("busy").toBool()
+                    && inspect().value("chapter_title").toString() == "Opening");
+        QCOMPARE(page->image, opening);
+        QVERIFY(openContents());
+        QVERIFY(fixture.press("contentsMore"));
+        QVERIFY(fixture.press("contentsShowLandmarks"));
+        QTRY_COMPARE(labelText(fixture, "landmark1Title"), QString("References"));
+        QVERIFY(capture(fixture, name + "-publisher-landmarks"));
+        QVERIFY(fixture.press("landmark0"));
+        QTRY_VERIFY(!inspect().value("busy").toBool()
+                    && inspect().value("chapter_title").toString() == "Story");
+        QCOMPARE(page->image, story);
+        fixture.window.readerWindow()->close();
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
+    }
+
     void webKitProgressNavigation_data() { screenshotVariants(); }
 
     void webKitProgressNavigation()
