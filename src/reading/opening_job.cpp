@@ -470,6 +470,7 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             source.lease = job.lease;
             source.spine = scope->spine();
             source.linearSpine = scope->linearSpineItems();
+            source.progress = scope->progressMap();
             source.language = scope->language();
             source.userStyleSheet = readUserStyleSheet(job.userStyleSheetPath);
             for (const auto &href : source.spine) {

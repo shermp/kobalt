@@ -761,6 +761,21 @@ int sourceUnit(const QString &text, int offset, bool after)
 }
 } // namespace
 
+SpineProgress WebResources::progressMap() const
+{
+    if (lease_->revoked())
+        return {};
+    QVector<qint64> bytes;
+    bytes.reserve(spine_.size());
+    for (const auto &href : spine_) {
+        const auto member = members_.constFind(url(href));
+        if (member == members_.cend() || lease_->revoked())
+            return {};
+        bytes.append(member->size);
+    }
+    return SpineProgress(bytes, linearSpine_, lease_->generation());
+}
+
 bool WebResources::indexSearchItem(int item, const std::function<bool()> &current)
 {
     if (item == searchItem_)

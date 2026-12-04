@@ -14,6 +14,8 @@
 
 #include <thread>
 #include <tuple>
+#include <cmath>
+#include <limits>
 
 #include <zlib.h>
 
@@ -119,6 +121,11 @@ void checkWebResources(const QString &fixture, const QString &scratch)
     require(book->spine().contains(QStringLiteral("OEBPS/chapter1.xhtml"))
                     && book->navigation() == QStringLiteral("OEBPS/nav.xhtml"),
             "Type Tester has incorrect manifest order or navigation");
+    const auto metadataRequests = cache->statistics()["requests"].toInt();
+    const auto metadataProgress = book->progressMap();
+    require(metadataProgress.spineCount() == book->spine().size()
+                    && cache->statistics()["requests"].toInt() == metadataRequests,
+            "Progress metadata read or parsed publication content");
     const auto chapter = book->url("OEBPS/chapter1.xhtml");
     const int before = cache->statistics()["requests"].toInt();
     const auto reading = book->read(chapter);
@@ -175,7 +182,8 @@ void checkWebResources(const QString &fixture, const QString &scratch)
             "<item id='m' href='wrong.png' media-type='text/css'/>"
             "</manifest><spine><itemref idref='c'/></spine></package>";
     files["OPS/wrong.png"] = "body{}";
-    auto openSynthetic = [&](const QByteArray &package, bool expectedAdmission = true) {
+    auto openSynthetic = [&](const QByteArray &package, bool expectedAdmission = true,
+                             std::shared_ptr<SourceLease> resourceLease = {}) {
         files["OPS/book.opf"] = package;
         const auto bytes = zip(files, true);
         QFile file(scratch);
@@ -187,7 +195,9 @@ void checkWebResources(const QString &fixture, const QString &scratch)
         QString error;
         require(publication.inspect(bytes, &error) == expectedAdmission,
                 "Unexpected ZIP admission");
-        return openLocalWebResources(scratch, std::make_shared<SourceLease>(), &error);
+        if (!resourceLease)
+            resourceLease = std::make_shared<SourceLease>();
+        return openLocalWebResources(scratch, std::move(resourceLease), &error);
     };
     auto nonlinearOpf = opf;
     nonlinearOpf.replace(
@@ -203,6 +213,58 @@ void checkWebResources(const QString &fixture, const QString &scratch)
                 "Nonlinear metadata changed admitted spine order");
         require(!nonlinear->read(nonlinear->url("OPS/note.xhtml")).bytes.isEmpty(),
                 "Nonlinear content was removed from resource authority");
+    }
+    {
+        auto resourceLease = std::make_shared<SourceLease>();
+        auto source = openSynthetic(nonlinearOpf, true, resourceLease);
+        const auto map = source->progressMap();
+        const auto firstBytes = double(files.value("OPS/ch ap.xhtml").size());
+        const auto totalBytes = firstBytes + files.value("OPS/note.xhtml").size();
+        const auto measured = map.progress(0, 0.25, false);
+        const LayoutGeneration sourceGeneration{ resourceLease->generation(), 0 };
+        require(measured.state() == QueryState::ReadyEstimated
+                        && measured.basis() == QueryBasis::Bytes
+                        && measured.generation() == sourceGeneration
+                        && std::abs(measured.value() - firstBytes / totalBytes * 0.25) < 1e-12,
+                "Source progress lost its estimate basis or source generation");
+        require(map.progress(0, 0.25, true).value() == 0.25 && !map.progress(1, 0.25, true).ready(),
+                "Nonlinear source progress acquired a filtered index");
+        const auto end = map.at(1, true);
+        require(map.at(0, true).spineIndex == 0 && end.spineIndex == 0 && end.fraction == 1
+                        && map.at(1, false).spineIndex == 1,
+                "Source percentage endpoints crossed a filtered spine boundary");
+        const auto target = map.at(0.75, false);
+        require(target.valid()
+                        && std::abs(map.progress(target.spineIndex, target.fraction, false).value()
+                                    - 0.75)
+                                < 1e-12
+                        && map.at(std::nextafter(1.0, 0.0), false).valid(),
+                "Source percentage mapping did not round-trip");
+        for (const auto invalid : { -0.1, 1.1, std::numeric_limits<double>::infinity(),
+                                    std::numeric_limits<double>::quiet_NaN() })
+            require(!map.at(invalid, false).valid() && !map.progress(0, invalid, false).ready(),
+                    "An invalid percentage reached the source flow");
+        require(!map.progress(-1, 0.5, false).ready() && !map.progress(2, 0.5, false).ready(),
+                "Source progress accepted an unadmitted spine index");
+        resourceLease->revoke();
+        require(!source->progressMap().valid(), "A revoked source exported new progress metadata");
+    }
+    {
+        const SpineProgress leading({ 10, 30, 20 }, { false, true, false });
+        require(leading.at(0, true).spineIndex == 1 && leading.at(1, true).spineIndex == 1
+                        && leading.progress(1, 0.5, true).value() == 0.5,
+                "Filtered source endpoints included a skipped head or tail");
+        const SpineProgress repeated({ 20, 20 }, {});
+        require(repeated.at(0.75, false).spineIndex == 1
+                        && repeated.progress(0, 0, false).value() == 0
+                        && repeated.progress(1, 0, false).value() == 0.5,
+                "Spine occurrences collapsed in source progress");
+        const SpineProgress hidden({ 20 }, { false });
+        require(hidden.valid() && !hidden.at(0.5, true).valid() && hidden.at(0.5, false).valid(),
+                "An empty filtered flow invented a percentage destination");
+        require(!SpineProgress().valid() && !SpineProgress({ -1 }, {}).valid()
+                        && !SpineProgress({ std::numeric_limits<qint64>::max(), 1 }, {}).valid(),
+                "Invalid source weights produced a usable flow");
     }
     auto scoped = openSynthetic(opf);
     require(scoped && scoped->linearSpineItems() == QVector<bool>({ true }),

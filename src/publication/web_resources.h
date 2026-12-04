@@ -3,6 +3,7 @@
 #include "resource_cache.h"
 #include "engine/types.h"
 #include "location.h"
+#include "spine_progress.h"
 #include "reading/chapter.h"
 #include <QImage>
 #include <functional>
@@ -30,6 +31,8 @@ public:
     const QStringList &spine() const { return spine_; }
 
     const QVector<bool> &linearSpineItems() const { return linearSpine_; }
+
+    SpineProgress progressMap() const;
 
     QString navigation() const { return navigation_; }
 

@@ -1006,6 +1006,22 @@ source guards and formatting pass. Evidence and the matching ARM package are in
 the opened modal and Styling entry point; no reviewer verdict is invented.
 Physical Forma UI/performance acceptance remains part of PAG4.4.
 
+### F5 — source-progress metadata foundation
+
+Admission now exports an immutable spine-progress map into the native opening.
+It uses admitted XHTML byte sizes, preserves spine occurrences and provides both
+the full and nonlinear-filtered flows. It maps a validated within-spine source
+fraction to an overall estimate and maps a requested overall fraction back to a
+spine ordinal and local fraction. Results carry the byte estimate basis and
+source generation, independently of layout. Invalid inputs, empty filtered flows
+and arithmetic overflow remain unavailable.
+
+Building the map reads metadata only. Within-spine measurement and destination
+resolution belong to the renderer's DOM, avoiding another host-side XHTML parse
+and assumptions about agreement between XML and browser DOMs. Native DOM
+measurement, the percentage request and GUI integration follow in the next
+increment. Existing native page-count/progress presentation remains in place.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

@@ -36,6 +36,7 @@ struct Source
     QString language = "en-US";
     QVector<bool> linearSpine;
     QByteArray userStyleSheet;
+    SpineProgress progress;
 };
 
 struct Page
