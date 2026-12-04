@@ -337,7 +337,8 @@ void Reader::updateKosyncToolbar()
 {
     if (!toolbarComposition.sync || !kosyncClient)
         return;
-    toolbarComposition.sync->setVisible(features::enabled(preferences, features::Kosync)
+    toolbarComposition.sync->setVisible(!session->usesWebKit()
+                                        && features::enabled(preferences, features::Kosync)
                                         && kosyncClient->signedIn() && !kosyncClient->automatic()
                                         && !book->usesNativeCloudSync() && !zenMode());
     toolbarComposition.sync->setEnabled(!syncCoordinator->busy());

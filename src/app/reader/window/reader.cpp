@@ -2438,7 +2438,7 @@ void Reader::activateNavigation(kobalt::NavigationDestination destination)
     using Nav = kobalt::NavigationDestination;
     if (session->usesWebKit() && destination != Nav::Chapters && destination != Nav::Bookmarks
         && destination != Nav::Light && destination != Nav::Seek && destination != Nav::Annotate
-        && destination != Nav::Search)
+        && destination != Nav::Search && destination != Nav::Text && destination != Nav::Layout)
         return;
     session->cancelPendingTurn();
     if (destination == Nav::Bookmarks) {
@@ -2673,9 +2673,8 @@ void Reader::syncNavigation()
     using Nav = kobalt::NavigationDestination;
     const bool zen = zenMode();
     const auto menuStyle = pageNavigation::menuView(preferences);
-    const bool appearanceAvailable = !session->usesWebKit();
     const bool statsAvailable =
-            appearanceAvailable && features::enabled(preferences, features::Stats);
+            !session->usesWebKit() && features::enabled(preferences, features::Stats);
     // Only Zen mode's reading stats use the estimates here.
     const bool zenStats = zen && preferences.value("zen_stats").toBool(false);
     const auto estimates = zenStats ? book->estimates() : decltype(book->estimates()){};
@@ -2737,7 +2736,7 @@ void Reader::syncNavigation()
         pageScrubber->setReturnAction(returnText, returnNote, compactReturnText);
         const bool showProgress = topControls->isVisible() && active < 0 && !zen
                 && (menuStyle == pageNavigation::MenuView::Standard
-                    || (!appearanceAvailable && menuStyle == pageNavigation::MenuView::Stats))
+                    || (session->usesWebKit() && menuStyle == pageNavigation::MenuView::Stats))
                 && session->hasBookProgress()
                 && features::enabled(preferences, features::MenuBookProgress) && !sheetOpen()
                 && !readingToolOpen() && !bookmarkList->isVisible() && !positionPromptOpen();
@@ -2782,7 +2781,7 @@ void Reader::syncNavigation()
                   usesAnnotationToggle(),
                   features::enabled(preferences, features::Bookmarks)
                           || features::enabled(preferences, features::Annotations)
-                          || (!appearanceAvailable && savedWords
+                          || (session->usesWebKit() && savedWords
                               && features::enabled(preferences, features::Words)),
                   annotationMode,
                   bookmarkList->isVisible(),
@@ -2799,7 +2798,7 @@ void Reader::syncNavigation()
                   progressCaption.toUpper(),
                   showProgress ? session->mainProgress() : 0,
                   showProgress ? session->chapterTicks() : QVector<double>{},
-                  appearanceAvailable });
+                  true });
         // The Zen menu leaves the page visible beside its groups, so the
         // header and footer hide while it is open. The page does not reflow.
         page->setStripsHidden(zen && topControls->isVisible());

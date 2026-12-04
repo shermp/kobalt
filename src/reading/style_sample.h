@@ -15,6 +15,8 @@
 class QObject;
 
 namespace kobalt {
+class ReaderSession;
+
 // Styling previews lay out a short bundled sample with the reader's current
 // settings. One request varies one setting through its options; the others
 // keep their current values, because page-break settings change each other's
@@ -86,6 +88,10 @@ struct StyleSample
 void renderStyleSample(EngineFontInputs fonts, StyleSampleRequest request, QObject *context,
                        std::function<void(StyleSample)> finished,
                        std::function<void()> yielded = {});
+// Native comparisons use the current publication passage and the reader's
+// retained view. They never replace the authoritative reading frame or position.
+void renderWebKitStyleSample(ReaderSession &source, StyleSampleRequest request, QObject *context,
+                             std::function<void(StyleSample)> finished);
 // Draws a text sample with the engine's fonts on the shared engine worker,
 // without a sample document, and calls `finished` on the GUI thread unless
 // `context` was destroyed first. A sample that cannot be drawn gives a null

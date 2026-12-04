@@ -510,8 +510,6 @@ bool Reader::hideNativeStatus() const
 
 void Reader::openSettings()
 {
-    if (session->usesWebKit())
-        return;
     if (session->temporaryTypography())
         return;
     kobalt::ui::PanelTiming timing("settings");
@@ -534,10 +532,11 @@ void Reader::openSettings()
     restoringBook = false;
     for (const auto *key : appearance::fallbackFontKeys) {
         const auto family = preferences.value(key).toString();
-        settingsFontFaces[key] = session->fontFaces().contains(family) ? family : QString();
+        settingsFontFaces[key] =
+                session->usesWebKit() || session->fontFaces().contains(family) ? family : QString();
     }
     settingsDefaultFontFace = preferences.value("default_font_face").toString(defaultFontFace);
-    if (!settingsDefaultFontFace.isEmpty()
+    if (!session->usesWebKit() && !settingsDefaultFontFace.isEmpty()
         && !session->fontFaces().contains(settingsDefaultFontFace))
         settingsDefaultFontFace = defaultFontFace;
     loadThemeSettings();
@@ -641,6 +640,20 @@ void Reader::openSettings()
 void Reader::showSettingsPage(SettingsPage section)
 {
     auto *panel = static_cast<SettingsPanel *>(general);
+    if (session->usesWebKit()) {
+        for (auto *widget : std::initializer_list<QWidget *>{
+                     panel->publisherPageOption, panel->bionicOption, panel->hideNonlinearOption,
+                     panel->inpageFootnotesOption, panel->trackingButton,
+                     panel->hangingPunctuationButton, panel->verticalSpacingButton,
+                     panel->beautifierButton })
+            if (widget)
+                widget->hide();
+        for (const auto *name :
+             { "settingsStylingVerticalSpacingHeading", "settingsStylingNormalizationHeading",
+               "settingsStylingAdvancedContentHeading" })
+            if (auto *widget = panel->findChild<QWidget *>(name))
+                widget->hide();
+    }
     switch (section) {
     case SettingsPage::Display:
         panel->columnsButton->setCaption(strings::get(settingsLandscapeColumns
@@ -829,6 +842,32 @@ void Reader::renderStylingSamples(int requested)
         const int feature = int(entry.feature);
         if (feature != requested)
             continue;
+        if (session->usesWebKit()
+            && (entry.feature == Feature::WordSpacing
+                || entry.feature == Feature::ParagraphSpacing)) {
+            StyleSampleRequest request;
+            request.settings = settings;
+            request.key = entry.key;
+            request.values = entry.values;
+            request.page = size;
+            request.thumbnail = panel->stylingPageSize(size, false);
+            request.cropOrigin = cropOrigin;
+            request.crop = crop;
+            auto &render = stylingSampleRenders[feature];
+            if (render)
+                render->store(true);
+            render = request.cancelled = std::make_shared<std::atomic_bool>(false);
+            panel->setStylingSample(entry.feature, {});
+            ++stylingSamplesPending;
+            renderWebKitStyleSample(
+                    *session, request, this,
+                    [this, panel, entry = entry.feature, cancelled = render](StyleSample sample) {
+                        --stylingSamplesPending;
+                        if (!cancelled->load())
+                            panel->setStylingSample(entry, sample);
+                    });
+            continue;
+        }
         const bool spacing = entry.feature == Feature::WordSpacing
                 || entry.feature == Feature::Tracking
                 || entry.feature == Feature::HangingPunctuation;
@@ -1015,6 +1054,15 @@ void Reader::saveMarksSort(const QString &order)
 
 storage::RecordWriter::Write Reader::preferenceWrite(const QJsonObject &next) const
 {
+    // WebKit's confirmed appearance is saved by ReadingBook. Do not copy
+    // unsupported Blaze text fields into Last when saving an independent setting.
+    if (session->usesWebKit()) {
+        if (next == preferences)
+            return {};
+        return [path = book->paths().preferences(), before = preferences, next] {
+            return storage::updatePreferences(path, before, next);
+        };
+    }
     const auto before = appearance::globalPreferences(preferences);
     auto global = appearance::globalPreferences(next);
     appearance::rememberTextLayout(global, session->state());
@@ -1037,6 +1085,40 @@ void Reader::writePreferences(const QJsonObject &next, PreferencesWritten done)
     if (!write) {
         recordPreferenceChanges(next);
         done(next, true);
+        return;
+    }
+    if (session->usesWebKit()) {
+        ++appliedSettingWrites;
+        QPointer<Reader> guard(this);
+        preferencesWriter.post(
+                std::move(write),
+                [guard, before = preferences, next, done = std::move(done)](bool saved) {
+                    qt::invoke(
+                            QCoreApplication::instance(),
+                            [guard, before, next, saved, done] {
+                                if (!guard)
+                                    return;
+                                --guard->appliedSettingWrites;
+                                saves::settled();
+                                if (!saved) {
+                                    guard->showSettingsWriteError();
+                                    done(next, false);
+                                    return;
+                                }
+                                // Other independent edits may have completed while
+                                // this write was pending. Apply only this delta.
+                                auto applied = guard->preferences;
+                                for (auto it = before.begin(); it != before.end(); ++it)
+                                    if (!next.contains(it.key()))
+                                        applied.remove(it.key());
+                                for (auto it = next.begin(); it != next.end(); ++it)
+                                    if (before.value(it.key()) != it.value())
+                                        applied[it.key()] = it.value();
+                                guard->recordPreferenceChanges(applied);
+                                done(applied, true);
+                            },
+                            Qt::QueuedConnection);
+                });
         return;
     }
     // Known exception: a settings change waits for its write, so the caller
@@ -1151,6 +1233,27 @@ void Reader::applySettings()
     for (auto it = rotation.begin(); it != rotation.end(); ++it)
         next[it.key()] = it.value();
     next = appearance::cleanPreferences(next);
+    if (session->usesWebKit()) {
+        // Hiding a control must also preserve its saved value, including an
+        // absent or legacy value, when applying or restoring other settings.
+        const auto preserve = [&](const char *key) {
+            if (preferences.contains(key))
+                next[key] = preferences.value(key);
+            else
+                next.remove(key);
+        };
+        for (const auto *key :
+             { "publisher_page_numbers", "bold_reading", "bionic_reading", "weight_steps",
+               "hide_nonlinear_fragments", "inpage_footnotes", "vertical_justification",
+               "vertical_spacing_scope", "justification_tracking", "hanging_punctuation",
+               "chapter_starts_spread", "book_beautifier", "avoid_wasteful_styling",
+               appearance::normalizationPresetKey })
+            preserve(key);
+        for (const auto *key : appearance::normalizationKeys)
+            preserve(key);
+        if (settingsRenderingEngine == QStringLiteral("webkit"))
+            preserve(renderingMode::preferenceKey);
+    }
     writePreferences(next, [this](const QJsonObject &applied, bool saved) {
         finishSettingsWrite(applied, saved);
     });
@@ -1333,8 +1436,6 @@ void Reader::toggleZenStats()
 
 void Reader::applyDarkMode(bool enabled)
 {
-    if (session->usesWebKit())
-        return;
     // A page that is still rendering keeps its mode; the next refresh puts
     // the box back.
     if (pendingDarkMode >= 0 || session->busy() || session->temporaryTypography()) {
@@ -1357,7 +1458,7 @@ void Reader::applyDarkMode(bool enabled)
 
 void Reader::applyBoldReading(bool enabled)
 {
-    if (session->temporaryTypography())
+    if (session->usesWebKit() || session->temporaryTypography())
         return;
     const auto mode = enabled ? QStringLiteral("bold") : QStringLiteral("off");
     auto next = preferences;
@@ -1533,8 +1634,6 @@ void Reader::resizeText()
 
 void Reader::selectPanel(int index)
 {
-    if (session->usesWebKit())
-        return;
     session->cancelPendingTurn();
     lightPopup->hide();
     chapterGraph->hide();

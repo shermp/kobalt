@@ -21607,7 +21607,12 @@ private slots:
         QVERIFY(fixture.prepared);
         auto preferences = storage::readJson(fixture.paths.preferences());
         preferences["zen_mode"] = zen;
+        preferences["rendering_engine"] = "webkit";
         preferences["default_menu_view"] = "none";
+        preferences["bold_reading"] = "bold";
+        preferences["hanging_punctuation"] = true;
+        preferences["normalize_text_colors"] = true;
+        preferences["chapter_starts_spread"] = true;
         QVERIFY(storage::writeJson(fixture.paths.preferences(), preferences));
         QVERIFY(test::writeBook(fixture.directory.path(), "webkit.epub", test::lookupBook()));
         selectPreview(fixture, 1);
@@ -21629,13 +21634,118 @@ private slots:
         QTRY_VERIFY(fixture.visible("readingMenuControlsTop"));
         const auto shot = screenshotVariant(1, false) + (zen ? "-zen-menu" : "-menu");
         QVERIFY(capture(fixture, shot));
-        QVERIFY(fixture.visible("rrWpeFontLarger"));
-        QCOMPARE(fixture.widget("rrWpeFontLarger")->size(),
-                 fixture.widget("readingMenuSearchOpen")->size());
         QVERIFY(fixture.visible("navigationChapters"));
-        QVERIFY(!fixture.visible("navigationText") && !fixture.visible("navigationLayout")
-                && !fixture.visible("navigationStats") && !fixture.visible("readingMenuSettings"));
+        QVERIFY(!fixture.visible("navigationStats") && fixture.visible("readingMenuSettings"));
         QVERIFY(!fixture.visible("readingMenuProgress"));
+        if (!zen) {
+            QVERIFY(fixture.visible("navigationText") && fixture.visible("navigationLayout"));
+            const auto inspect = [&] { return fixture.window.readerWindow()->inspect(); };
+            const int originalSize = inspect().value("font_pixels").toInt();
+            QVERIFY(fixture.press("navigationText"));
+            QTRY_VERIFY(fixture.visible("textSize"));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                    inspect().value("preview_ready").toBool()
+                            && !inspect().value("preview_busy").toBool()
+                            && !inspect().value("appearance_preview_pending").toBool(),
+                    15000);
+            QVERIFY(!fixture.visible("fontWeight"));
+            QVERIFY(capture(fixture, screenshotVariant(1, false) + (zen ? "-zen-text" : "-text")));
+            QVERIFY(fixture.press("textPresetToggle"));
+            auto *size = qobject_cast<QSlider *>(fixture.widget("textSize"));
+            QVERIFY(size);
+            QVERIFY(fixture.click(
+                    size, QPoint(ui::metrics::control::sliderInset, size->rect().center().y())));
+            QCOMPARE(size->value(), size->minimum());
+            QTRY_VERIFY(!inspect().value("preview_busy").toBool());
+            QTRY_VERIFY(fixture.visible("textPresetSaveAs"));
+            QVERIFY(fixture.press("textPresetSaveAs"));
+            QTRY_VERIFY(fixture.visible("textPresetNameInput"));
+            auto *name = qobject_cast<QLineEdit *>(fixture.widget("textPresetNameInput"));
+            QVERIFY(name);
+            name->setText("Native evening");
+            QVERIFY(fixture.press("textPresetNameSave"));
+            QTRY_VERIFY(!fixture.visible("textPresetNameInput"));
+            QTRY_COMPARE(
+                    textpresets::load(storage::readJson(fixture.paths.preferences())).first().name,
+                    QString("Native evening"));
+            QVERIFY(fixture.press("textPresetToggle"));
+            QVERIFY(fixture.press("navigationLayout"));
+            QTRY_VERIFY(fixture.visible("headerFooter"));
+            QVERIFY(fixture.press("headerFooter"));
+            QTRY_VERIFY(fixture.visible("headerFooterPreset_alternative_a"));
+            QVERIFY(fixture.press("headerFooterPreset_alternative_a"));
+            QVERIFY(fixture.press("headerFooterClose"));
+            QTRY_VERIFY_WITH_TIMEOUT(
+                    !inspect().value("preview_busy").toBool()
+                            && !inspect().value("appearance_preview_pending").toBool(),
+                    15000);
+            QVERIFY(capture(fixture,
+                            screenshotVariant(1, false) + (zen ? "-zen-layout" : "-layout")));
+            QVERIFY(fixture.press("readingPage"));
+            QTRY_VERIFY(!fixture.visible("readingMenuControlsTop"));
+            QTRY_VERIFY(!inspect().value("busy").toBool());
+            QTRY_VERIFY(inspect().value("font_pixels").toInt() < originalSize);
+            QCOMPARE(
+                    storage::readJson(fixture.paths.preferences()).value("bold_reading").toString(),
+                    QString("bold"));
+            QVERIFY(fixture.press("readingPage"));
+            QTRY_VERIFY(fixture.visible("readingMenuControlsTop"));
+        }
+        QVERIFY(fixture.press("readingMenuSettings"));
+        QTRY_VERIFY(fixture.visible("settingsClose"));
+        const auto inspect = [&] { return fixture.window.readerWindow()->inspect(); };
+        if (zen) {
+            QTRY_VERIFY(fixture.visible("settingsZenDarkMode"));
+            QVERIFY(capture(fixture, screenshotVariant(1, false) + "-zen-settings"));
+            QVERIFY(fixture.press("settingsZenDarkMode"));
+            QTRY_VERIFY(!inspect().value("busy").toBool() && inspect().value("dark_mode").toBool());
+            QVERIFY(fixture.press("settingsZenDarkMode"));
+            QTRY_VERIFY(!inspect().value("busy").toBool()
+                        && !inspect().value("dark_mode").toBool());
+        } else {
+            QVERIFY(capture(fixture, screenshotVariant(1, false) + "-settings"));
+            QVERIFY(fixture.press("settingsDefaults"));
+            QVERIFY(revealSettingsOption(fixture, "settingsRestoreDefaults"));
+            QVERIFY(fixture.press("settingsRestoreDefaults"));
+            QTRY_VERIFY(fixture.visible("settingsConfirmDefaults"));
+            QVERIFY(fixture.press("settingsConfirmDefaults"));
+            QTRY_VERIFY(!fixture.visible("settingsConfirmDefaults"));
+            QVERIFY(fixture.press("settingsStyling"));
+            QVERIFY(!fixture.visible("settingsJustificationTracking"));
+            QVERIFY(!fixture.visible("settingsHangingPunctuation"));
+            QVERIFY(!fixture.visible("settingsBeautifierSettings"));
+            QVERIFY(revealSettingsOption(fixture, "settingsWordSpacing"));
+            QVERIFY(fixture.press("settingsWordSpacing"));
+            QTRY_VERIFY_WITH_TIMEOUT(fixture.widget("settingsStylingPreview")
+                                             && fixture.widget("settingsStylingPreview")
+                                                        ->property("sample_ready")
+                                                        .toBool(),
+                                     20000);
+            QVERIFY(capture(fixture, screenshotVariant(1, false) + "-styling-word-spacing"));
+            QVERIFY(fixture.press("settingsWordSpacing_wide"));
+            QVERIFY(fixture.press("settingsWordSpacingClose"));
+            QTRY_VERIFY(!fixture.visible("settingsWordSpacingClose"));
+            QVERIFY(fixture.press("settingsSystem"));
+            QVERIFY(revealSettingsOption(fixture, "settingsEngine"));
+            QVERIFY(fixture.press("settingsEngine"));
+            QTRY_VERIFY(fixture.visible("settingsEngine_blaze"));
+            QVERIFY(fixture.press("settingsEngine_blaze"));
+        }
+        QVERIFY(fixture.press("settingsClose"));
+        QTRY_VERIFY(!fixture.visible("settingsClose") && !inspect().value("busy").toBool());
+        if (!zen)
+            QCOMPARE(inspect().value("word_spacing").toInt(), 120);
+        const auto savedPreferences = storage::readJson(fixture.paths.preferences());
+        QCOMPARE(savedPreferences.value("bold_reading").toString(), QString("bold"));
+        QVERIFY(savedPreferences.value("hanging_punctuation").toBool());
+        QVERIFY(savedPreferences.value("normalize_text_colors").toBool());
+        QVERIFY(savedPreferences.value("chapter_starts_spread").toBool());
+        if (!zen) {
+            QCOMPARE(savedPreferences.value("rendering_engine").toString(), QString("blaze"));
+            QCOMPARE(inspect().value("font_pixels").toInt(), defaultFontPixels());
+        }
+        QVERIFY(fixture.press("readingPage"));
+        QTRY_VERIFY(fixture.visible("readingMenuControlsTop"));
         const auto *search = zen ? "navigationSearch" : "readingMenuSearchOpen";
         QVERIFY(fixture.visible(search));
         QVERIFY(!zen || !fixture.visible("readingMenuSearchOpen"));

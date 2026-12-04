@@ -20,7 +20,7 @@ Some content needs whole-book layout even in chapter mode, including linked foot
 
 Blaze is the default. The profile preference `rendering_engine` selects `blaze` or `webkit` for the next book opening; missing or invalid values use Blaze. It is independent of Blaze's `rendering_mode`. Kobo discovers an executable `wpe/run` at the Kobalt installation root, but installing it does not activate WebKit. A selected renderer that is missing, or a build without WebKit support, reports an installation error without rejecting the publication or changing the saved preference. [Kobo build and packaging](building.md#kobo)
 
-`KOBALT_WPE_RENDERER` is an explicit developer override and takes precedence over the profile choice. On Linux desktop, point it to the executable renderer launcher. The opening resolves this choice once. Settings > System > Engine saves the preference; full settings access from an active WebKit session is still being integrated. A failed WebKit opening offers **Open with Blaze**, which retries that book and requested passage once while preserving the profile's WebKit choice. This option is unavailable while a developer override forces WebKit. The packaged Kobo profile uses `.adds/kobalt/userdata/settings.json`.
+`KOBALT_WPE_RENDERER` is an explicit developer override and takes precedence over the profile choice. On Linux desktop, point it to the executable renderer launcher. The opening resolves this choice once. Settings > System > Engine is available from either engine and saves the preference for the next opening. A failed WebKit opening offers **Open with Blaze**, which retries that book and requested passage once while preserving the profile's WebKit choice. This option is unavailable while a developer override forces WebKit. The packaged Kobo profile uses `.adds/kobalt/userdata/settings.json`.
 
 Only Blaze currently keeps a reusable closed document. A WebKit choice skips background Blaze preloading. Switching a retained Blaze session to WebKit drops the unused document through its existing worker-owned deleter.
 
@@ -28,14 +28,22 @@ For configuration-file recovery, close the reader, set `rendering_engine` to `bl
 
 The retained renderer uses native page pagination, including publisher page breaks and `(overflow-block: paged)`. The selected SDK patches and known count, fragmentation and writing-mode limits are documented in [native pagination adoption](webkit/WPE-PAG4.md).
 
-WebKit keeps one WebView, follows the shared reader's display refresh and damage rules, and uses shared bookmark, annotation and selection presentation. The reading menu exposes font size, contents, search and marks in Standard and Zen. Hold a word in ordinary reading to look it up in the dictionary. The reader can preview an adjacent page and return to the confirmed frame. Viewport margins and single/spread requests use the shared geometry, source position and font-relative spacing settings. The shared layout controls remain gated until appearance integration; each spine item begins a new spread.
+WebKit keeps one WebView, follows the shared reader's display refresh and damage rules, and uses shared bookmark, annotation and selection presentation. The shared Text, Layout and Settings panels provide supported appearance choices, presets, defaults and interface settings. Zen mode uses its normal focused menu and Settings page. Hold a word in ordinary reading to look it up in the dictionary. The reader can preview an adjacent page and return to the confirmed frame. Viewport margins and single/spread requests use the shared geometry, source position and font-relative spacing settings; each spine item begins a new spread.
+
+Appearance previews and native word/paragraph-spacing comparisons borrow that same
+retained view. Applying or canceling a draft keeps the authoritative passage;
+temporary comparisons use the current publication. Unsupported synthetic
+thickness, Bold Mode, normalization, tracking, hanging punctuation, vertical
+justification and chapter-start alignment controls stay hidden and their saved
+values survive other edits. Native Settings writes use the profile writer
+asynchronously. Book statistics and KOSync integration remain separate work.
 
 Confirmed font family, size and line spacing save per book without a page turn. Text size
 uses the shared density-aware 6–48 pt range, and line spacing uses 100–300%.
 Both reflow around the current source location.
 The host and renderer require wire version 9 together; older renderer installations
-are rejected cleanly. Additional typography and shared editing controls are still
-being integrated.
+are rejected cleanly. Further layout and normalization work remains separate
+from the supported typography controls.
 
 WebKit resolves publisher font declarations against Kobalt's shared reading and
 fallback font files, including decoded firmware and eligible sideloaded fonts.
@@ -50,8 +58,9 @@ remain under existing asset ownership. A selected family overrides ordinary text
 Publisher Fonts removes that override. Headings, code, MathML and SVG retain
 protected styling. Unavailable saved choices keep their names while displaying a
 fallback. Generic choices save globally and remain separate from per-book text
-and last-used typography. Variable axes and shared editing controls are still
-being integrated.
+and last-used typography. Available variable weight and optical-size axes use
+the shared Text controls. Presets and defaults ignore axes absent from the
+selected font while retaining their saved values.
 
 | Upstream behavior | WebKit integration |
 | --- | --- |

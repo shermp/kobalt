@@ -879,9 +879,37 @@ packaged FW4 runtime under ARM emulation, including rapid edits, resize, cancel
 during rendering, immediate reopening, apply during rendering and subsequent
 navigation with the same renderer. ASan/UBSan checks, existing Blaze editor
 regressions, quick native tests, Qt 5.2 syntax and source guards pass. Evidence is
-in `build/pag4/f3/preview/`. GUI panel access, unsupported-control handling and
-shared sample integration remain the next F3 work. No dependency, parser or
-saved-data format changes are needed for this preview ownership change.
+in `build/pag4/f3/preview/`.
+
+Text, Layout and Settings now use the shared interface, including presets,
+restoring defaults, header/footer editing, Zen Settings and the engine selector.
+The temporary WebKit font-size buttons are removed. Variable axes remain
+available; synthetic thickness and unsupported publisher/normalization/layout
+controls are hidden. Applying another setting or restoring defaults preserves
+their saved fields, including absent and legacy values. Static-font presets
+ignore unavailable axes instead of rejecting their supported choices.
+
+WebKit preference writes queue on the profile writer and merge only their
+changed fields. Word-spacing and paragraph-spacing comparisons render the
+current publication through a temporary facade over the retained view. Their
+cropping, scaling and comparisons run on the worker. They do not reuse Blaze
+layout samples or persistent sample-cache entries from another passage.
+Pagination's existing explanatory diagram stays a diagram. A native cover
+remains the current passage in the editor rather than gaining a Blaze text
+replacement. Temporary native frames omit annotation overlays because the
+retained view has already rolled back; the committed frame restores them.
+
+No dependency, rendering-policy, parser or saved-data format change is needed
+for this GUI integration. Full firmware UI and performance acceptance remain
+part of PAG4.4.
+
+The shared UI workflow passes with the native SDK, body-column control,
+ASan/UBSan and packaged FW4 renderer under ARM emulation. It covers native
+comparisons, preset saving, header/footer changes, defaults, unsupported-field
+preservation, engine selection and Zen dark mode. The F2 typography regressions,
+Blaze appearance lifecycle, quick native suite, Qt 5.2 syntax, source guards and
+formatting checks pass. Screen-review captures retain the unmodified Blaze
+baseline and existing review history; user review is still pending.
 
 ## Limits and next milestone
 

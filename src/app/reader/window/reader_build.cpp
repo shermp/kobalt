@@ -966,22 +966,8 @@ void Reader::buildToolbar()
     toolbarComposition.settings->setCheckable(true);
     toolbarButtons.settings = toolbarComposition.settings;
     if (session->usesWebKit()) {
-        for (auto *action :
-             { toolbarButtons.typography, toolbarButtons.layout, toolbarButtons.graph,
-               toolbarComposition.sync, toolbarComposition.settings })
+        for (auto *action : { toolbarButtons.graph, toolbarComposition.sync })
             action->setEnabled(false);
-        toolbarComposition.readingActions.append(toolbarComposition.bookmarks);
-        toolbarComposition.readingActions.append(toolbarComposition.search);
-        toolbarComposition.readingActions.append(toolbarComposition.annotate);
-        for (const int delta : { -2, 2 }) {
-            auto *button = new ui::Button(delta < 0 ? QStringLiteral("A−") : QStringLiteral("A+"),
-                                          topControls);
-            button->setObjectName(delta < 0 ? "rrWpeFontSmaller" : "rrWpeFontLarger");
-            toolbarComposition.readingActions.append(button);
-            top->addWidget(button);
-            connect(button, &QPushButton::clicked, this,
-                    [this, delta] { session->adjustWebKitFont(delta); });
-        }
     }
     toolbarComposition.clock = menuClock;
     toolbarComposition.session = menuSession;
@@ -1837,14 +1823,15 @@ void Reader::connectSettingsPage(SettingsPage section)
             connect(refreshStrengthButton, &QPushButton::clicked, this,
                     [this] { openPageTurnRefreshStrength(); });
         connect(settings->columnsButton, &QPushButton::clicked, this, [this, settings] {
-            settings->showColumns(settingsLandscapeColumns, settingsChapterSpread,
-                                  settingsColumnSpacing,
-                                  [this](bool landscape, bool chapters, int spacing) {
-                                      settingsLandscapeColumns = landscape;
-                                      settingsChapterSpread = chapters;
-                                      settingsColumnSpacing = spacing;
-                                      showSettingsPage(SettingsPage::Display);
-                                  });
+            settings->showColumns(
+                    settingsLandscapeColumns, settingsChapterSpread, settingsColumnSpacing,
+                    [this](bool landscape, bool chapters, int spacing) {
+                        settingsLandscapeColumns = landscape;
+                        settingsChapterSpread = chapters;
+                        settingsColumnSpacing = spacing;
+                        showSettingsPage(SettingsPage::Display);
+                    },
+                    !session->usesWebKit());
         });
         break;
     }
@@ -2603,6 +2590,8 @@ void Reader::showFontPicker()
                              : strings::get("reader.embedded_fonts").arg(embedded))
             : strings::get("reader.no_embedded_fonts") + '\n'
                     + strings::get("reader.uses_default_font").arg(fontDisplayName(serifFallback));
+    if (settings->usesWebKit())
+        items[personalCount].detail.clear(); // Native CSS resolves embedded fonts per passage.
     if (defaultIndex >= 0 && defaultIndex < items.size()) {
         auto &detail = items[defaultIndex].detail;
         if (!detail.isEmpty())

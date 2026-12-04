@@ -137,7 +137,8 @@ public:
     static QString renderingEngineLabel(const QString &engine);
     void showUpdateSettings();
     void showColumns(bool landscape, bool alignChapters, int spacing,
-                     std::function<void(bool, bool, int)> chosen);
+                     std::function<void(bool, bool, int)> chosen,
+                     bool chapterAlignmentAvailable = true);
     static QString columnSpacingLabel(int percent);
     enum class AdvancedText {
         WordSpacing,

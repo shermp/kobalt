@@ -1988,6 +1988,13 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
         const auto weight = webKitWeightAxis(frame.fontCatalog, family);
         const auto optical = webKitOpticalAxis(frame.fontCatalog, family);
         for (const auto *key : { "font_weight", "font_optical_size" }) {
+            // Presets and defaults also carry axes for fonts that do not
+            // provide them. Keep those saved fields while applying the
+            // supported text choices; a static font has no native axis edit.
+            if (family.isEmpty()
+                || (key == QStringLiteral("font_weight") ? !weight.available()
+                                                         : !optical.available()))
+                continue;
             const auto value = next.value(key);
             if (value != desired.value(key)) {
                 const auto number = value.toDouble(-1);

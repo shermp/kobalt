@@ -174,7 +174,7 @@ TextPresetView Reader::textPresetView(const Preset &preset)
     for (const auto &font : textPresetSettings()->fontCatalog())
         if (font.family.compare(face, Qt::CaseInsensitive) == 0) {
             view.font = ui::fontPreviewSource(font.family, font.files);
-            view.thickness = qBound(0, preset.weightSteps, 12);
+            view.thickness = session->usesWebKit() ? 0 : qBound(0, preset.weightSteps, 12);
             if (font.weightAxis.available())
                 view.axisWeight =
                         qBound(font.weightAxis.minimum, preset.fontWeight, font.weightAxis.maximum);
@@ -295,24 +295,24 @@ void Reader::saveTextPresets(QJsonObject next, const QVector<Preset> &presets,
                              std::function<void()> saved)
 {
     textpresets::store(next, presets);
-    writePreferences(next, [this, presets, saved = std::move(saved)](const QJsonObject &applied,
-                                                                     bool ok) {
-        if (!ok) {
-            appearanceEdit.setError(strings::get("text_presets.could_not_save"));
-            refresh();
-            return;
-        }
-        preferences = applied;
-        if (saved)
-            saved();
-        drawTextPresetTiles(presets);
-        syncTextPresets();
-        if (general && general->isVisible()) {
-            showTextPresetSettings();
-            fitSettings();
-        }
-        refresh();
-    });
+    writePreferences(
+            next, [this, presets, saved = std::move(saved)](const QJsonObject &applied, bool ok) {
+                if (!ok) {
+                    appearanceEdit.setError(strings::get("text_presets.could_not_save"));
+                    refresh();
+                    return;
+                }
+                preferences = applied;
+                if (saved)
+                    saved();
+                drawTextPresetTiles(presets);
+                syncTextPresets();
+                if (general && general->isVisible()) {
+                    showTextPresetSettings();
+                    fitSettings();
+                }
+                refresh();
+            });
 }
 
 void Reader::updateTextPreset(const QString &id)
@@ -515,7 +515,7 @@ TextSampleRequest Reader::textPresetSample(const Preset &preset)
     request.alignment = preset.alignment;
     // Automatic hyphenation follows the book, and the sample has no rules.
     request.hyphenate = preset.hyphenation == QLatin1String("on");
-    request.extraWeight = qBound(0, preset.weightSteps, 12);
+    request.extraWeight = session->usesWebKit() ? 0 : qBound(0, preset.weightSteps, 12);
     request.opticalSize = preset.opticalSize;
     // A face without a weight axis is read at its regular weight.
     for (const auto &font : session->fontCatalog())

@@ -2564,7 +2564,8 @@ void SettingsPanel::showUpdateSettings()
 }
 
 void SettingsPanel::showColumns(bool landscape, bool alignChapters, int spacing,
-                                std::function<void(bool, bool, int)> chosen)
+                                std::function<void(bool, bool, int)> chosen,
+                                bool chapterAlignmentAvailable)
 {
     if (sheet)
         return;
@@ -2588,6 +2589,7 @@ void SettingsPanel::showColumns(bool landscape, bool alignChapters, int spacing,
                                      strings::get("settings.chapter_spread_description"), false);
     rows->addWidget(columns);
     rows->addWidget(chapters);
+    chapters->setVisible(chapterAlignmentAvailable);
     columns->setChecked(landscape);
     chapters->setChecked(alignChapters);
     chapters->setEnabled(landscape);

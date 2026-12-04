@@ -1319,6 +1319,17 @@ void Reader::syncAnnotations()
             displayed = preview;
         }
     }
+    if (session->usesWebKit() && displayed != session) {
+        // The retained view has already rolled back from this temporary frame.
+        // A committed-page query cannot supply its annotation geometry. In
+        // particular, a cached synchronous completion would retry forever.
+        ++savedHighlightEpoch;
+        annotationImageKey = imageKey;
+        savedHighlightRects.clear();
+        annotationDraft->hideRectangles();
+        page->installAnnotationFrame({}, {});
+        return;
+    }
     const auto &markup = displayed->markup();
     const bool canShowActions =
             annotationMode && isVisible() && !lifecycleHidden && !services.suspended();

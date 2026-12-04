@@ -1134,6 +1134,34 @@ private slots:
         QTRY_VERIFY(!main->busy() && main->image() != applied);
         QVERIFY(main->turn(-1));
         QTRY_VERIFY(!main->busy() && main->image() == applied);
+        const auto beforeSamples = main->state();
+        StyleSampleRequest sampleRequest;
+        sampleRequest.settings = beforeSamples;
+        sampleRequest.key = "word_spacing";
+        sampleRequest.values = { 80, 100, 120 };
+        sampleRequest.thumbnail = { 160, 220 };
+        sampleRequest.crop = { 256, 200 };
+        sampleRequest.cancelled = std::make_shared<std::atomic_bool>(false);
+        StyleSample samples;
+        bool sampled = false;
+        renderWebKitStyleSample(*main, sampleRequest, this, [&](StyleSample result) {
+            samples = std::move(result);
+            sampled = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(sampled, 20000);
+        QVERIFY(samples.valid());
+        QCOMPARE(samples.spreads.size(), 3);
+        QCOMPARE(samples.crops.size(), 3);
+        QCOMPARE(main->image(), applied);
+        QCOMPARE(main->state(), beforeSamples);
+        QCOMPARE(main->resourceStats().value("renderer_pid"), renderer);
+        sampleRequest.cancelled->store(true);
+        sampled = false;
+        renderWebKitStyleSample(*main, sampleRequest, this, [&](StyleSample result) {
+            QVERIFY(!result.valid());
+            sampled = true;
+        });
+        QVERIFY(sampled);
         preview = std::make_unique<ReaderSession>(main->fontInputs(), main->placeholderFamily());
         comparison = std::make_unique<ReaderSession>(main->fontInputs(), main->placeholderFamily());
         ready = compared = false;

@@ -636,18 +636,23 @@ void Reader::syncAppearanceControls(bool pickingFont)
                                      .arg(QString::number(opticalSizeSlider->value()));
         opticalSizeSlider->valueLabel()->setText(caption);
     }
-    const auto bionic = settings->state().value("bold_reading").toString("off");
+    const auto bionic = settings->usesWebKit()
+            ? QStringLiteral("off")
+            : settings->state().value("bold_reading").toString("off");
     const bool normalWeight = bionic == "off";
     const auto weightAxis = settings->weightAxis();
     // The selected-font button follows the displayed page's appearance.
     const ui::SampleAppearance sampleAppearance{
-        normalWeight ? settings->state().value("weight_steps").toInt(settings->thickness()) : 0,
+        normalWeight && !settings->usesWebKit()
+                ? settings->state().value("weight_steps").toInt(settings->thickness())
+                : 0,
         bionic
     };
     choices->setFontAppearance(sampleAppearance);
     fontButton->setAppearance(sampleAppearance);
     for (auto *control : weightControls)
         control->setEnabled(normalWeight);
+    ui::controlRowOf(weightSlider)->setVisible(!settings->usesWebKit());
     ui::controlRowOf(variableWeightSlider)->setVisible(weightAxis.available());
     syncTextPresets();
     // Navigation places this panel above the bottom bar. Moving it below
@@ -782,12 +787,11 @@ void Reader::syncReadingControls()
     toolbarButtons.light->setChecked(lightPopup->isVisible()
                                      || appearanceEdit.destination()
                                              == AppearanceDestination::Light);
-    toolbarButtons.typography->setEnabled(!session->usesWebKit() && !session->busy());
-    toolbarButtons.layout->setEnabled(!session->usesWebKit() && !session->busy());
+    toolbarButtons.typography->setEnabled(!session->busy());
+    toolbarButtons.layout->setEnabled(!session->busy());
     // Settings applies the newest draft, or waits for the preview to open.
     // Its click handler ignores taps while a panel's changes apply.
-    toolbarButtons.settings->setEnabled(!session->usesWebKit()
-                                        && (!session->busy() || appearanceEdit.applying()));
+    toolbarButtons.settings->setEnabled(!session->busy() || appearanceEdit.applying());
     toolbarButtons.typography->setChecked(!settingsVisible() && appearanceEdit.panelOpen()
                                           && panels->currentIndex() == 0);
     toolbarButtons.layout->setChecked(!settingsVisible() && appearanceEdit.panelOpen()
@@ -801,8 +805,7 @@ void Reader::syncReadingControls()
     for (auto *action : std::initializer_list<QWidget *>{ toolbarComposition.exitAction,
                                                           toolbarComposition.settings })
         if (action)
-            action->setVisible(!settingsOpen
-                               && (standardActions || action == toolbarComposition.exitAction));
+            action->setVisible(!settingsOpen);
     toolbarComposition.search->setVisible(!settingsOpen && !zen);
     const bool bookmarksShown = features::enabled(preferences, features::Bookmarks);
     const bool annotationsShown = features::enabled(preferences, features::Annotations);
