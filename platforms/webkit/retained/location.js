@@ -156,6 +156,20 @@ function sourceExtent(anchor) {
     return [first < index.units.length ? index.units[first].start : index.total, index.total];
 }
 
+// Publisher pagebreaks are often empty or hidden. Resolve their source order
+// without asking for layout geometry or changing the displayed passage.
+function sourceMarkers(fragments) {
+    if (!Array.isArray(fragments) || !fragments.length || fragments.length > 16) return [];
+    return fragments.map(fragment => {
+        if (typeof fragment !== 'string') return [];
+        const element = fragment ? document.getElementById(fragment) : document.body;
+        const path = elementPath(element);
+        if (!path) return [];
+        const extent = sourceExtent([path, -1, true, 0]);
+        return extent.length ? [[path, -1, true], extent] : [];
+    });
+}
+
 function sourceFractionPosition(fraction) {
     const index = sourceUnitIndex();
     if (!index || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return null;

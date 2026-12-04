@@ -351,9 +351,10 @@ void readTiming(JSCValue *value, View::LayoutTiming &timing)
     }
 }
 
-bool readWordAnchor(JSCValue *value, Location &out)
+bool readWordAnchor(JSCValue *value, Location &out, int minimumOffset = 0)
 {
-    if (!value || !jsc_value_is_array(value) || !integer(value, 1, 0, 2 * 1024 * 1024, out.offset))
+    if (!value || !jsc_value_is_array(value)
+        || !integer(value, 1, minimumOffset, 2 * 1024 * 1024, out.offset))
         return false;
     g_autoptr(JSCValue) path = jsc_value_object_get_property_at_index(value, 0);
     g_autoptr(JSCValue) after = jsc_value_object_get_property_at_index(value, 2);
@@ -624,6 +625,74 @@ View::~View()
     if (appearance)
         webkit_user_style_sheet_unref(appearance);
     g_clear_object(&cancellable);
+}
+
+void View::sourceMarkers(const std::vector<std::string> &fragments,
+                         std::function<void(std::vector<SourceMarker>)> done)
+{
+    if (!confirmed || completion || fragments.empty() || fragments.size() > 16)
+        return done({});
+    GVariantBuilder args, names;
+    g_variant_builder_init(&args, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_init(&names, G_VARIANT_TYPE_VARDICT);
+    for (size_t i = 0; i < fragments.size(); ++i) {
+        const auto &fragment = fragments[i];
+        if (fragment.size() > 512 || fragment.find('\0') != std::string::npos
+            || !g_utf8_validate(fragment.data(), fragment.size(), nullptr)) {
+            g_variant_builder_clear(&names);
+            g_variant_builder_clear(&args);
+            return done({});
+        }
+        g_variant_builder_add(&names, "{sv}", std::to_string(i).c_str(),
+                              g_variant_new_string(fragment.c_str()));
+    }
+    g_variant_builder_add(&args, "{sv}", "names", g_variant_builder_end(&names));
+    g_variant_builder_add(&args, "{sv}", "count", g_variant_new_uint32(fragments.size()));
+    g_autoptr(GVariant) parameters = g_variant_ref_sink(g_variant_builder_end(&args));
+    static const std::string script = std::string(sourceLocationScript)
+            + "\nreturn sourceMarkers(Array.from({length:count}, (_,i) => names[i]));";
+    using Completion = std::function<void(std::vector<SourceMarker>)>;
+
+    struct Pending
+    {
+        Completion done;
+        size_t count;
+    };
+
+    webkit_web_view_call_async_javascript_function(
+            view, script.c_str(), script.size(), parameters, world, nullptr, nullptr,
+            +[](GObject *source, GAsyncResult *result, gpointer data) {
+                const std::unique_ptr<Pending> pending(static_cast<Pending *>(data));
+                g_autoptr(JSCValue) value = webkit_web_view_call_async_javascript_function_finish(
+                        WEBKIT_WEB_VIEW(source), result, nullptr);
+                g_autoptr(JSCValue) length = value && jsc_value_is_array(value)
+                        ? jsc_value_object_get_property(value, "length")
+                        : nullptr;
+                if (!length || jsc_value_to_int32(length) != int(pending->count))
+                    return pending->done({});
+                std::vector<SourceMarker> markers;
+                for (size_t i = 0; i < pending->count; ++i) {
+                    g_autoptr(JSCValue) row = jsc_value_object_get_property_at_index(value, i);
+                    g_autoptr(JSCValue) anchor = row && jsc_value_is_array(row)
+                            ? jsc_value_object_get_property_at_index(row, 0)
+                            : nullptr;
+                    g_autoptr(JSCValue) extent = row && jsc_value_is_array(row)
+                            ? jsc_value_object_get_property_at_index(row, 1)
+                            : nullptr;
+                    SourceMarker marker;
+                    int before, total;
+                    if (readWordAnchor(anchor, marker.anchor, -1) && extent
+                        && jsc_value_is_array(extent)
+                        && integer(extent, 0, 0, SourceExtent::maximum, before)
+                        && integer(extent, 1, 1, SourceExtent::maximum, total) && before <= total)
+                        marker.source = { true, unsigned(before), unsigned(total) };
+                    else
+                        marker = {};
+                    markers.push_back(std::move(marker));
+                }
+                pending->done(std::move(markers));
+            },
+            new Pending{ std::move(done), fragments.size() });
 }
 
 void View::wordAt(unsigned x, unsigned y, std::function<void(Word)> done)

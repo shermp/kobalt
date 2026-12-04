@@ -72,6 +72,114 @@ struct BookAnchor
     }
 };
 
+constexpr unsigned maxSourceMarkers = 16;
+
+struct BookMarkers
+{
+    std::vector<std::string> fragments;
+
+    std::string encode() const
+    {
+        std::string data;
+        put(data, fragments.size(), 1);
+        for (const auto &fragment : fragments) {
+            put(data, fragment.size(), 2);
+            data += fragment;
+        }
+        return data;
+    }
+
+    bool decode(const std::string &data)
+    {
+        if (data.empty())
+            return false;
+        const auto count = read(data.data(), 1);
+        if (!count || count > maxSourceMarkers)
+            return false;
+        size_t offset = 1;
+        fragments.clear();
+        for (unsigned i = 0; i < count; ++i) {
+            if (data.size() - offset < 2)
+                return false;
+            const auto size = read(data.data() + offset, 2);
+            offset += 2;
+            if (size > maxFragmentBytes || size > data.size() - offset)
+                return false;
+            auto fragment = data.substr(offset, size);
+            if (fragment.find('\0') != std::string::npos)
+                return false;
+            fragments.push_back(std::move(fragment));
+            offset += size;
+        }
+        return offset == data.size();
+    }
+};
+
+struct BookSourceMarker
+{
+    BookAnchor anchor;
+    retained::SourceExtent source;
+};
+
+struct BookMarkersReply
+{
+    std::vector<BookSourceMarker> markers;
+
+    std::string encode() const
+    {
+        std::string data;
+        put(data, markers.size(), 1);
+        for (const auto &marker : markers) {
+            put(data, marker.source.ready, 1);
+            if (!marker.source.ready)
+                continue;
+            std::string anchor;
+            marker.anchor.append(anchor);
+            put(data, anchor.size(), 2);
+            data += anchor;
+            put(data, marker.source.before, 4);
+            put(data, marker.source.total, 4);
+        }
+        return data;
+    }
+
+    bool decode(const std::string &data)
+    {
+        if (data.empty())
+            return false;
+        const auto count = read(data.data(), 1);
+        if (!count || count > maxSourceMarkers)
+            return false;
+        size_t offset = 1;
+        markers.clear();
+        for (unsigned i = 0; i < count; ++i) {
+            if (offset == data.size())
+                return false;
+            const auto ready = read(data.data() + offset++, 1);
+            if (ready > 1)
+                return false;
+            BookSourceMarker marker;
+            if (ready) {
+                if (data.size() - offset < 2)
+                    return false;
+                const auto size = read(data.data() + offset, 2);
+                offset += 2;
+                if (data.size() - offset < 8 || size > data.size() - offset - 8
+                    || !marker.anchor.decode(data.substr(offset, size), 0))
+                    return false;
+                offset += size;
+                marker.source = { true, uint32_t(read(data.data() + offset, 4)),
+                                  uint32_t(read(data.data() + offset + 4, 4)) };
+                offset += 8;
+                if (!marker.source.valid())
+                    return false;
+            }
+            markers.push_back(std::move(marker));
+        }
+        return offset == data.size();
+    }
+};
+
 struct BookPage
 {
     FrameSpec frame;

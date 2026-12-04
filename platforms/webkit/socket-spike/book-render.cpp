@@ -97,7 +97,8 @@ bool BookRender::receive(const Message &message)
     }
     if (message.type == ResourceData)
         return resourceData(message.payload);
-    if (message.type == BookWordAt || message.type == BookRangeRects)
+    if (message.type == BookWordAt || message.type == BookRangeRects
+        || message.type == BookSourceMarkers)
         return query(message);
     if (message.type != spike::RenderBookPage)
         return false;
@@ -128,8 +129,12 @@ bool BookRender::receive(const Message &message)
 bool BookRender::query(const Message &message)
 {
     const bool word = message.type == BookWordAt;
-    const auto type = word ? BookWordReply : BookRangeReply;
-    if (queryId || (word ? message.payload.size() != 28 : message.payload.size() < 40))
+    const bool markers = message.type == BookSourceMarkers;
+    const auto type = markers ? BookSourceMarkersReply : word ? BookWordReply : BookRangeReply;
+    if (queryId
+        || (markers        ? message.payload.size() < 27
+                    : word ? message.payload.size() != 28
+                           : message.payload.size() < 40))
         return false;
     const auto *data = message.payload.data();
     const auto revision = Revision::decode(data);
@@ -138,6 +143,24 @@ bool BookRender::query(const Message &message)
         return true;
     }
     queryId = message.id;
+    if (markers) {
+        BookMarkers request;
+        if (!request.decode(message.payload.substr(24))) {
+            queryId = 0;
+            return false;
+        }
+        view->sourceMarkers(
+                request.fragments,
+                [this, revision, type](const std::vector<retained::SourceMarker> &rows) {
+                    BookMarkersReply result;
+                    for (const auto &row : rows)
+                        result.markers.push_back(
+                                { { row.anchor.path, row.anchor.offset, row.anchor.after },
+                                  row.source });
+                    finishQuery(type, revision, rows.empty() ? std::string() : result.encode());
+                });
+        return true;
+    }
     if (word) {
         view->wordAt(unsigned(read(data + 24, 2)), unsigned(read(data + 26, 2)),
                      [this, revision, type](retained::Word word) {

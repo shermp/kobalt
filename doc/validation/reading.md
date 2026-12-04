@@ -42,6 +42,13 @@ KOBALT_WPE_RENDERER=/path/to/wpe-book-renderer \
 
 This exercises the shared position across Blaze and WebKit, first-render cancellation, renderer recovery and the release of publication resources. [WebKit build and device validation](../webkit/WPE-M7-validation.md)
 
+The Linux-only opt-in target `kobalt-webkit-source-markers-tests` uses the same
+regression runtime and accepts the paired renderer path as its sole argument.
+Build it with the desktop CMake preset, then run it through `run-test.cmake` with
+`TEST_ARGUMENTS` set to that path. It requires the prepared WebKit runtime closure;
+it is excluded from public CTest lanes and does not launch a visible window.
+Use the sanitizer preset for host and renderer when checking marker lifetimes.
+
 `ui.openingCoverLayout` checks cover placement, the centred group with a cover of any shape and with the logo, the text's distance from the cover's bottom edge, immediate branding, first-frame tile covers, native handoff and missing-cover fallback. `ui.openingHandoffLayout` checks that protected and remembered native routes keep the normal cover, bar and status positions, complete the bar, and show the destination and redirect icon in both themes, including missing covers and small screens. `ui.openingCoverUpgrade` checks sharper cover selection and asynchronous replacement of a displayed thumbnail. `ui.openingCoverDamage` checks that identical displayed pixels do not repaint, changed covers damage only their own surface, and progress leaves the cover untouched. `ui.openingMessages` checks both initial messages, the shared delayed message and the centered, fixed status area. `engine.local-reader` checks that reuse notifications agree with retained and parsed-book cache hits, including cache invalidation and cancelled opening. The loading gallery includes preparing, reopening, delayed status, missing cover and native handoff. These checks do not measure physical Kobo flashes or cover-loading latency.
 
 `ui.openingLogoSplash` checks the centered logo, presentation without labels or progress controls, transition to live controls, and cancellation before first paint. The loading gallery includes the logo splash in each viewport and theme. Kobo diagnostics record `opening-first-frame` from Kobalt’s accepted opening to its first painted frame, with `candidate_ms`, `first_frame_ms` and `loading_frame_ms` in the opening timings. These measurements start after Nickel hands over the request and do not measure the physical panel refresh.

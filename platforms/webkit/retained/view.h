@@ -34,6 +34,12 @@ struct Rect
     unsigned x, y, width, height;
 };
 
+struct SourceMarker
+{
+    Location anchor;
+    SourceExtent source;
+};
+
 struct RangeGeometry
 {
     struct Edge
@@ -89,6 +95,8 @@ public:
 #endif
     void wordAt(unsigned x, unsigned y, std::function<void(Word)>);
     void rangeRects(const Location &start, const Location &end, std::function<void(RangeGeometry)>);
+    void sourceMarkers(const std::vector<std::string> &fragments,
+                       std::function<void(std::vector<SourceMarker>)>);
 
     std::optional<PageInfo> pageInfo() const { return confirmed; }
 

@@ -1125,6 +1125,29 @@ round 9 adds these controls while preserving earlier contexts and original
 checksums. Evidence is in `build/pag4/f5/publisher-navigation/`; physical Forma
 acceptance and the user's review remain pending.
 
+### F5 — native source-marker queries
+
+The retained renderer can now resolve a bounded batch of publisher fragment IDs
+to source locations and counted source extents in its displayed DOM. Empty IDs
+name the body. Empty or hidden pagebreak markers retain their source order;
+missing IDs and targets outside the body remain unavailable in their result
+slots. The query uses the existing bounded source index without layout work,
+navigation or a second view. It does not parse XHTML on the host.
+
+Wire version 13 adds these queries and their validated replies. Batches are
+limited to 16 IDs of at most 512 UTF-8 bytes each, with bounded source paths and
+extents. Host replies belong to the displayed revision; foreground reflow
+discards a superseded query. This is the source-resolution foundation for
+current publisher labels and main-text boundaries; those consumers remain
+separate work. Saved source locations, SDK inputs and pagination are unchanged.
+
+Focused host checks pass with native, control, packaged ARM and ASan/UBSan
+renderers. They cover hidden and Unicode markers, missing and outside-body IDs,
+reflow stability, unchanged displayed pixels and foreground supersession.
+Wire bounds and Unicode location checks also pass under sanitizers. The fresh
+ARM package and logs are in `build/pag4/f5/source-markers/`. The existing
+compositor probe was left intact rather than reviving its older API assumptions.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

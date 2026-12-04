@@ -998,4 +998,12 @@ if(BUILD_TESTING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_compile_definitions(wpe-pag3-margin-host PRIVATE KOBALT_TEST_ZIP="${KOBALT_TEST_ZIP}")
     target_compile_options(wpe-pag3-margin-host PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(wpe-pag3-margin-host PRIVATE kobalt-regression-runtime)
+
+    add_executable(kobalt-webkit-source-markers-tests EXCLUDE_FROM_ALL
+        "${KOBALT_ROOT}/tests/model/webkit_source_markers.cpp")
+    set_target_properties(kobalt-webkit-source-markers-tests PROPERTIES AUTOMOC OFF)
+    target_include_directories(kobalt-webkit-source-markers-tests PRIVATE "${KOBALT_ROOT}/tests/support")
+    target_compile_definitions(kobalt-webkit-source-markers-tests PRIVATE KOBALT_TEST_ZIP="${KOBALT_TEST_ZIP}")
+    target_compile_options(kobalt-webkit-source-markers-tests PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(kobalt-webkit-source-markers-tests PRIVATE kobalt-regression-runtime)
 endif()

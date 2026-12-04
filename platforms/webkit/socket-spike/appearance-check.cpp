@@ -68,5 +68,38 @@ int main()
         if (decoded.decode(frame.encode(page.frame)))
             return 1;
     }
-    std::puts("Appearance, source percentage and source extent wire checks passed");
+    spike::BookMarkers request{ { "", "p12", "尾" } }, requestCopy;
+    const auto requestBytes = request.encode();
+    if (!requestCopy.decode(requestBytes) || requestCopy.fragments != request.fragments)
+        return 1;
+    for (size_t i = 0; i < requestBytes.size(); ++i)
+        if (requestCopy.decode(requestBytes.substr(0, i)))
+            return 1;
+    if (requestCopy.decode(requestBytes + "x")
+        || requestCopy.decode(spike::BookMarkers{ { std::string(513, 'x') } }.encode())
+        || requestCopy.decode(spike::BookMarkers{ { std::string(1, '\0') } }.encode())
+        || requestCopy.decode(spike::BookMarkers{ std::vector<std::string>(17) }.encode()))
+        return 1;
+    spike::BookMarkersReply reply, replyCopy;
+    reply.markers = { { { { 1, 2 }, -1, true }, { true, 25, 100 } }, {} };
+    const auto replyBytes = reply.encode();
+    if (!replyCopy.decode(replyBytes) || replyCopy.markers.size() != 2
+        || replyCopy.markers[0].anchor.path != reply.markers[0].anchor.path
+        || replyCopy.markers[0].anchor.offset != -1 || replyCopy.markers[0].source.before != 25
+        || replyCopy.markers[1].source.ready)
+        return 1;
+    for (size_t i = 0; i < replyBytes.size(); ++i)
+        if (replyCopy.decode(replyBytes.substr(0, i)))
+            return 1;
+    auto invalidReply = replyBytes;
+    invalidReply[1] = 2;
+    if (replyCopy.decode(invalidReply) || replyCopy.decode(replyBytes + "x"))
+        return 1;
+    reply.markers[0].source.before = 101;
+    if (replyCopy.decode(reply.encode()))
+        return 1;
+    reply.markers.assign(16, { { std::vector<uint32_t>(128, 1), -1, true }, { true, 0, 100 } });
+    if (reply.encode().size() > spike::maxPayload || !replyCopy.decode(reply.encode()))
+        return 1;
+    std::puts("Appearance, source percentage, extent and marker wire checks passed");
 }

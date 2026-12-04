@@ -309,6 +309,29 @@ void BookClient::rangeGeometry(const QString &start, const QString &end,
                [finished](QueryReply reply) { finished(std::move(reply.range)); });
 }
 
+void BookClient::sourceMarkers(const QStringList &fragments,
+                               std::function<void(QVector<SourceMarker>)> finished)
+{
+    if (fragments.isEmpty() || fragments.size() > int(spike::maxSourceMarkers)) {
+        finished({});
+        return;
+    }
+    spike::BookMarkers request;
+    for (const auto &fragment : fragments) {
+        const auto bytes = fragment.toUtf8();
+        if (bytes.size() > int(spike::maxFragmentBytes) || fragment.contains(QChar(0))) {
+            finished({});
+            return;
+        }
+        request.fragments.emplace_back(bytes.constData(), size_t(bytes.size()));
+    }
+    startQuery(spike::BookSourceMarkers, request.encode(),
+               [finished, count = fragments.size()](QueryReply reply) {
+                   finished(reply.markers.size() == count ? std::move(reply.markers)
+                                                          : QVector<SourceMarker>{});
+               });
+}
+
 void BookClient::startQuery(spike::Type type, std::string payload,
                             std::function<void(QueryReply)> finished)
 {
@@ -329,7 +352,9 @@ void BookClient::startQuery(spike::Type type, std::string payload,
     }
     query_ = std::move(finished);
     queryId_ = next_ + 1;
-    queryReply_ = type == spike::BookWordAt ? spike::BookWordReply : spike::BookRangeReply;
+    queryReply_ = type == spike::BookSourceMarkers ? spike::BookSourceMarkersReply
+            : type == spike::BookWordAt            ? spike::BookWordReply
+                                                   : spike::BookRangeReply;
     queryRevision_ = displayed_.revision;
     queryViewport_ = displayed_.viewport;
     querySize_ = queryViewport_.content.size();
@@ -629,6 +654,32 @@ bool BookClient::handle(const spike::Message &message)
         resource(message);
         return true;
     }
+    if (message.type == spike::BookSourceMarkersReply) {
+        if (!query_ || message.id != queryId_ || message.type != queryReply_)
+            return false;
+        QVector<SourceMarker> markers;
+        if (!message.payload.empty()) {
+            spike::BookMarkersReply result;
+            if (!result.decode(message.payload))
+                return false;
+            if (!complete_ && queryRevision_ == displayed_.revision) {
+                for (const auto &row : result.markers) {
+                    SourceMarker marker;
+                    if (row.source.valid()) {
+                        marker.anchor.href = displayed_.anchor.href;
+                        marker.anchor.offset = row.anchor.offset;
+                        marker.anchor.after = row.anchor.after;
+                        for (const auto index : row.anchor.path)
+                            marker.anchor.path.append(int(index));
+                        marker.source = row.source;
+                    }
+                    markers.append(std::move(marker));
+                }
+            }
+        }
+        finishQuery({ {}, {}, std::move(markers) });
+        return true;
+    }
     if (message.type == spike::BookWordReply) {
         if (!query_ || message.id != queryId_ || message.type != queryReply_)
             return false;
@@ -655,7 +706,7 @@ bool BookClient::handle(const spike::Message &message)
                          { QRect(result.x, result.y, result.width, result.height) } };
             }
         }
-        finishQuery({ std::move(word), {} });
+        finishQuery({ std::move(word), {}, {} });
         return true;
     }
     if (message.type == spike::BookRangeReply) {
@@ -703,7 +754,7 @@ bool BookClient::handle(const spike::Message &message)
         }
         if (complete_ || !(queryRevision_ == displayed_.revision))
             result = {};
-        finishQuery({ {}, std::move(result) });
+        finishQuery({ {}, std::move(result), {} });
         return true;
     }
     if (!reserved_ || message.id != renderId_)

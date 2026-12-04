@@ -58,6 +58,12 @@ struct Page
     QString error;
 };
 
+struct SourceMarker
+{
+    Location anchor;
+    retained::SourceExtent source;
+};
+
 class BookClient final : public QObject
 {
 public:
@@ -96,6 +102,9 @@ public:
     void rangeRects(const QString &start, const QString &end, std::function<void(QVector<QRect>)>);
     void rangeGeometry(const QString &start, const QString &end,
                        std::function<void(AnnotationGeometry)>);
+    // Resolves only the displayed spine document. Empty fragments name its body;
+    // missing IDs remain unavailable in their corresponding result slot.
+    void sourceMarkers(const QStringList &fragments, std::function<void(QVector<SourceMarker>)>);
     void searchText(const QString &, SearchCursor, SearchScope, bool first,
                     std::shared_ptr<std::atomic_bool>, std::function<void(SearchBatch)>);
     // Close detaches completions immediately. The object deletes itself after
@@ -125,6 +134,7 @@ private:
     {
         WordSelection word;
         AnnotationGeometry range;
+        QVector<SourceMarker> markers;
     };
 
     void startQuery(spike::Type, std::string, std::function<void(QueryReply)>);
