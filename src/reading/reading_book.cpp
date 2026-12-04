@@ -575,6 +575,9 @@ void ReadingBook::rememberAppearance()
         for (const auto *key : appearance::fallbackFontKeys)
             if (state.contains(key))
                 appearance[key] = state.value(key);
+        for (const auto *key : appearance::nativeNormalizationKeys)
+            if (state.contains(key))
+                appearance[key] = state.value(key);
         for (const auto *key : { "paragraph_spacing", "paragraph_indent", "word_spacing",
                                  "widows_orphans", "dark_mode", "hide_nonlinear_fragments" })
             if (state.contains(key))

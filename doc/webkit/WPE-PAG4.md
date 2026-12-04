@@ -937,8 +937,8 @@ middle and last items, intentional note links, source bookmarks, temporary
 preview policy, filtered totals, the shared Settings checkbox and reopening.
 Admission/defaults models, F2/F3 regressions, Blaze appearance checks, quick
 native tests, Qt 5.2 syntax and source guards pass. Evidence and the opened
-Styling capture are in `build/pag4/f4/nonlinear/`. Remaining F4 work includes bounded
-normalization; native chapter-start alignment is still
+Styling capture are in `build/pag4/f4/nonlinear/`. The following increments cover
+user stylesheets and normalization. Native chapter-start alignment is still
 fixed to a fresh spread.
 
 ### F4 — user stylesheets
@@ -966,7 +966,45 @@ malformed-packet checks pass, including under sanitizers. Existing native
 typography and Blaze stylesheet regressions, quick native tests, Qt 5.2 syntax,
 source guards and formatting pass. Evidence and the matching checksummed ARM
 package are in `build/pag4/f4/user-style/`. No physical Forma UI acceptance is
-claimed for this increment; normalization controls remain separate work.
+claimed for this increment. Native normalization is covered below.
+
+### F4 — native normalization
+
+The shared Styling modal exposes native page-margin, bounded chapter-spacing,
+text-color and light-weight rules individually. Its existing unsupported
+opening-letter/paragraph transformations and combined presets stay hidden; saved
+values survive native edits. The shared row summary describes customization
+without promising a hidden preset picker.
+
+Page margins are now conditional rather than unconditionally stripped. Turning
+the rule off restores HTML/body publisher margins and padding inside the Layout
+viewport. Chapter-spacing markers target an initial heading or forced page-break
+block with positive spacing, skipping graphics, background images and negative
+spacing. Color normalization shares the retained theme palette and keeps graphic
+colors/paper. Native CSS light weights are raised to regular in ordinary text;
+selected variable weights below their catalog regular value are raised only for
+rendering. Saved axis values and protected content remain intact. Explicit
+publisher variation axes are retained rather than guessing their regular value.
+
+Styles and attribute markers preserve source paths. Wire version 11 adds a
+validated normalization bit field to the 94-byte book request header. Color-only
+changes retain layout identity and learned counts; spacing/weight changes reflow.
+Rendering policy 31 requests repagination. Parsed content and saved-data schemas
+are unchanged, and no user data is cleared. The existing WebKit SDK and dependency
+patches are reused. Native chapter-start alignment remains a fresh spread for
+each spine item; filling a spread across source documents is deferred because it
+needs a different cross-document geometry contract for navigation and annotations.
+
+Native, control, packaged ARM and ASan/UBSan reader checks pass for independent
+rules, exact restoration when disabled, source anchors, preserved selected-axis
+values, opening-illustration spacing, palette/count identity, dark-mode interaction,
+the real Settings modal and persistence. Wire bit-field and layout/paint identity
+checks pass, including under sanitizers. Native typography, shared standard/Zen
+appearance controls, Blaze normalization, quick native tests, Qt 5.2 syntax,
+source guards and formatting pass. Evidence and the matching ARM package are in
+`build/pag4/f4/normalization/`. Review round 5 retains earlier feedback and adds
+the opened modal and Styling entry point; no reviewer verdict is invented.
+Physical Forma UI/performance acceptance remains part of PAG4.4.
 
 ## Limits and next milestone
 

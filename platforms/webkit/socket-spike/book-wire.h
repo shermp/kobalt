@@ -106,6 +106,12 @@ struct BookPage
         put(data, unsigned(appearance.widowsOrphans), 1);
         put(data, unsigned(appearance.hyphenation), 1);
         put(data, appearance.darkMode, 1);
+        put(data,
+            unsigned(appearance.normalizePageMargins)
+                    | (unsigned(appearance.reduceChapterSpacing) << 1)
+                    | (unsigned(appearance.normalizeTextColors) << 2)
+                    | (unsigned(appearance.normalizeLightWeights) << 3),
+            1);
         put(data, language.size(), 2);
         data += appearance.fontFamily;
         for (const auto &family : appearance.genericFamilies)
@@ -121,7 +127,7 @@ struct BookPage
 
     bool decode(const std::string &data)
     {
-        constexpr unsigned header = 93;
+        constexpr unsigned header = 94;
         if (data.size() < header || !FrameSpec::decode(data, frame) || frame.color)
             return false;
         const auto *p = data.data();
@@ -155,10 +161,15 @@ struct BookPage
         appearance.wordSpacing = uint8_t(read(p + 87, 1));
         appearance.widowsOrphans = retained::WidowsOrphans(read(p + 88, 1));
         appearance.hyphenation = retained::Hyphenation(read(p + 89, 1));
-        const auto dark = read(p + 90, 1), languageSize = read(p + 91, 2);
-        if (dark > 1 || !languageSize || languageSize > maxBookLanguage)
+        const auto dark = read(p + 90, 1), normalization = read(p + 91, 1),
+                   languageSize = read(p + 92, 2);
+        if (dark > 1 || normalization > 15 || !languageSize || languageSize > maxBookLanguage)
             return false;
         appearance.darkMode = dark;
+        appearance.normalizePageMargins = normalization & 1;
+        appearance.reduceChapterSpacing = normalization & 2;
+        appearance.normalizeTextColors = normalization & 4;
+        appearance.normalizeLightWeights = normalization & 8;
         const auto end = header + namesSize + languageSize + uriSize + hrefSize + fragmentSize;
         if (!revision.document || !revision.layout || !revision.frame
             || fontSize > retained::Appearance::maxFontFamilyBytes

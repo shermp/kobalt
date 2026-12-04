@@ -2,12 +2,12 @@
 
 namespace retained {
 inline constexpr char readerStyle[] = R"CSS(
-    html { overflow: hidden !important; margin: 0 !important; background: white !important;
+    html { overflow: hidden !important; margin: 0; background: white !important;
            font-size: var(--reader-font-size, 18px) !important; }
     body {
         box-sizing: border-box !important;
-        margin: 0 !important;
-        padding: 0 !important;
+        margin: 0;
+        padding: 0;
 )CSS"
 #ifndef KOBALT_WPE_NATIVE_PAGINATION
                                       R"CSS(

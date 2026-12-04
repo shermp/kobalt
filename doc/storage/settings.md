@@ -53,7 +53,7 @@ optical-size fields in `last_text_layout`, preserving the other text settings.
 Axis fields update only for fonts that support them or after a confirmed axis edit.
 Confirmed margins, automatic landscape spreads,
 column spacing, paragraph spacing/indent, word spacing, widows/orphans, dark mode,
-nonlinear traversal
+nonlinear traversal and the four supported normalization rules
 and generic-family fallbacks use the existing global keys. Generic
 fallbacks are not copied into per-book text or `last_text_layout`; an unavailable
 saved fallback retains its name while displaying a bundled default.

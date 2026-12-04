@@ -1,13 +1,16 @@
 // Restore publisher styles before each full reflow, so responsive CSS is measured
 // at the current viewport. Retained page turns never call this helper.
 function applyReadingStyles(weight, normalWeight, opticalSize, alignment,
-                           paragraphSpacing, paragraphIndent, wordSpacing, darkMode, protectedText) {
+                           paragraphSpacing, paragraphIndent, wordSpacing, darkMode, protectedText,
+                           chapterSpacing = false, textColors = false, lightWeights = false) {
     const root = document.documentElement;
     const gate = 'data-kobalt-reading-style';
     const heavy = 'data-kobalt-heavy';
     const prose = 'data-kobalt-prose';
     const paragraph = 'data-kobalt-paragraph';
     const spacing = 'data-kobalt-paragraph-spacing';
+    const chapter = 'data-kobalt-chapter-start';
+    const light = 'data-kobalt-light';
     const paragraphRules = paragraphSpacing >= 0 || paragraphIndent >= 0;
     const needsBlocks = alignment || paragraphRules || wordSpacing !== 100;
     const axes = '--kobalt-axes';
@@ -41,7 +44,7 @@ function applyReadingStyles(weight, normalWeight, opticalSize, alignment,
         }
     }
     globalThis.kobaltReadingStyles = null;
-    if (!weight && !opticalSize && !needsBlocks && !darkMode)
+    if (!weight && !opticalSize && !needsBlocks && !darkMode && !chapterSpacing && !textColors && !lightWeights)
         return;
 
     const rows = [];
@@ -50,17 +53,33 @@ function applyReadingStyles(weight, normalWeight, opticalSize, alignment,
     for (const node of nodes) {
         const protectedRoot = node.matches(protectedText);
         const axesEligible = protectedRoot || !node.closest(protectedText);
-        if (!axesEligible && !needsBlocks && !darkMode)
+        if (!axesEligible && !needsBlocks && !darkMode && !chapterSpacing && !textColors)
             continue;
         const style = getComputedStyle(node);
         const row = {node, protectedRoot, axesEligible, align: style.textAlign, weight: style.fontWeight,
                    variations: style.fontVariationSettings,
                    optical: style.getPropertyValue('font-optical-sizing') || 'auto'};
-        if (darkMode) {
+        if (darkMode || textColors) {
             row.ink = style.color;
             row.paperColor = style.backgroundColor;
             row.paperImage = style.backgroundImage;
             row.fill = style.getPropertyValue('-webkit-text-fill-color') || style.color;
+        }
+        if (chapterSpacing) {
+            const breaks = new Set(['page', 'always', 'left', 'right', 'recto', 'verso']);
+            let first = node;
+            while (first.parentElement && first.parentElement !== document.body
+                   && first.parentElement.firstElementChild === first)
+                first = first.parentElement;
+            const firstHeading = node.matches('h1,h2,h3,h4,h5,h6')
+                && document.body.firstElementChild === first;
+            const margin = parseFloat(style.marginBlockStart) || 0;
+            const padding = parseFloat(style.paddingBlockStart) || 0;
+            row.chapter = node !== document.body && (firstHeading || breaks.has(style.breakBefore))
+                && style.backgroundImage === 'none'
+                && !node.matches('img,svg,picture,figure,object,video,canvas')
+                && !node.querySelector('img,svg,picture,figure,object,video,canvas')
+                && margin >= 0 && padding >= 0 && (margin > 0 || padding > 0);
         }
         if (paragraphRules) {
             row.fontSize = parseFloat(style.fontSize);
@@ -85,10 +104,16 @@ function applyReadingStyles(weight, normalWeight, opticalSize, alignment,
         const names = useAxes ? (row.protectedRoot ? publisher : [axes]) : [];
         state.entries.push({node: row.node, heavy: row.node.getAttribute(heavy),
                             prose: row.node.getAttribute(prose),
-                            paragraphs: [paragraph, spacing].map(name => [name, row.node.getAttribute(name)]),
+                            paragraphs: [paragraph, spacing, chapter, light].map(name => [name, row.node.getAttribute(name)]),
                             properties: names.map(name => [name,
                                 row.node.style.getPropertyValue(name),
                                 row.node.style.getPropertyPriority(name)])});
+        if (chapterSpacing && row.chapter) row.node.setAttribute(chapter, '1');
+        else row.node.removeAttribute(chapter);
+        const computedWeight = Number(row.weight) || 400;
+        if (lightWeights && !weight && row.axesEligible && !row.protectedRoot && computedWeight < 400)
+            row.node.setAttribute(light, '1');
+        else row.node.removeAttribute(light);
         if (needsBlocks) {
             if (blocks.prose.has(row.node))
                 row.node.setAttribute(prose, '1');
@@ -130,18 +155,19 @@ function applyReadingStyles(weight, normalWeight, opticalSize, alignment,
         row.node.style.setProperty(axes, variation.value, 'important');
     }
     root.setAttribute(gate, '');
-    applyReadingPalette(darkMode, rows);
+    applyReadingPalette(darkMode, rows, textColors);
 }
 
 // Palette-only edits keep the retained layout. Full reflows supply their
 // existing publisher-style reads, so dark mode adds no second DOM style scan.
-function applyReadingPalette(darkMode, rows) {
+function applyReadingPalette(darkMode, rows, textColors = false) {
     const root = document.documentElement;
-    const gate = 'data-kobalt-dark';
+    const gate = 'data-kobalt-palette';
     const marker = 'data-kobalt-media';
     const properties = ['--kobalt-media-ink', '--kobalt-media-paper', '--kobalt-media-image', '--kobalt-media-fill'];
     const previous = globalThis.kobaltReadingPalette;
-    if (!rows && previous?.document === document && previous.dark === Boolean(darkMode))
+    if (!rows && previous?.document === document && previous.dark === Boolean(darkMode)
+        && previous.colors === Boolean(textColors))
         return;
     root.removeAttribute(gate);
     if (previous?.document === document) {
@@ -154,9 +180,9 @@ function applyReadingPalette(darkMode, rows) {
             else entry.node.setAttribute(marker, entry.marker);
         }
     }
-    const state = {document, dark: Boolean(darkMode), entries: []};
+    const state = {document, dark: Boolean(darkMode), colors: Boolean(textColors), entries: []};
     globalThis.kobaltReadingPalette = state;
-    if (!darkMode) return;
+    if (!darkMode && !textColors) return;
     if (!rows) {
         rows = [document.body, ...document.body.querySelectorAll('*')].map(node => {
             const style = getComputedStyle(node);

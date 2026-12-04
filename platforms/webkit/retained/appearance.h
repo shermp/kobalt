@@ -30,6 +30,8 @@ struct Appearance
     WidowsOrphans widowsOrphans = WidowsOrphans::Publisher;
     Hyphenation hyphenation = Hyphenation::Publisher;
     bool darkMode = false;
+    bool normalizePageMargins = true, reduceChapterSpacing = false;
+    bool normalizeTextColors = false, normalizeLightWeights = false;
 
     static bool validFontFamily(const std::string &name)
     {
@@ -100,12 +102,16 @@ struct Appearance
                 && normalWeight == other.normalWeight && opticalSize == other.opticalSize
                 && alignment == other.alignment && paragraphSpacing == other.paragraphSpacing
                 && paragraphIndent == other.paragraphIndent && wordSpacing == other.wordSpacing
-                && widowsOrphans == other.widowsOrphans && hyphenation == other.hyphenation;
+                && widowsOrphans == other.widowsOrphans && hyphenation == other.hyphenation
+                && normalizePageMargins == other.normalizePageMargins
+                && reduceChapterSpacing == other.reduceChapterSpacing
+                && normalizeLightWeights == other.normalizeLightWeights;
     }
 
     bool operator==(const Appearance &other) const
     {
-        return sameLayout(other) && darkMode == other.darkMode;
+        return sameLayout(other) && darkMode == other.darkMode
+                && normalizeTextColors == other.normalizeTextColors;
     }
 
     bool operator!=(const Appearance &other) const { return !(*this == other); }

@@ -1364,11 +1364,17 @@ retained::Appearance webKitAppearance(const QJsonObject &state, QSize body,
             : hyphenation == "auto"          ? retained::Hyphenation::Publisher
                                              : retained::Hyphenation::Off;
     result.darkMode = state.value("dark_mode").toBool();
+    result.normalizePageMargins = state.value("normalize_page_margins").toBool(true);
+    result.reduceChapterSpacing = state.value("reduce_chapter_spacing").toBool();
+    result.normalizeTextColors = state.value("normalize_text_colors").toBool();
+    result.normalizeLightWeights = state.value("normalize_light_weights").toBool();
     if (!family.isEmpty() && weight.available()) {
         result.fontWeight = uint16_t(
                 qBound(weight.minimum, state.value("font_weight").toInt(defaultVariableFontWeight),
                        weight.maximum));
         result.normalWeight = uint16_t(qBound(weight.minimum, weight.defaultValue, weight.maximum));
+        if (result.normalizeLightWeights)
+            result.fontWeight = qMax(result.fontWeight, result.normalWeight);
     }
     const auto optical = webKitOpticalAxis(catalog, family);
     if (!family.isEmpty() && optical.available())
@@ -2063,6 +2069,11 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
         if (!next.value("hide_nonlinear_fragments").isBool())
             return;
         supported["hide_nonlinear_fragments"] = next.value("hide_nonlinear_fragments");
+        for (const auto *key : appearance::nativeNormalizationKeys) {
+            if (!next.value(key).isBool())
+                return;
+            supported[key] = next.value(key);
+        }
         for (const auto *key : appearance::marginKeys) {
             const auto value = next.value(key);
             if (!value.isUndefined()) {

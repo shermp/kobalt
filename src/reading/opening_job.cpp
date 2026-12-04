@@ -525,6 +525,9 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             output.frame.state["dark_mode"] = job.saved.value("dark_mode").toBool();
             output.frame.state["hide_nonlinear_fragments"] =
                     job.saved.value("hide_nonlinear_fragments").toBool();
+            const auto normalization = appearance::normalizationSettings(job.saved);
+            for (const auto *key : appearance::nativeNormalizationKeys)
+                output.frame.state[key] = normalization.value(key);
             // applyBookDefaults already resolves global physical margins at this density.
             for (const auto *key : appearance::marginKeys)
                 if (job.saved.contains(key))

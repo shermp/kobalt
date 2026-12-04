@@ -67,7 +67,7 @@ constexpr char layoutScript[] = R"JS(
 #endif
                                 R"JS(
         if (reuse) {
-            applyReadingPalette(pageDarkMode);
+            applyReadingPalette(pageDarkMode, undefined, normalizeTextColors);
             ({rtl, columns, visibleDecode} = retained);
 )JS"
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
@@ -100,7 +100,8 @@ constexpr char layoutScript[] = R"JS(
                     root.setAttribute('lang', defaultLanguage);
             }
             applyReadingStyles(fontWeight, normalWeight, fontOpticalSize, textAlignment,
-                paragraphSpacing, paragraphIndent, wordSpacing, pageDarkMode, axesProtectedText);
+                paragraphSpacing, paragraphIndent, wordSpacing, pageDarkMode, axesProtectedText,
+                reduceChapterSpacing, normalizeTextColors, normalizeLightWeights);
 )JS"
 #ifndef KOBALT_WPE_NATIVE_PAGINATION
                                 R"JS(
@@ -843,6 +844,10 @@ void View::installAppearance(const Appearance &settings)
         && settings.wordSpacing == installedAppearance.wordSpacing
         && settings.widowsOrphans == installedAppearance.widowsOrphans
         && settings.hyphenation == installedAppearance.hyphenation
+        && settings.normalizePageMargins == installedAppearance.normalizePageMargins
+        && settings.reduceChapterSpacing == installedAppearance.reduceChapterSpacing
+        && settings.normalizeTextColors == installedAppearance.normalizeTextColors
+        && settings.normalizeLightWeights == installedAppearance.normalizeLightWeights
         && settings.darkMode == installedAppearance.darkMode)
         return;
     auto *preferences = webkit_web_view_get_settings(view);
@@ -865,6 +870,13 @@ void View::installAppearance(const Appearance &settings)
             ":root:not(:has(img, svg, image, picture, video, canvas, object, embed, input))";
     auto css = std::string(textOnlyAppearance ? textOnlyRoot : ":root")
             + " { --reader-font-size: " + std::to_string(settings.fontPixels) + "px; }";
+    if (settings.normalizePageMargins)
+        css += "html,body {margin:0 !important;padding:0 !important;}";
+    if (settings.reduceChapterSpacing)
+        css += ":root[data-kobalt-reading-style] [data-kobalt-chapter-start=\"1\"] {"
+               "margin-block-start:0 !important;padding-block-start:0 !important;}";
+    if (settings.normalizeLightWeights)
+        css += ":root[data-kobalt-reading-style] [data-kobalt-light=\"1\"] {font-weight:400 !important;}";
     if (!settings.fontFamily.empty()) {
         std::string family;
         for (const auto c : settings.fontFamily) {
@@ -940,15 +952,19 @@ void View::installAppearance(const Appearance &settings)
     if (settings.hyphenation != Hyphenation::Publisher)
         css += std::string("* {hyphens:")
                 + (settings.hyphenation == Hyphenation::On ? "auto" : "none") + " !important;}";
-    if (settings.darkMode)
-        css += ":root[data-kobalt-dark] {background:black !important;color:white !important;}"
-               ":root[data-kobalt-dark] body:not([data-kobalt-media=\"1\"]),"
-               ":root[data-kobalt-dark] body :not(:is([data-kobalt-media=\"1\"],[data-kobalt-media=\"1\"] *))"
-               " {color:white !important;-webkit-text-fill-color:white !important;background-color:transparent !important;}"
-               ":root[data-kobalt-dark] [data-kobalt-media=\"1\"] {color:var(--kobalt-media-ink) !important;"
+    if (settings.darkMode || settings.normalizeTextColors) {
+        const auto ink = settings.darkMode ? "white" : "black";
+        const auto paper = settings.darkMode ? "black" : "white";
+        css += std::string(":root[data-kobalt-palette] {--kobalt-ink:") + ink
+                + ";background:" + paper + " !important;color:" + ink + " !important;}";
+        css += ":root[data-kobalt-palette] body:not([data-kobalt-media=\"1\"]),"
+               ":root[data-kobalt-palette] body :not(:is([data-kobalt-media=\"1\"],[data-kobalt-media=\"1\"] *))"
+               " {color:var(--kobalt-ink) !important;-webkit-text-fill-color:var(--kobalt-ink) !important;background-color:transparent !important;}"
+               ":root[data-kobalt-palette] [data-kobalt-media=\"1\"] {color:var(--kobalt-media-ink) !important;"
                "-webkit-text-fill-color:var(--kobalt-media-fill) !important;"
                "background-color:white !important;background-image:var(--kobalt-media-image),"
                "linear-gradient(var(--kobalt-media-paper),var(--kobalt-media-paper)) !important;}";
+    }
     appearance = webkit_user_style_sheet_new_for_world(
             css.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_STYLE_LEVEL_USER, world,
             nullptr, nullptr);
@@ -1055,6 +1071,12 @@ void View::layout(unsigned previewColumns, bool freshDocument)
                           g_variant_new_uint32(candidate.appearance.wordSpacing));
     g_variant_builder_add(&args, "{sv}", "pageDarkMode",
                           g_variant_new_uint32(candidate.appearance.darkMode));
+    g_variant_builder_add(&args, "{sv}", "reduceChapterSpacing",
+                          g_variant_new_uint32(candidate.appearance.reduceChapterSpacing));
+    g_variant_builder_add(&args, "{sv}", "normalizeTextColors",
+                          g_variant_new_uint32(candidate.appearance.normalizeTextColors));
+    g_variant_builder_add(&args, "{sv}", "normalizeLightWeights",
+                          g_variant_new_uint32(candidate.appearance.normalizeLightWeights));
     g_variant_builder_add(&args, "{sv}", "defaultLanguage",
                           g_variant_new_string(candidate.language.c_str()));
     g_variant_builder_add(&args, "{sv}", "axesProtectedText", g_variant_new_string(protectedText));

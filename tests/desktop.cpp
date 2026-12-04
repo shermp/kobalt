@@ -21713,7 +21713,7 @@ private slots:
             QVERIFY(fixture.press("settingsStyling"));
             QVERIFY(!fixture.visible("settingsJustificationTracking"));
             QVERIFY(!fixture.visible("settingsHangingPunctuation"));
-            QVERIFY(!fixture.visible("settingsBeautifierSettings"));
+            QVERIFY(revealSettingsOption(fixture, "settingsBeautifierSettings"));
             QVERIFY(revealSettingsOption(fixture, "settingsWordSpacing"));
             QVERIFY(fixture.press("settingsWordSpacing"));
             QTRY_VERIFY_WITH_TIMEOUT(fixture.widget("settingsStylingPreview")
@@ -21738,7 +21738,7 @@ private slots:
         const auto savedPreferences = storage::readJson(fixture.paths.preferences());
         QCOMPARE(savedPreferences.value("bold_reading").toString(), QString("bold"));
         QVERIFY(savedPreferences.value("hanging_punctuation").toBool());
-        QVERIFY(savedPreferences.value("normalize_text_colors").toBool());
+        QCOMPARE(savedPreferences.value("normalize_text_colors").toBool(), zen);
         QVERIFY(savedPreferences.value("chapter_starts_spread").toBool());
         if (!zen) {
             QCOMPARE(savedPreferences.value("rendering_engine").toString(), QString("blaze"));

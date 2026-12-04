@@ -2003,7 +2003,7 @@
 "keyboard.backspace" = "Backspace";
 "keyboard.done" = "Done";
 
-"settings.beautifier_summary" = "Choose a preset or customize how publisher styling is adjusted.";
+"settings.beautifier_summary" = "Customize how publisher styling is adjusted.";
 "settings.beautifier_description" = "Experimental. Applies to all books. Uncheck all rules to turn off. Book files are never changed.";
 "settings.beautifier_initials" = "Normalize opening letters";
 "settings.beautifier_initials_description" = "Turn text drop caps into ordinary letters.";

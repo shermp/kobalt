@@ -152,7 +152,8 @@ public:
     void updateButtonControls(const pageButtons::Buttons &buttons, const QJsonObject &preferences);
     void showButtonControls(const pageButtons::Buttons &buttons, const QJsonObject &current,
                             std::function<void(QJsonObject)> chosen);
-    void showBeautifier(const QJsonObject &current, std::function<void(QJsonObject)> chosen);
+    void showBeautifier(const QJsonObject &current, std::function<void(QJsonObject)> chosen,
+                        bool native = false);
     void showPageSpacingChoices(int mode, int scope, std::function<void(int, int)> chosen);
     void showParagraphAdjustments(int spacing, int indent, std::function<void(int, int)> chosen);
     // The sheet stays open while choosing, so each choice can be compared in

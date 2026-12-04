@@ -4,11 +4,11 @@
 
 Settings > Styling includes Book normalization (experimental).
 
-- Its modal alert offers Recommended, Full and Custom presets with checkboxes for each rule.
+- With Blaze, its modal alert offers Recommended, Full and Custom presets with checkboxes for each rule.
   - Recommended preserves the existing defaults: use Kobalt page margins and reduce chapter-start spacing, with opening-letter normalization, paragraph-gap removal and first-line indentation off. Full enables every rule. Changing a checkbox selects Custom. Unchecking every rule in Custom turns normalization off.
   - The rules apply to all books. Cancel discards modal edits; Done keeps them in Settings. Closing Settings saves and applies the choices.
 
-- When selected, the paragraph rules give recognized ordinary paragraphs a 1.2 em first-line indent and remove their bottom gaps.
+- With Blaze, the selected paragraph rules give recognized ordinary paragraphs a 1.2 em first-line indent and remove their bottom gaps.
   - Text-initial normalization is independent of these paragraph rules. Recognized text initials and CSS first letters lose their enlarged size and float wherever they appear, including after a subtitle, in short paragraphs and in quotations. Characters and image-based initials stay unchanged.
   - Explicit paragraph spacing and indentation settings take precedence. The paragraph rules leave headings, quotations, verse, tables, right-aligned text, hanging indents and paragraphs with leading gaps unchanged. Short or uncertain paragraphs also keep their spacing and indentation.
   - Recognition does not cover every publisher convention.
@@ -23,6 +23,21 @@ Settings > Styling includes Book normalization (experimental).
 - Normalize text colors replaces publisher text colors with pure black in light mode and pure white in dark mode. Publisher background colors become transparent so text stays readable on the theme background. Glyph edges keep antialiasing. Images keep their existing rendering and dark-mode behavior. Recommended leaves this rule off; Full enables it. The original book stays unchanged.
 
 - Normalize light font weights brings weights below regular up to regular in any reading font, including Publisher Fonts. It also raises a selected variable weight below regular for rendering, up to the highest weight the font supports. Turning off the rule restores the saved weight. Recommended leaves it off and Full enables it. Existing settings keep the rule off until you enable it or choose Full again.
+
+Native WebKit offers the four margin, chapter-spacing, color and weight rules as
+individual checkboxes. Opening-letter and paragraph transformations and the
+combined normalization presets stay hidden; edits preserve their saved values.
+Publisher margins and padding can be retained inside the reader's Layout gutters.
+Chapter spacing is reduced for an initial heading or a block with a forced page
+break, preserving opening illustrations and blocks with background images or
+negative spacing.
+Color normalization retains graphics and their paper, and uses the reading theme
+without inverting image pixels. Light-weight normalization covers ordinary CSS
+text weights and selected variable weights below that font's regular value;
+protected headings, code, mathematics, SVG and explicit publisher variation axes
+retain their styling. These rules use styles and attribute markers, preserving
+the source DOM and saved passage paths. Each native spine item still starts a
+fresh spread; chapter-start spread alignment has no separate native switch.
 
 ## Custom book styles
 
@@ -83,4 +98,4 @@ h1, h2 { text-align: center !important; }
 
 ### Limits
 
-- The file must be at most 256 KiB and must not contain NUL bytes. Kobalt ignores a missing, unreadable or oversized file, and the book still opens. Rules use the CSS that CREngine supports. CREngine handles CSS syntax errors itself; they never cause an installation error. Font fallbacks stay built into the app and cannot be changed here.
+- The file must be at most 256 KiB and must not contain NUL bytes. Kobalt ignores a missing, unreadable or oversized file, and the book still opens. Rules use the CSS supported by the selected engine, which handles syntax errors. Generic font fallbacks remain controlled by the reader's font preferences.

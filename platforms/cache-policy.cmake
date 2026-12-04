@@ -33,7 +33,8 @@ set(layout_policy "849b421de582bf6b89f84263eab8e27dabd97cc0a8cfc807504f170a6ac35
 # Version 28: repaginate after experimental native WebKit fragment invalidation changes.
 # Version 29: apply native variable-font axes to installed WebKit fonts.
 # Version 30: repaginate native automatic hyphenation and publication-language fallback.
-set(rendering_version 30)
+# Version 31: native publisher-margin, chapter-spacing and light-weight normalization.
+set(rendering_version 31)
 file(GLOB cache_patterns CONFIGURE_DEPENDS
     "${KOBALT_ROOT}/assets/hyph/*.pattern" "${KOBALT_ROOT}/assets/hyph/*.khg")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${cache_patterns})

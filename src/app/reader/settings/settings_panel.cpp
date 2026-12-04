@@ -2328,7 +2328,7 @@ QString SettingsPanel::paragraphSpacingLabel(int percent)
 }
 
 void SettingsPanel::showBeautifier(const QJsonObject &current,
-                                   std::function<void(QJsonObject)> chosen)
+                                   std::function<void(QJsonObject)> chosen, bool native)
 {
     if (sheet)
         return;
@@ -2364,6 +2364,10 @@ void SettingsPanel::showBeautifier(const QJsonObject &current,
     }
     presets->buttons().last()->setProperty("segment_last", true);
     rows->addWidget(presetRow);
+    // These presets include DOM transformations that native WebKit does not
+    // implement. Its supported rules remain individually editable.
+    if (native)
+        presetRow->hide();
     QVector<ui::DescribedOption *> options;
     const QStringList names{ "settingsNormalizationMargins",     "settingsNormalizationChapters",
                              "settingsBeautifierInitials",       "settingsBeautifierSpacing",
@@ -2387,6 +2391,8 @@ void SettingsPanel::showBeautifier(const QJsonObject &current,
             presets->button(2)->setChecked(true);
         });
         rows->addWidget(option);
+        if (native && i >= 2 && i <= 4)
+            option->hide();
         options.append(option);
     }
     for (int i = 0; i < presetNames.size(); ++i) {

@@ -72,6 +72,10 @@ inline QJsonObject beautifierSettings(const QJsonObject &settings)
 }
 
 inline constexpr auto normalizationPresetKey = "book_normalization_preset";
+inline constexpr std::array<const char *, 4> nativeNormalizationKeys{ "normalize_page_margins",
+                                                                      "reduce_chapter_spacing",
+                                                                      "normalize_text_colors",
+                                                                      "normalize_light_weights" };
 inline constexpr std::array<const char *, 7> normalizationKeys{
     "normalize_page_margins", "reduce_chapter_spacing", "beautifier_initials",
     "beautifier_spacing",     "beautifier_indent",      "normalize_text_colors",

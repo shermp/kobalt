@@ -1947,10 +1947,13 @@ void Reader::connectSettingsPage(SettingsPage section)
                     });
         });
         connect(settings->beautifierButton, &QPushButton::clicked, this, [this, settings] {
-            settings->showBeautifier(settingsBeautifier, [this](QJsonObject value) {
-                settingsBeautifier = std::move(value);
-                showAdvancedText();
-            });
+            settings->showBeautifier(
+                    settingsBeautifier,
+                    [this](QJsonObject value) {
+                        settingsBeautifier = std::move(value);
+                        showAdvancedText();
+                    },
+                    session->usesWebKit());
         });
         connect(settings->paragraphSpacingButton, &QPushButton::clicked, this, [this, settings] {
             settings->showParagraphAdjustments(settingsParagraphSpacing, settingsParagraphIndent,

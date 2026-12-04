@@ -985,6 +985,165 @@ private slots:
         QCOMPARE(host.session()->image(), generic);
     }
 
+    void webKitNormalization()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        auto fonts = testFonts;
+        const auto variable = QFileInfo(QString::fromUtf8(__FILE__))
+                                      .dir()
+                                      .filePath("fixtures/AmstelvarAlpha-VF.ttf");
+        fonts.sources.bundled.append(variable);
+        QString family;
+        for (const auto &font : discoverReadingFonts(fonts.sources))
+            if (font.files.contains(variable))
+                family = font.family;
+        QVERIFY(!family.isEmpty());
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["new_book_text"] = "last";
+        preferences[appearance::lastTextLayoutKey] = QJsonObject{
+            { "font_face", family },          { "font_weight", 38 },
+            { "font_optical_size", 14 },      { "font_pixels", minimumFontPixels() },
+            { "line_spacing", 100 },          { "line_spacing_version", 1 },
+            { "text_alignment", "publisher" }
+        };
+        for (const auto *key : appearance::nativeNormalizationKeys)
+            preferences[key] = false;
+        for (const auto *key : appearance::beautifierKeys)
+            preferences[key] = true;
+        preferences[appearance::normalizationPresetKey] = "custom";
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        files["one.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                             "html{margin:12px;padding:6px}body{margin:30px;padding:18px}"
+                             "h1{margin:4em 0 1em}p{margin:0;color:#f00;background:#ffffcc}"
+                             "</style></head><body><h1>Chapter heading</h1>"
+                             "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'>"
+                             "<rect width='40' height='40' fill='#00ff00'/></svg>"
+                + QByteArray("<p>A colored paragraph with a light reading weight.</p>")
+                          .repeated(100)
+                + "</body></html>";
+        files["two.xhtml"] =
+                "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+                "body{margin:0;padding:0}figure{margin:4em 0}h1{margin:3em 0}"
+                "</style></head><body><figure>"
+                "<svg xmlns='http://www.w3.org/2000/svg' width='80' height='60'>"
+                "<rect width='80' height='60' fill='#00ff00'/></svg></figure>"
+                "<h1>An illustrated chapter</h1><p>Opening illustration spacing stays intact.</p>"
+                "</body></html>";
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "normalization.epub", files));
+        const auto path = books.filePath("normalization.epub");
+        ReaderFixture host(paths, fonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        auto *session = host.session();
+        const auto initial = session->image().copy();
+        const auto anchor = session->sourceLocation();
+        const auto renderer = session->resourceStats().value("renderer_pid");
+        const auto change = [&](const char *key, bool enabled) {
+            session->editAppearance(appearance::Patch(QJsonObject{ { key, enabled } }));
+            QTRY_VERIFY(!session->busy() && session->state().value(key).toBool() == enabled);
+        };
+        for (const auto *key :
+             { "normalize_page_margins", "reduce_chapter_spacing", "normalize_light_weights" }) {
+            change(key, true);
+            QVERIFY2(session->image() != initial, key);
+            QCOMPARE(session->sourceLocation(), anchor);
+            QCOMPARE(session->state().value("font_weight").toInt(), 38);
+            if (key == QStringLiteral("normalize_light_weights"))
+                QCOMPARE(session->state().value("wpe_font_weight").toInt(), 88);
+            change(key, false);
+            QCOMPARE(session->image(), initial);
+        }
+        const auto colors = [](const QImage &source) {
+            const auto image = source.convertToFormat(QImage::Format_RGB32);
+            QPoint counts;
+            for (int y = 0; y < image.height(); ++y) {
+                const auto *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+                for (int x = 0; x < image.width(); ++x) {
+                    const auto pixel = row[x];
+                    if (qRed(pixel) > 180 && qGreen(pixel) < 80 && qBlue(pixel) < 80)
+                        counts.rx()++;
+                    if (qGreen(pixel) > 180 && qRed(pixel) < 80 && qBlue(pixel) < 80)
+                        counts.ry()++;
+                }
+            }
+            return counts;
+        };
+        const auto publisher = colors(initial);
+        QVERIFY(publisher.x() > 100 && publisher.y() > 500);
+        QVERIFY(session->goToChapter(1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "two.xhtml");
+        const auto illustration = session->image().copy();
+        change("reduce_chapter_spacing", true);
+        QCOMPARE(session->image(), illustration);
+        change("reduce_chapter_spacing", false);
+        QVERIFY(session->goToChapter(0));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "one.xhtml");
+        const auto known = session->bookPages();
+        QVERIFY(known > session->pages());
+        change("normalize_text_colors", true);
+        QCOMPARE(session->bookPages(), known);
+        const auto normalized = colors(session->image());
+        QCOMPARE(normalized.x(), 0);
+        QCOMPARE(normalized.y(), publisher.y());
+        QCOMPARE(session->sourceLocation(), anchor);
+        session->setDarkMode(true);
+        QTRY_VERIFY(!session->busy() && session->state().value("dark_mode").toBool());
+        const auto dark = session->image().copy();
+        QCOMPARE(colors(dark).y(), publisher.y());
+        QCOMPARE(session->bookPages(), known);
+        change("normalize_text_colors", false);
+        QCOMPARE(session->image(), dark);
+        session->setDarkMode(false);
+        QTRY_VERIFY(!session->busy() && !session->state().value("dark_mode").toBool());
+        QCOMPARE(session->image(), initial);
+        QCOMPARE(session->bookPages(), known);
+        QCOMPARE(session->resourceStats().value("renderer_pid"), renderer);
+
+        host.window()->show();
+        auto *settings = openSettings(host, "settingsStyling");
+        QVERIFY(settings);
+        auto *button = settings->findChild<QPushButton *>("settingsBeautifierSettings");
+        QVERIFY(button && !button->isHidden());
+        const auto capture = qEnvironmentVariable("KOBALT_WEBKIT_NORMALIZATION_CAPTURE");
+        if (!capture.isEmpty())
+            QVERIFY(host.window()->grab().save(capture + ".entry.png"));
+        button->click();
+        auto *modal = static_cast<ui::ModalOverlay *>(
+                host.window()->findChild<QWidget *>("settingsBeautifierPopup"));
+        QTRY_VERIFY(modal && modal->isVisible());
+        for (const auto *name :
+             { "settingsNormalizationMargins", "settingsNormalizationChapters",
+               "settingsNormalizationTextColors", "settingsNormalizationLightWeights" }) {
+            const auto *option = modal->findChild<QCheckBox *>(name);
+            QVERIFY(option && option->isVisible() && !option->isChecked());
+        }
+        for (const auto *name : { "settingsBeautifierInitials", "settingsBeautifierSpacing",
+                                  "settingsBeautifierIndent", "settingsNormalizationFull" })
+            QVERIFY(!modal->findChild<QWidget *>(name)->isVisible());
+        if (!capture.isEmpty())
+            QVERIFY(host.window()->grab().save(capture));
+        modal->findChild<QCheckBox *>("settingsNormalizationMargins")->click();
+        modal->findChild<QPushButton *>("settingsBeautifierDone")->click();
+        settings->findChild<QPushButton *>("settingsClose")->click();
+        QTRY_VERIFY(!session->busy() && session->state().value("normalize_page_margins").toBool());
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        const auto saved = storage::readPreferences(paths.preferences()).object;
+        QVERIFY(saved.value("normalize_page_margins").toBool());
+        for (const auto *key : appearance::beautifierKeys)
+            QVERIFY(saved.value(key).toBool());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QVERIFY(host.session()->state().value("normalize_page_margins").toBool());
+        QVERIFY(!host.session()->state().value("normalize_text_colors").toBool());
+    }
+
     void webKitUserStyleSheet()
     {
         if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))

@@ -33,7 +33,7 @@ WebKit keeps one WebView, follows the shared reader's display refresh and damage
 Appearance previews and native word/paragraph-spacing comparisons borrow that same
 retained view. Applying or canceling a draft keeps the authoritative passage;
 temporary comparisons use the current publication. Unsupported synthetic
-thickness, Bold Mode, normalization, tracking, hanging punctuation, vertical
+thickness, Bold Mode, tracking, hanging punctuation, vertical
 justification and chapter-start alignment controls stay hidden and their saved
 values survive other edits. Native Settings writes use the profile writer
 asynchronously. Book statistics and KOSync integration remain separate work.
@@ -47,9 +47,15 @@ section has no page index in that filtered total. Inline asides remain visible.
 Confirmed font family, size and line spacing save per book without a page turn. Text size
 uses the shared density-aware 6–48 pt range, and line spacing uses 100–300%.
 Both reflow around the current source location.
-The host and renderer require wire version 10 together; older renderer installations
-are rejected cleanly. Further layout and normalization work remains separate
-from the supported typography controls.
+The host and renderer require wire version 11 together; older renderer installations
+are rejected cleanly.
+
+Native normalization exposes publisher margins, bounded chapter-start spacing,
+text colors and light weights in the shared Styling panel. Colors use the retained
+palette path; layout rules reflow around the source anchor. Disabling a rule
+restores publisher styling. Opening-letter and paragraph DOM transformations and
+their combined normalization presets stay hidden, with their saved values kept.
+See [Book styles](reader/book-styles.md#experimental-book-normalization) for scope.
 
 Native WebKit reads `userstyle.css` on the opening worker, using the same 256 KiB
 limit and unusable-file fallback as Blaze. The opening owns those bytes until

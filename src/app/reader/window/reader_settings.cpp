@@ -644,11 +644,10 @@ void Reader::showSettingsPage(SettingsPage section)
         for (auto *widget : std::initializer_list<QWidget *>{
                      panel->publisherPageOption, panel->bionicOption, panel->inpageFootnotesOption,
                      panel->trackingButton, panel->hangingPunctuationButton,
-                     panel->verticalSpacingButton, panel->beautifierButton })
+                     panel->verticalSpacingButton })
             if (widget)
                 widget->hide();
-        for (const auto *name :
-             { "settingsStylingVerticalSpacingHeading", "settingsStylingNormalizationHeading" })
+        for (const auto *name : { "settingsStylingVerticalSpacingHeading" })
             if (auto *widget = panel->findChild<QWidget *>(name))
                 widget->hide();
     }
@@ -1244,9 +1243,9 @@ void Reader::applySettings()
              { "publisher_page_numbers", "bold_reading", "bionic_reading", "weight_steps",
                "inpage_footnotes", "vertical_justification", "vertical_spacing_scope",
                "justification_tracking", "hanging_punctuation", "chapter_starts_spread",
-               "book_beautifier", "avoid_wasteful_styling", appearance::normalizationPresetKey })
+               "book_beautifier", "avoid_wasteful_styling" })
             preserve(key);
-        for (const auto *key : appearance::normalizationKeys)
+        for (const auto *key : appearance::beautifierKeys)
             preserve(key);
         if (settingsRenderingEngine == QStringLiteral("webkit"))
             preserve(renderingMode::preferenceKey);
