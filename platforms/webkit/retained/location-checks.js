@@ -90,4 +90,10 @@ trailingBatch(rightOfPage, null, 0, 1);
 trailingBatch(rounded, [inside], 2, 2);
 direction = 'rtl';
 trailingBatch(null, [inside], 2, 1);
+same(countedLength(' A\t𐐀\u00adB\u200b\u2060\ufeff\n'), 3, 'source units count codepoints');
+const longSource = 'x'.repeat(4095) + '𐐀' + ' '.repeat(4096) + 'y'.repeat(9000);
+const longMeasure = sourceTextMeasure(longSource);
+same(longMeasure.count, 13096, 'long source checkpoints preserve surrogate boundaries');
+for (const checkpoint of longMeasure.checkpoints)
+    same(checkpoint.count, countedLength(longSource.slice(0, checkpoint.offset)), 'source checkpoint count');
 true;

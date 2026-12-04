@@ -359,6 +359,8 @@ void BookRender::render(uint64_t id, BookPage request, long long received)
                               page.column, page.appearance,  page.href };
     candidate.fragment = page.fragment;
     candidate.language = page.language;
+    if (page.seekFraction)
+        candidate.sourceFraction = double(page.sourceFraction) / sourceFractionScale;
     if (page.restore)
         candidate.location =
                 retained::Location{ 1,
@@ -481,6 +483,7 @@ void BookRender::finish(bool success)
         for (const auto &link : info.links)
             frame.links.push_back({ link.uri, link.x, link.y, link.width, link.height, link.note });
         frame.pageEnd = { info.pageEnd.path, info.pageEnd.offset, info.pageEnd.after };
+        frame.source = info.source;
         reply(BookFrameReady, id, frame.encode(page.frame));
     }
     if (shutdownId && !queryId)

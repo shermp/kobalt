@@ -200,20 +200,23 @@ constexpr char layoutScript[] = R"JS(
         }
 
         let actual = column === 0xffffffff ? columns - 1 : column, quality = 2;
-        if (restore || fragment) {
+        if (restore || fragment || seekSourceFraction) {
             const element = fragment ? document.getElementById(fragment) : null;
             const indexes = fragment ? (element ? elementPath(element) : null)
                                      : (path ? path.split(",").map(Number) : []);
-            const resolved = indexes ? resolveSource(indexes, fragment ? -1 : offset, after) : null;
+            const resolved = seekSourceFraction ? sourceFractionPosition(sourceFraction)
+                : indexes ? resolveSource(indexes, fragment ? -1 : offset, after) : null;
             if (!resolved)
                 return [column, columns, 2, [], -1, true, 2];
-            quality = resolved[2];
-            if (fragment || indexes.length || offset >= 0) {
-                const rect = positionRect(resolved[0], resolved[1], after);
+            quality = seekSourceFraction ? 0 : resolved[2];
+            if (seekSourceFraction || fragment || indexes.length || offset >= 0) {
+                const rect = positionRect(resolved[0], resolved[1], seekSourceFraction ? resolved[2] : after);
                 if (rect) {
                     const position = rtl ? width - rect.right - window.scrollX : rect.left + window.scrollX;
                     actual = Math.max(0, Math.min(columns - 1, Math.floor(position / pageStride)));
                 } else {
+                    if (seekSourceFraction)
+                        return [column, columns, 2, [], -1, true, 2];
                     quality = 1;
                 }
             } else {
@@ -298,6 +301,7 @@ constexpr char layoutScript[] = R"JS(
         const result = [actual, columns, quality, ...anchor, links, pageEnd];
         if (measure)
             result.push(marks, reuse, [...firstWork, ...lastWork, ...linkWork, links.length], visibleDecodeUs);
+        result[14] = sourceExtent(anchor);
 )JS"
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
                                 R"JS(
@@ -396,6 +400,14 @@ bool readPageInfo(JSCValue *value, const std::string &href, PageInfo &info)
     }
     info = { unsigned(column), unsigned(count), std::move(anchor), Restoration(precision),
              Restoration(quality) };
+    {
+        g_autoptr(JSCValue) extent = jsc_value_object_get_property_at_index(value, 14);
+        int before, total;
+        if (extent && jsc_value_is_array(extent)
+            && integer(extent, 0, 0, SourceExtent::maximum, before)
+            && integer(extent, 1, 1, SourceExtent::maximum, total) && before <= total)
+            info.source = { true, unsigned(before), unsigned(total) };
+    }
     {
         g_autoptr(JSCValue) last = jsc_value_object_get_property_at_index(value, 8);
         int exact;
@@ -784,7 +796,10 @@ void View::show(Page page, GCancellable *cancel, Completion done, bool preview)
 
     if (!healthy || completion || page.uri.compare(0, 19, "kobalt-epub://book-") != 0 || !page.width
         || !page.height || page.width > 2048 || page.height > 2048
-        || !page.appearance.valid(page.width) || (preview && !confirmed)) {
+        || !page.appearance.valid(page.width) || (preview && !confirmed)
+        || (page.sourceFraction
+            && (!std::isfinite(*page.sourceFraction) || *page.sourceFraction < 0
+                || *page.sourceFraction > 1 || page.location || !page.fragment.empty()))) {
         needsFullLayout = true;
         done(nullptr, "Invalid retained view request");
         return;
@@ -1053,6 +1068,10 @@ void View::layout(unsigned previewColumns, bool freshDocument)
     g_variant_builder_add(&args, "{sv}", "reuseLayout", g_variant_new_uint32(reuse));
     g_variant_builder_add(&args, "{sv}", "previewColumns", g_variant_new_uint32(previewColumns));
     g_variant_builder_add(&args, "{sv}", "column", g_variant_new_uint32(candidate.column));
+    g_variant_builder_add(&args, "{sv}", "seekSourceFraction",
+                          g_variant_new_uint32(candidate.sourceFraction.has_value()));
+    g_variant_builder_add(&args, "{sv}", "sourceFraction",
+                          g_variant_new_double(candidate.sourceFraction.value_or(0)));
     g_variant_builder_add(&args, "{sv}", "fontSize",
                           g_variant_new_uint32(candidate.appearance.fontPixels));
     g_variant_builder_add(&args, "{sv}", "fontWeight",
@@ -1171,7 +1190,8 @@ void View::layout(unsigned previewColumns, bool freshDocument)
                 }
                 if (!readPageInfo(value, self.candidate.href, self.measured))
                     return self.failed(error ? error->message : "Layout bridge did not complete");
-                if ((self.candidate.location || !self.candidate.fragment.empty())
+                if ((self.candidate.location || !self.candidate.fragment.empty()
+                     || self.candidate.sourceFraction)
                     && self.measured.restoration == Restoration::Unresolved)
                     return self.failed("Unresolved source location");
                 if (!self.restoring && g_cancellable_is_cancelled(self.cancellable))
@@ -1231,6 +1251,7 @@ void View::snapshot(GAsyncResult *result)
     current.column = measured.column;
     current.location.reset();
     current.fragment.clear();
+    current.sourceFraction.reset();
     confirmed = measured;
     complete(image, nullptr);
 }

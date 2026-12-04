@@ -37,5 +37,36 @@ int main()
                 return 1;
         }
     }
-    std::puts("Native normalization wire and layout/paint identity checks passed");
+    for (const auto fraction : { 0u, spike::sourceFractionScale / 2, spike::sourceFractionScale }) {
+        page.seekFraction = true;
+        page.sourceFraction = fraction;
+        spike::BookPage decoded;
+        if (!decoded.decode(page.encode()) || !decoded.seekFraction
+            || decoded.sourceFraction != fraction)
+            return 1;
+    }
+    page.restore = true;
+    spike::BookPage invalid;
+    if (invalid.decode(page.encode()))
+        return 1;
+    page.restore = false;
+    page.sourceFraction = spike::sourceFractionScale + 1;
+    if (invalid.decode(page.encode()))
+        return 1;
+    spike::BookFrame frame;
+    frame.revision = page.revision;
+    frame.columns = 2;
+    frame.source = { true, 25, 100 };
+    spike::BookFrame decoded;
+    if (!decoded.decode(frame.encode(page.frame)) || !decoded.source.valid()
+        || decoded.source.before != 25 || decoded.source.total != 100)
+        return 1;
+    for (const auto source :
+         { retained::SourceExtent{ true, 101, 100 }, retained::SourceExtent{ false, 25, 100 },
+           retained::SourceExtent{ true, 0, 0 } }) {
+        frame.source = source;
+        if (decoded.decode(frame.encode(page.frame)))
+            return 1;
+    }
+    std::puts("Appearance, source percentage and source extent wire checks passed");
 }

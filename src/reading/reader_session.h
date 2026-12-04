@@ -494,6 +494,8 @@ public:
 
     bool hasBookProgress() const { return !webKit_ || frame.pageInfo.bookProgress.ready(); }
 
+    const Query<double> &sourceProgress() const { return frame.pageInfo.sourceProgress; }
+
     // The engine has more of the book after its last page: that page is not
     // the end of the book.
     bool continuesAfter() const { return frame.state.value("continues_after").toBool(); }

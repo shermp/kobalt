@@ -395,7 +395,7 @@ void BookClient::searchText(const QString &query, SearchCursor cursor, SearchSco
 void BookClient::render(QSize size, retained::Appearance appearance, int direction, quint64 layout,
                         Completion done, const Location &target, const QString &fragment,
                         bool preview, QMargins margins, std::function<bool()> wanted,
-                        bool hideNonlinear)
+                        bool hideNonlinear, SpineProgress::Target sourceTarget)
 {
     if (wanted && !wanted()) {
         done(errorPage(QStringLiteral("WebKit preview was cancelled")));
@@ -404,9 +404,9 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
     if (!failed_ && !closing_
         && ((complete_ && (candidate_.preview || preview)) || (preview && queuedRender_))) {
         const auto queued = [this, size, appearance, direction, layout, done, target, fragment,
-                             preview, margins, wanted, hideNonlinear] {
+                             preview, margins, wanted, hideNonlinear, sourceTarget] {
             render(size, appearance, direction, layout, done, target, fragment, preview, margins,
-                   wanted, hideNonlinear);
+                   wanted, hideNonlinear, sourceTarget);
         };
         if (!preview) {
             cancelPreview();
@@ -445,7 +445,17 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
     const auto language = QString(source_.language).replace('_', '-').toStdString();
     candidate_.language = spike::validBookLanguage(language) ? language : "en-US";
     candidate_.preview = preview;
-    if (target.valid()) {
+    if (sourceTarget.spineIndex >= 0) {
+        if (!sourceTarget.valid() || sourceTarget.spineIndex >= source_.spine.size()
+            || target.valid() || !fragment.isEmpty()) {
+            done(errorPage(QStringLiteral("Invalid WebKit source percentage destination")));
+            return;
+        }
+        index_ = sourceTarget.spineIndex;
+        candidate_.seekFraction = true;
+        candidate_.sourceFraction =
+                uint32_t(qRound64(sourceTarget.fraction * spike::sourceFractionScale));
+    } else if (target.valid()) {
         index_ = source_.spine.indexOf(target.href);
         if (index_ < 0) {
             done(errorPage(QStringLiteral("WebKit destination is outside the book spine")));
@@ -723,6 +733,9 @@ bool BookClient::handle(const spike::Message &message)
     page.pages.bookProgress = Query<double>::pending(generation);
     page.spineIndex = index_;
     page.hideNonlinear = hideNonlinear_;
+    page.pages.sourceProgress = packet.source.valid()
+            ? source_.progress.progress(index_, packet.source.fraction(), hideNonlinear_)
+            : Query<double>::unsupported(QStringLiteral("Source progress is unavailable"));
     page.before = nextSpineIndex(index_, -1, hideNonlinear_) >= 0;
     page.after = nextSpineIndex(index_, 1, hideNonlinear_) < source_.spine.size();
     page.anchor.href = source_.spine.value(index_);

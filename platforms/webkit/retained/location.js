@@ -23,6 +23,164 @@ function sourceText(element) {
     return document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
 }
 
+// Source units are counted text codepoints plus atomic graphics. They never
+// depend on font metrics, visibility, columns or the viewport. Reader styles
+// change attributes only, so this bounded index survives appearance reflows.
+function countedLength(text) {
+    const kept = text.replace(/[ \t\n\r\f\u00ad\u200b\u2060\ufeff]/g, '');
+    return kept.length - (kept.match(/[\ud800-\udbff][\udc00-\udfff]/g)?.length || 0);
+}
+
+function sourceTextMeasure(text) {
+    if (text.length <= 8192) return {count: countedLength(text), checkpoints: null};
+    const checkpoints = [{offset: 0, count: 0}];
+    let offset = 0, count = 0;
+    while (offset < text.length) {
+        let end = Math.min(text.length, offset + 4096);
+        if (end < text.length && /[\udc00-\udfff]/.test(text[end])
+            && /[\ud800-\udbff]/.test(text[end - 1])) --end;
+        count += countedLength(text.slice(offset, end));
+        offset = end;
+        if (offset < text.length) checkpoints.push({offset, count});
+    }
+    return {count, checkpoints};
+}
+
+function sourceCheckpoint(points, property, value) {
+    if (!points) return {offset: 0, count: 0};
+    let first = 0, last = points.length;
+    while (first < last) {
+        const mid = (first + last) >>> 1;
+        if (points[mid][property] <= value) first = mid + 1;
+        else last = mid;
+    }
+    return points[Math.max(0, first - 1)];
+}
+
+function sourceUnitIndex() {
+    const previous = globalThis.kobaltSourceUnits;
+    if (previous?.document === document)
+        return previous.index;
+    const holder = {document, index: null};
+    globalThis.kobaltSourceUnits = holder;
+    window.addEventListener('pagehide', () => {
+        holder.index = null;
+        if (globalThis.kobaltSourceUnits === holder) globalThis.kobaltSourceUnits = null;
+    }, {once: true});
+    const media = 'img,svg,math,object,video,audio,canvas';
+    const blocked = 'script,style,' + media;
+    const walker = document.createTreeWalker(document.body,
+        NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+            acceptNode(node) {
+                if (node.parentElement?.closest(blocked)) return NodeFilter.FILTER_REJECT;
+                if (node.nodeType === Node.ELEMENT_NODE) {
+                    if (node.matches('script,style')) return NodeFilter.FILTER_REJECT;
+                    return node.matches(media) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+                }
+                return NodeFilter.FILTER_ACCEPT;
+            }
+        });
+    const units = [], starts = new WeakMap();
+    let total = 0, visited = 0, textUnits = 0;
+    for (let node; (node = walker.nextNode());) {
+        if (++visited > 65536) return null;
+        const graphic = node.nodeType === Node.ELEMENT_NODE;
+        if (!graphic && (textUnits += node.length) > maxText) return null;
+        const measured = graphic ? {count: 1, checkpoints: null} : sourceTextMeasure(node.data);
+        const count = measured.count;
+        if (!count) continue;
+        if (total + count > maxText) return null;
+        const unit = {node, start: total, end: total + count, graphic, checkpoints: measured.checkpoints};
+        starts.set(node, unit);
+        units.push(unit);
+        total += count;
+    }
+    if (!total) return null;
+    holder.index = {units, starts, total, media, elements: new WeakMap(), offsetNodes: 0};
+    return holder.index;
+}
+
+function sourceExtent(anchor) {
+    const index = sourceUnitIndex();
+    if (!index || !anchor || anchor[3] === 2) return [];
+    let element = document.body;
+    for (const child of anchor[0]) {
+        if (!element || child < 0 || child >= element.children.length) return [];
+        element = element.children[child];
+    }
+    const graphic = element.closest(index.media);
+    if (graphic && index.starts.has(graphic)) return [index.starts.get(graphic).start, index.total];
+    let node = element, within = 0;
+    if (anchor[1] >= 0) {
+        let offsets = index.elements.get(element);
+        if (offsets === undefined) {
+            offsets = [];
+            const walker = sourceText(element);
+            let count = 0, units = 0;
+            for (let text; (text = walker.nextNode());) {
+                if ((units += text.length) > maxText || ++index.offsetNodes > 65536) {
+                    offsets = null;
+                    break;
+                }
+                const length = index.starts.has(text) ? index.starts.get(text).end - index.starts.get(text).start
+                    : countedLength(text.data);
+                if (length) offsets.push({node: text, start: count, end: count + length});
+                count += length;
+            }
+            index.elements.set(element, offsets);
+        }
+        if (!offsets?.length || anchor[1] > offsets.at(-1).end) return [];
+        const wanted = Math.min(offsets.at(-1).end - 1, Math.max(0, anchor[1] - (anchor[2] ? 0 : 1)));
+        let first = 0, last = offsets.length;
+        while (first < last) {
+            const mid = (first + last) >>> 1;
+            if (offsets[mid].end <= wanted) first = mid + 1;
+            else last = mid;
+        }
+        node = offsets[first].node;
+        within = anchor[1] - offsets[first].start;
+    }
+    if (index.starts.has(node)) {
+        const unit = index.starts.get(node);
+        return [unit.start + within, index.total];
+    }
+    // Empty elements and whitespace lie at the next source unit in DOM order.
+    let first = 0, last = index.units.length;
+    while (first < last) {
+        const mid = (first + last) >>> 1;
+        const other = index.units[mid].node;
+        if (other === node || (node.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING))
+            last = mid;
+        else first = mid + 1;
+    }
+    return [first < index.units.length ? index.units[first].start : index.total, index.total];
+}
+
+function sourceFractionPosition(fraction) {
+    const index = sourceUnitIndex();
+    if (!index || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return null;
+    const count = Math.min(index.total - 1, Math.floor(fraction * index.total));
+    let first = 0, last = index.units.length;
+    while (first < last) {
+        const mid = (first + last) >>> 1;
+        if (index.units[mid].end <= count) first = mid + 1;
+        else last = mid;
+    }
+    const unit = index.units[first];
+    if (unit.graphic) return [unit.node, 0, true];
+    if (fraction === 1) return [unit.node, unit.node.length, false];
+    const checkpoint = sourceCheckpoint(unit.checkpoints, 'count', count - unit.start);
+    let remaining = count - unit.start - checkpoint.count, offset = checkpoint.offset;
+    for (const character of unit.node.data.slice(offset)) {
+        if (!uncounted(character)) {
+            if (!remaining) break;
+            --remaining;
+        }
+        offset += character.length;
+    }
+    return [unit.node, offset, true];
+}
+
 function sourcePosition(node, offset, element = node.parentElement) {
     const path = elementPath(element);
     if (!path || node.nodeType !== Node.TEXT_NODE || offset < 0 || offset > node.data.length)

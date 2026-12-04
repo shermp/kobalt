@@ -56,6 +56,8 @@
 #include "support/diagnostics.h"
 #include "support/main_thread.h"
 #include <QLocale>
+#include <cmath>
+#include <limits>
 #include "engine/engine_activity.h"
 #include "engine/engine_worker.h"
 #include "storage/profile_database.h"
@@ -983,6 +985,136 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
         QCOMPARE(host.session()->fontFace(), QString("Noto Serif CJK SC"));
         QCOMPARE(host.session()->image(), generic);
+    }
+
+    void webKitSourceProgress()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["hide_nonlinear_fragments"] = true;
+        preferences["two_columns_landscape"] = false;
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        files["book.opf"] =
+                "<package xmlns='http://www.idpf.org/2007/opf'><manifest>"
+                "<item id='head' href='head.xhtml' media-type='application/xhtml+xml'/>"
+                "<item id='one' href='one.xhtml' media-type='application/xhtml+xml'/>"
+                "<item id='two' href='two.xhtml' media-type='application/xhtml+xml'/>"
+                "<item id='tail' href='tail.xhtml' media-type='application/xhtml+xml'/>"
+                "</manifest><spine><itemref idref='head' linear='no'/><itemref idref='one'/>"
+                "<itemref idref='two'/><itemref idref='tail' linear='no'/></spine></package>";
+        const QByteArray chapter = "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                + QByteArray(
+                          "<p>Source text 𐐀 and ordinary paragraphs remain independent of page geometry.</p>")
+                          .repeated(250)
+                + "</body></html>";
+        for (const auto *name : { "head.xhtml", "one.xhtml", "two.xhtml", "tail.xhtml" })
+            files[name] = chapter;
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "source-progress.epub", files));
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        const auto path = books.filePath("source-progress.epub");
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        auto *session = host.session();
+        QVERIFY(session->sourceProgress().ready());
+        QCOMPARE(session->sourceProgress().basis(), QueryBasis::Bytes);
+        QCOMPARE(session->sourceProgress().state(), QueryState::ReadyEstimated);
+        QCOMPARE(session->bookPages(), 0); // Other admitted items have not been rendered.
+        const auto initial = session->image().copy();
+        const auto renderer = session->resourceStats().value("renderer_pid");
+        QVERIFY(session->sourceProgress().value() < 0.01);
+        for (const auto target : { 0.25, 0.75, 1.0, 0.0 }) {
+            QVERIFY(session->goToFraction(target));
+            QTRY_VERIFY_WITH_TIMEOUT(!session->busy(), 10000);
+            QVERIFY2(session->error().isEmpty(), qPrintable(session->error()));
+            QVERIFY(session->sourceProgress().ready());
+            QVERIFY(std::abs(session->sourceProgress().value() - target) < 0.1);
+            QCOMPARE(session->sourceLocation().href,
+                     target >= 0.5 ? QString("two.xhtml") : QString("one.xhtml"));
+        }
+        QCOMPARE(session->image(), initial);
+        const auto firstPoint = session->sourceLocation();
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "font_pixels", minimumFontPixels() } }));
+        QTRY_VERIFY(!session->busy());
+        QCOMPARE(session->sourceLocation(), firstPoint);
+        QVERIFY(session->sourceProgress().value() < 0.01);
+        QVERIFY(session->goToFraction(0.75));
+        QTRY_VERIFY(!session->busy());
+        QVERIFY(std::abs(session->sourceProgress().value() - 0.75) < 0.1);
+        QCOMPARE(session->resourceStats().value("renderer_pid"), renderer);
+        QVERIFY(!session->goToFraction(-0.1));
+        QVERIFY(!session->goToFraction(1.1));
+        QVERIFY(!session->goToFraction(std::numeric_limits<double>::quiet_NaN()));
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "hide_nonlinear_fragments", false } }));
+        QTRY_VERIFY(!session->busy());
+        QVERIFY(session->goToFraction(0));
+        QTRY_VERIFY(!session->busy());
+        QCOMPARE(session->sourceLocation().href, QString("head.xhtml"));
+        QVERIFY(session->goToFraction(1));
+        QTRY_VERIFY(!session->busy());
+        QCOMPARE(session->sourceLocation().href, QString("tail.xhtml"));
+
+        // A percentage request superseded by reflow must still reach its
+        // source destination and count as a changed reading position.
+        QVERIFY(session->goToFraction(0.25));
+        session->editAppearance(appearance::Patch(QJsonObject{ { "font_pixels", 25 } }));
+        QTRY_VERIFY(!session->busy());
+        QVERIFY(std::abs(session->sourceProgress().value() - 0.25) < 0.1);
+        QVERIFY(session->webKitPositionChanged());
+
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        files = test::lookupBook();
+        files["book.opf"] = "<package xmlns='http://www.idpf.org/2007/opf'><manifest>"
+                            "<item id='one' href='one.xhtml' media-type='application/xhtml+xml'/>"
+                            "</manifest><spine><itemref idref='one'/></spine></package>";
+        const QByteArray graphics =
+                "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='600' "
+                "style='display:block;break-after:page'><rect width='300' height='600' "
+                "fill='gray'/></svg>";
+        const QVector<QByteArray> contents{
+            graphics.repeated(4),
+            "<p>" + QByteArray("Long 𐐀 text with spacing. ").repeated(2000) + "</p>",
+            "<p>Visible beginning.</p><p style='display:none'>"
+                    + QByteArray("Hidden source text. ").repeated(2000)
+                    + "</p><p>Visible ending.</p>"
+        };
+        for (int i = 0; i < contents.size(); ++i) {
+            files["one.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><body>" + contents[i]
+                    + "</body></html>";
+            const auto name = QString("source-content-%1.epub").arg(i);
+            QVERIFY(test::writeBook(books.path(), name, files));
+            host.open(books.filePath(name));
+            QTRY_COMPARE_WITH_TIMEOUT(opened.count(), i + 2, 10000);
+            session = host.session();
+            QVERIFY(session->sourceProgress().ready());
+            const auto before = session->image().copy();
+            const auto beforeSource = session->sourceLocation();
+            QVERIFY(session->goToFraction(0.5));
+            QTRY_VERIFY_WITH_TIMEOUT(!session->busy(), 10000);
+            if (i == 2) {
+                QVERIFY(!session->error().isEmpty());
+                QCOMPARE(session->image(), before);
+                QCOMPARE(session->sourceLocation(), beforeSource);
+            } else {
+                QVERIFY2(session->error().isEmpty(), qPrintable(session->error()));
+                QVERIFY(std::abs(session->sourceProgress().value() - 0.5) < 0.1);
+                QVERIFY(session->sourceLocation() != beforeSource);
+            }
+            QVERIFY(session->goToFraction(0));
+            QTRY_VERIFY(!session->busy());
+            QVERIFY2(session->error().isEmpty(), qPrintable(session->error()));
+            QCOMPARE(session->image(), before);
+            host.shutdown();
+            QTRY_VERIFY(host.idle());
+        }
     }
 
     void webKitNormalization()

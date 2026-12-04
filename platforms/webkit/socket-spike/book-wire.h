@@ -2,6 +2,7 @@
 
 #include "render-wire.h"
 #include "../retained/appearance.h"
+#include "../retained/source-extent.h"
 
 #include <vector>
 
@@ -10,6 +11,7 @@ constexpr unsigned maxBookPath = 128;
 constexpr unsigned maxBookHref = 1400;
 constexpr unsigned maxFragmentBytes = 512;
 constexpr unsigned maxBookLanguage = 128;
+constexpr uint32_t sourceFractionScale = 1000000000;
 constexpr unsigned maxResourceBytes = 8 * 1024 * 1024;
 constexpr unsigned resourceChunk = 4000;
 constexpr uint32_t lastColumn = UINT32_MAX;
@@ -79,6 +81,8 @@ struct BookPage
     std::string uri, href, fragment;
     std::string language = "en-US";
     bool restore = false, preview = false;
+    bool seekFraction = false;
+    uint32_t sourceFraction = 0;
     BookAnchor anchor;
 
     std::string encode() const
@@ -95,7 +99,7 @@ struct BookPage
         put(data, uri.size(), 2);
         put(data, href.size(), 2);
         put(data, fragment.size(), 2);
-        put(data, unsigned(restore) | (unsigned(preview) << 1), 1);
+        put(data, unsigned(restore) | (unsigned(preview) << 1) | (unsigned(seekFraction) << 2), 1);
         put(data, appearance.fontWeight, 2);
         put(data, appearance.normalWeight, 2);
         put(data, appearance.opticalSize, 2);
@@ -113,6 +117,7 @@ struct BookPage
                     | (unsigned(appearance.normalizeLightWeights) << 3),
             1);
         put(data, language.size(), 2);
+        put(data, sourceFraction, 4);
         data += appearance.fontFamily;
         for (const auto &family : appearance.genericFamilies)
             data += family;
@@ -127,7 +132,7 @@ struct BookPage
 
     bool decode(const std::string &data)
     {
-        constexpr unsigned header = 94;
+        constexpr unsigned header = 98;
         if (data.size() < header || !FrameSpec::decode(data, frame) || frame.color)
             return false;
         const auto *p = data.data();
@@ -170,11 +175,16 @@ struct BookPage
         appearance.reduceChapterSpacing = normalization & 2;
         appearance.normalizeTextColors = normalization & 4;
         appearance.normalizeLightWeights = normalization & 8;
+        seekFraction = flag & 4;
+        sourceFraction = uint32_t(read(p + 94, 4));
+        if (sourceFraction > sourceFractionScale || (!seekFraction && sourceFraction)
+            || (seekFraction && ((flag & 1) || fragmentSize)))
+            return false;
         const auto end = header + namesSize + languageSize + uriSize + hrefSize + fragmentSize;
         if (!revision.document || !revision.layout || !revision.frame
             || fontSize > retained::Appearance::maxFontFamilyBytes
             || (column > 65535 && column != lastColumn) || !uriSize || uriSize > maxBookHref
-            || !hrefSize || hrefSize > maxBookHref || fragmentSize > maxFragmentBytes || flag > 3
+            || !hrefSize || hrefSize > maxBookHref || fragmentSize > maxFragmentBytes || flag > 7
             || ((flag & 1) && fragmentSize) || end > data.size())
             return false;
         appearance.fontFamily = data.substr(header, fontSize);
@@ -248,6 +258,7 @@ struct BookFrame
     BookAnchor anchor;
     std::vector<BookLink> links = {};
     BookAnchor pageEnd = {};
+    retained::SourceExtent source = {};
 
     std::string encode(const FrameSpec &frame) const
     {
@@ -256,6 +267,9 @@ struct BookFrame
         put(data, columns, 4);
         put(data, precision, 1);
         put(data, restoration, 1);
+        put(data, source.ready, 1);
+        put(data, source.before, 4);
+        put(data, source.total, 4);
         anchor.append(data);
         pageEnd.append(data);
         const auto count = data.size();
@@ -271,7 +285,7 @@ struct BookFrame
 
     bool decode(const std::string &data)
     {
-        constexpr unsigned header = 70;
+        constexpr unsigned header = 79;
         if (data.size() < header + 8)
             return false;
         const auto *p = data.data();
@@ -280,6 +294,10 @@ struct BookFrame
         columns = uint32_t(read(p + 64, 4));
         precision = unsigned(read(p + 68, 1));
         restoration = unsigned(read(p + 69, 1));
+        const auto sourceReady = read(p + 70, 1);
+        source = { bool(sourceReady), uint32_t(read(p + 71, 4)), uint32_t(read(p + 75, 4)) };
+        if (sourceReady > 1 || (source.ready ? !source.valid() : (source.before || source.total)))
+            return false;
         const auto end = header + 7 + 4 * read(p + header, 2);
         if (column >= columns || columns > 65536 || precision > 2 || restoration > 2
             || end + 7 >= data.size() || !anchor.decode(data.substr(0, end), header))

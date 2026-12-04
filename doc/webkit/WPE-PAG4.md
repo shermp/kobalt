@@ -1006,7 +1006,7 @@ source guards and formatting pass. Evidence and the matching ARM package are in
 the opened modal and Styling entry point; no reviewer verdict is invented.
 Physical Forma UI/performance acceptance remains part of PAG4.4.
 
-### F5 — source-progress metadata foundation
+### F5 — source progress and percentage destinations
 
 Admission now exports an immutable spine-progress map into the native opening.
 It uses admitted XHTML byte sizes, preserves spine occurrences and provides both
@@ -1018,9 +1018,29 @@ and arithmetic overflow remain unavailable.
 
 Building the map reads metadata only. Within-spine measurement and destination
 resolution belong to the renderer's DOM, avoiding another host-side XHTML parse
-and assumptions about agreement between XML and browser DOMs. Native DOM
-measurement, the percentage request and GUI integration follow in the next
-increment. Existing native page-count/progress presentation remains in place.
+and assumptions about agreement between XML and browser DOMs. The renderer now
+measures counted Unicode codepoints and atomic graphics in its actual DOM. Its
+bounded index survives appearance reflows, uses checkpoints for long text nodes
+and is released when the document leaves. Script and style contents do not count;
+source units remain independent of CSS visibility and pagination.
+
+The reader-session percentage API selects the admitted spine occurrence and
+resolves the local fraction through that index into native range geometry. It
+reuses the retained view. Invalid fractions are rejected, interrupted requests
+continue after reflow, and an unresolvable or hidden target preserves the current
+frame and reports failure. Returned source progress is a separate byte-based
+estimate, never a page count or an exact pagination result. Wire version 12 adds
+validated percentage destinations and optional source extents; matching host and
+renderer binaries are required. Parsed content, saved data and SDK inputs remain
+unchanged. Existing GUI page-count/progress presentation remains in place until
+the following integration increment.
+
+Native, control, packaged ARM and ASan/UBSan reader checks cover filtered spine
+navigation, reflow interruption, long Unicode paragraphs, graphic-only content
+and failure recovery. Wire and Unicode checks also pass under sanitizers. Quick
+native tests, Qt 5.2 syntax, source guards and formatting pass. Evidence and the
+matching ARM package are in `build/pag4/f5/native-source/`. The Forma availability
+check was read-only; physical reader acceptance is still pending.
 
 ## Limits and next milestone
 

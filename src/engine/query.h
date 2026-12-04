@@ -120,5 +120,7 @@ struct PageInfo
     Query<int> bookPage, bookPages;
     // The part of the book before the position, from 0 to 1.
     Query<double> bookProgress;
+    // Layout-independent source estimate, separate from pagination progress.
+    Query<double> sourceProgress;
 };
 } // namespace kobalt

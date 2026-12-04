@@ -1,4 +1,5 @@
 #pragma once
+#include "source-extent.h"
 
 #include <cstdint>
 #include <string>
@@ -39,6 +40,7 @@ struct PageInfo
     Restoration restoration = Restoration::Unresolved;
     std::vector<PageLink> links = {};
     Location pageEnd = {};
+    SourceExtent source = {};
 };
 
 // In-memory page model for one publication and layout. Exact totals require

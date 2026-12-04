@@ -1557,6 +1557,11 @@ void ReaderSession::dispatchWebKit()
     QString fragment;
     const auto target = std::exchange(destination, {});
     const auto anchor = webKitClient_->destination(target, fingerprint, &fragment);
+    const auto fraction = std::exchange(fractionTarget, -1);
+    SpineProgress::Target sourceTarget;
+    if (fraction >= 0)
+        sourceTarget = webKitClient_->sourceTarget(
+                fraction, desired.value("hide_nonlinear_fragments").toBool());
     const auto lease = lease_;
     const auto job = revision;
     const auto margins = webKitMargins(desired);
@@ -1565,7 +1570,7 @@ void ReaderSession::dispatchWebKit()
     webKitClient_->render(
             desiredSize, webKitAppearance(desired, desiredSize, frame.fontCatalog), delta,
             newestLayout->load(),
-            [guard, lease, job, delta, target, applied](webkit::Page result) {
+            [guard, lease, job, delta, target, fraction, applied](webkit::Page result) {
                 if (!guard || guard->lease_ != lease)
                     return;
                 guard->running = false;
@@ -1577,11 +1582,14 @@ void ReaderSession::dispatchWebKit()
                     // still needs to reach its destination in the new layout.
                     if (guard->destination.isEmpty())
                         guard->destination = target;
+                    if (guard->fractionTarget < 0 && guard->destination.isEmpty())
+                        guard->fractionTarget = fraction;
                     return guard->dispatchWebKit();
                 }
                 if (!result.image.isNull()) {
                     guard->webKitClient_->accept(result);
-                    guard->webKitPositionChanged_ |= delta != 0 || !target.isEmpty();
+                    guard->webKitPositionChanged_ |=
+                            delta != 0 || !target.isEmpty() || fraction >= 0;
                     guard->webKitFontChanged_ |= guard->frame.state.value("font_pixels").toInt()
                             != int(result.appearance.fontPixels);
                     guard->webKitLineSpacingChanged_ |=
@@ -1626,7 +1634,7 @@ void ReaderSession::dispatchWebKit()
                 });
             },
             anchor, fragment, false, margins, {},
-            desired.value("hide_nonlinear_fragments").toBool());
+            desired.value("hide_nonlinear_fragments").toBool(), sourceTarget);
 }
 
 void ReaderSession::dispatchWebKitPreview()
@@ -2371,10 +2379,17 @@ bool ReaderSession::go(int target)
 
 bool ReaderSession::goToFraction(double fraction)
 {
-    if (usesWebKit())
-        return false;
     if (!(fraction >= 0 && fraction <= 1))
         return false;
+#ifdef KOBALT_WITH_WEBKIT
+    if (usesWebKit()
+        && (busy() || !webKitClient_ || !lease_ || lease_->revoked()
+            || !webKitClient_
+                        ->sourceTarget(fraction,
+                                       frame.state.value("hide_nonlinear_fragments").toBool())
+                        .valid()))
+        return false;
+#endif
     fractionTarget = fraction;
     pageTarget = -1;
     pageDelta = 0;

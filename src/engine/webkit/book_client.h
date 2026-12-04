@@ -69,7 +69,12 @@ public:
     void render(QSize size, retained::Appearance appearance, int direction, quint64 layout,
                 Completion, const Location &target = {}, const QString &fragment = {},
                 bool preview = false, QMargins margins = {}, std::function<bool()> wanted = {},
-                bool hideNonlinear = false);
+                bool hideNonlinear = false, SpineProgress::Target sourceTarget = {});
+
+    SpineProgress::Target sourceTarget(double fraction, bool hideNonlinear) const
+    {
+        return source_.progress.at(fraction, hideNonlinear);
+    }
 
     // Navigation previews coalesce here. Editor/sample requests carry their
     // own cancellation predicate and keep their completion until processed.
