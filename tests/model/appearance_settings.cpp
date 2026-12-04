@@ -246,6 +246,19 @@ int main()
                      .contains(sleep::greetingKey),
             "A non-text sleep greeting was accepted");
 
+    for (const bool hidden : { false, true }) {
+        auto staleBook = qt::object({ { "hide_nonlinear_fragments", !hidden } });
+        const auto defaults = appearance::bookDefaults({ { "hide_nonlinear_fragments", hidden } });
+        appearance::applyBookDefaults(staleBook, defaults);
+        require(staleBook.value("hide_nonlinear_fragments").toBool() == hidden,
+                "A stale book replaced the global nonlinear traversal policy");
+    }
+    require(!appearance::bookDefaults({}).value("hide_nonlinear_fragments").toBool(),
+            "Nonlinear content must remain visible by default");
+    auto legacyTraversal = qt::object({ { "hide_nonlinear_fragments", true } });
+    appearance::applyBookDefaults(legacyTraversal, appearance::bookDefaults({}));
+    require(legacyTraversal.value("hide_nonlinear_fragments").toBool(),
+            "An absent global policy must preserve a legacy book's traversal choice");
     require(!appearance::bookDefaults({}).value("inpage_footnotes").toBool(),
             "Page notes must be opt-in for existing profiles");
     for (bool enabled : { false, true }) {

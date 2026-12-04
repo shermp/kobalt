@@ -38,6 +38,12 @@ justification and chapter-start alignment controls stay hidden and their saved
 values survive other edits. Native Settings writes use the profile writer
 asynchronously. Book statistics and KOSync integration remain separate work.
 
+Hide non-linear fragments filters ordinary WebKit traversal using OPF spine
+linearity. The complete admitted spine and source paths remain unchanged, so
+links, Chapters, bookmarks and saved positions can still open skipped content.
+Known filtered page totals omit those sections; an intentionally visited hidden
+section has no page index in that filtered total. Inline asides remain visible.
+
 Confirmed font family, size and line spacing save per book without a page turn. Text size
 uses the shared density-aware 6–48 pt range, and line spacing uses 100–300%.
 Both reflow around the current source location.

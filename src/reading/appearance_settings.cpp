@@ -313,6 +313,9 @@ QJsonObject bookDefaults(const QJsonObject &preferences)
         defaults[key] = readingPixels(qBound(0, design, 120));
     }
     defaults["inpage_footnotes"] = preferences.value("inpage_footnotes").toBool(false);
+    if (preferences.contains("hide_nonlinear_fragments"))
+        defaults["hide_nonlinear_fragments"] =
+                preferences.value("hide_nonlinear_fragments").toBool(false);
     defaults["word_spacing"] = preferences.value("word_spacing").toInt(100);
     defaults["paragraph_spacing"] = paragraphSpacing(preferences.value("paragraph_spacing"));
     defaults["paragraph_indent"] = paragraphIndent(preferences.value("paragraph_indent"));
@@ -378,6 +381,10 @@ void applyBookDefaults(QJsonObject &saved, const QJsonObject &defaults)
     saved["column_spacing_percent"] =
             defaults.value("column_spacing_percent").toInt(defaultColumnSpacingPercent);
     saved["inpage_footnotes"] = defaults.value("inpage_footnotes").toBool(false);
+    if (defaults.contains("hide_nonlinear_fragments")
+        || !saved.contains("hide_nonlinear_fragments"))
+        saved["hide_nonlinear_fragments"] =
+                defaults.value("hide_nonlinear_fragments").toBool(false);
     saved["word_spacing"] = defaults.value("word_spacing").toInt(100);
     saved["paragraph_spacing"] = paragraphSpacing(defaults.value("paragraph_spacing"));
     saved["paragraph_indent"] = paragraphIndent(defaults.value("paragraph_indent"));

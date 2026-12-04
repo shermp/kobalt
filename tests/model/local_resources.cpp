@@ -189,7 +189,24 @@ void checkWebResources(const QString &fixture, const QString &scratch)
                 "Unexpected ZIP admission");
         return openLocalWebResources(scratch, std::make_shared<SourceLease>(), &error);
     };
+    auto nonlinearOpf = opf;
+    nonlinearOpf.replace(
+            "</manifest>",
+            "<item id='note' href='note.xhtml' media-type='application/xhtml+xml'/></manifest>");
+    nonlinearOpf.replace("</spine>", "<itemref idref='note' linear='no'/></spine>");
+    files["OPS/note.xhtml"] =
+            "<html xmlns='http://www.w3.org/1999/xhtml'><body>Admitted note.</body></html>";
+    {
+        auto nonlinear = openSynthetic(nonlinearOpf);
+        require(nonlinear && nonlinear->spine().size() == 2
+                        && nonlinear->linearSpineItems() == QVector<bool>({ true, false }),
+                "Nonlinear metadata changed admitted spine order");
+        require(!nonlinear->read(nonlinear->url("OPS/note.xhtml")).bytes.isEmpty(),
+                "Nonlinear content was removed from resource authority");
+    }
     auto scoped = openSynthetic(opf);
+    require(scoped && scoped->linearSpineItems() == QVector<bool>({ true }),
+            "A missing linear attribute must retain normal reading flow");
     require(scoped && !scoped->read(scoped->url("OPS/ch ap.xhtml")).bytes.isNull()
                     && scoped->read(scoped->url("OPS/font.woff2")).mediaType == "font/woff2",
             "Canonical escaped name or supported font failed");

@@ -12,8 +12,9 @@ In Chapters, tap the three dots beside Close for publisher navigation.
   - A text entry can also show this icon when its chapter contains only a single local image, such as a map plate. To limit opening work, Kobalt checks up to 128 short chapter files of at most 8 KiB each.
 
 - Normal page turns include non-linear EPUB sections, including covers marked as non-linear.
-  - Settings > Books > Hide non-linear fragments skips other non-linear sections during page turns. It is off by default. With two columns and hidden fragments, each non-linear section starts on its own screen. Its text cannot share a screen with ordinary text.
+  - Settings > Styling > Hide non-linear fragments is off by default. In Blaze it skips other non-linear sections during page turns. With two columns and hidden fragments, each non-linear section starts on its own screen. Its text cannot share a screen with ordinary text.
   - Links, Chapters and page-number navigation can still open hidden sections; page turns within a section already open remain available.
+  - WebKit skips whole spine sections marked `linear="no"`, including non-linear cover pages, during ordinary turns. Its opening-cover display remains independent. Links, Chapters, bookmarks and reopening an intentionally visited section remain available. Inline asides are unchanged.
 
 - Remote page-turn key activity resets Nickel's Bluetooth inactivity timeout while Kobalt is active. Touch page turns do not keep Bluetooth on. Kobalt does not enable Bluetooth or send a periodic heartbeat just because a book is open. When remote activity stops, Nickel retains its normal inactivity shutdown policy.
 

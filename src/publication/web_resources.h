@@ -29,6 +29,8 @@ public:
 
     const QStringList &spine() const { return spine_; }
 
+    const QVector<bool> &linearSpineItems() const { return linearSpine_; }
+
     QString navigation() const { return navigation_; }
 
     QString title() const { return title_; }
@@ -83,6 +85,7 @@ private:
 
     QByteArray origin_, fingerprint_, cover_;
     QStringList spine_;
+    QVector<bool> linearSpine_;
     QString navigation_, ncx_, title_, author_, language_;
     QMap<QByteArray, Member> members_;
     std::shared_ptr<ResourceCache> cache_;

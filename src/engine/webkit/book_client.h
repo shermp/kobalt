@@ -34,6 +34,7 @@ struct Source
     QVector<QByteArray> uris;
     std::shared_ptr<FontConfig> fonts;
     QString language = "en-US";
+    QVector<bool> linearSpine;
 };
 
 struct Page
@@ -51,6 +52,7 @@ struct Page
     qint64 rendererPid = 0;
     quint64 requestId = 0;
     bool before = false, after = false, boundary = false;
+    bool hideNonlinear = false;
     QString error;
 };
 
@@ -64,7 +66,8 @@ public:
     ~BookClient() override;
     void render(QSize size, retained::Appearance appearance, int direction, quint64 layout,
                 Completion, const Location &target = {}, const QString &fragment = {},
-                bool preview = false, QMargins margins = {}, std::function<bool()> wanted = {});
+                bool preview = false, QMargins margins = {}, std::function<bool()> wanted = {},
+                bool hideNonlinear = false);
 
     // Navigation previews coalesce here. Editor/sample requests carry their
     // own cancellation predicate and keep their completion until processed.
@@ -96,6 +99,7 @@ public:
     static void drain(Post);
 
 private:
+    int nextSpineIndex(int from, int direction, bool hideNonlinear) const;
     struct Transport;
     void start();
     void receive();
@@ -126,6 +130,7 @@ private:
     std::unique_ptr<FramePool> pool_;
     Completion complete_;
     Post queuedRender_;
+    bool hideNonlinear_ = false;
 
     struct QueuedPreview
     {

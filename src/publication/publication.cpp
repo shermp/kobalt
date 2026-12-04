@@ -109,6 +109,7 @@ struct Package
     QSet<QString> paths, contentIds;
     QMap<QString, QString> declaredFonts;
     QStringList spine;
+    QVector<bool> linearSpine;
 };
 
 using ReadPackageResource = std::function<QByteArray(const QString &, qint64)>;
@@ -236,6 +237,7 @@ bool readPackage(const ReadPackageResource &read, Package &result, bool scoped)
                 return false;
             const auto id = package.attributes().value("idref").toString();
             result.spine.append(id);
+            result.linearSpine.append(package.attributes().value("linear") != QLatin1String("no"));
             result.contentIds.insert(id);
         } else if (scoped && depth == metadataDepth + 1 && metadataDepth == 2
                    && package.namespaceUri() == QStringLiteral("http://purl.org/dc/elements/1.1/")
@@ -545,6 +547,7 @@ std::unique_ptr<WebResources> WebResources::open(const Publication &publication,
             return reject("Spine resource is missing, oversized or unsupported");
         scope->spine_.append(item.path);
     }
+    scope->linearSpine_ = package.linearSpine;
 
     if (lease->revoked())
         return reject("Publication access ended");

@@ -642,15 +642,13 @@ void Reader::showSettingsPage(SettingsPage section)
     auto *panel = static_cast<SettingsPanel *>(general);
     if (session->usesWebKit()) {
         for (auto *widget : std::initializer_list<QWidget *>{
-                     panel->publisherPageOption, panel->bionicOption, panel->hideNonlinearOption,
-                     panel->inpageFootnotesOption, panel->trackingButton,
-                     panel->hangingPunctuationButton, panel->verticalSpacingButton,
-                     panel->beautifierButton })
+                     panel->publisherPageOption, panel->bionicOption, panel->inpageFootnotesOption,
+                     panel->trackingButton, panel->hangingPunctuationButton,
+                     panel->verticalSpacingButton, panel->beautifierButton })
             if (widget)
                 widget->hide();
         for (const auto *name :
-             { "settingsStylingVerticalSpacingHeading", "settingsStylingNormalizationHeading",
-               "settingsStylingAdvancedContentHeading" })
+             { "settingsStylingVerticalSpacingHeading", "settingsStylingNormalizationHeading" })
             if (auto *widget = panel->findChild<QWidget *>(name))
                 widget->hide();
     }
@@ -1244,10 +1242,9 @@ void Reader::applySettings()
         };
         for (const auto *key :
              { "publisher_page_numbers", "bold_reading", "bionic_reading", "weight_steps",
-               "hide_nonlinear_fragments", "inpage_footnotes", "vertical_justification",
-               "vertical_spacing_scope", "justification_tracking", "hanging_punctuation",
-               "chapter_starts_spread", "book_beautifier", "avoid_wasteful_styling",
-               appearance::normalizationPresetKey })
+               "inpage_footnotes", "vertical_justification", "vertical_spacing_scope",
+               "justification_tracking", "hanging_punctuation", "chapter_starts_spread",
+               "book_beautifier", "avoid_wasteful_styling", appearance::normalizationPresetKey })
             preserve(key);
         for (const auto *key : appearance::normalizationKeys)
             preserve(key);

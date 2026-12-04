@@ -52,7 +52,8 @@ WebKit updates supported font-family, font-size, line-spacing, alignment, hyphen
 optical-size fields in `last_text_layout`, preserving the other text settings.
 Axis fields update only for fonts that support them or after a confirmed axis edit.
 Confirmed margins, automatic landscape spreads,
-column spacing, paragraph spacing/indent, word spacing, widows/orphans, dark mode
+column spacing, paragraph spacing/indent, word spacing, widows/orphans, dark mode,
+nonlinear traversal
 and generic-family fallbacks use the existing global keys. Generic
 fallbacks are not copied into per-book text or `last_text_layout`; an unavailable
 saved fallback retains its name while displaying a bundled default.
@@ -68,7 +69,7 @@ writer without requiring a page turn; temporary typography does not update them.
 | `justification_tracking` | `0`, `5`, `15` | `0` | Extra letter spacing allowed in justified text: Normal, Subtle or More. |
 | `widows_orphans` | `publisher`, `avoid`, `allow` | `publisher` | Whether single paragraph lines may sit at a page edge. |
 | `bold_reading` | `off`, `bold` | `off` | Bold Mode. The retired `bionic_reading` key is copied here when `bold_reading` is missing. |
-| `hide_nonlinear_fragments` | Boolean | `false` | Page turns skip non-linear sections. Links, Chapters and page numbers can still open them. |
+| `hide_nonlinear_fragments` | Boolean | `false` | Page turns skip non-linear sections. An explicit global choice overrides stale book values; when absent, a legacy book choice survives. WebKit filters `linear="no"` spine sections without removing resource or link access. |
 | `two_columns_landscape` | Boolean | `false` | Two columns in landscape. |
 | `chapter_starts_spread` | Boolean | `false` | A chapter that starts on a new page starts in the first column. |
 | `column_spacing_percent` | `100` to `300` | `150` | Gap between the two columns. |

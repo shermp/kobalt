@@ -467,6 +467,7 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             }
             source.lease = job.lease;
             source.spine = scope->spine();
+            source.linearSpine = scope->linearSpineItems();
             source.language = scope->language();
             for (const auto &href : source.spine) {
                 const auto uri = scope->url(href);
@@ -519,6 +520,8 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             output.frame.state["hyphenation"] =
                     hyphenation == "auto" || hyphenation == "on" ? hyphenation : "off";
             output.frame.state["dark_mode"] = job.saved.value("dark_mode").toBool();
+            output.frame.state["hide_nonlinear_fragments"] =
+                    job.saved.value("hide_nonlinear_fragments").toBool();
             // applyBookDefaults already resolves global physical margins at this density.
             for (const auto *key : appearance::marginKeys)
                 if (job.saved.contains(key))

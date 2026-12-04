@@ -393,7 +393,8 @@ void BookClient::searchText(const QString &query, SearchCursor cursor, SearchSco
 
 void BookClient::render(QSize size, retained::Appearance appearance, int direction, quint64 layout,
                         Completion done, const Location &target, const QString &fragment,
-                        bool preview, QMargins margins, std::function<bool()> wanted)
+                        bool preview, QMargins margins, std::function<bool()> wanted,
+                        bool hideNonlinear)
 {
     if (wanted && !wanted()) {
         done(errorPage(QStringLiteral("WebKit preview was cancelled")));
@@ -402,9 +403,9 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
     if (!failed_ && !closing_
         && ((complete_ && (candidate_.preview || preview)) || (preview && queuedRender_))) {
         const auto queued = [this, size, appearance, direction, layout, done, target, fragment,
-                             preview, margins, wanted] {
+                             preview, margins, wanted, hideNonlinear] {
             render(size, appearance, direction, layout, done, target, fragment, preview, margins,
-                   wanted);
+                   wanted, hideNonlinear);
         };
         if (!preview) {
             cancelPreview();
@@ -437,6 +438,7 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
     size_ = viewport.content.size();
     layout_ = preview ? qMax<quint64>(layout, displayed_.revision.layout) : layout;
     index_ = displayed_.spineIndex;
+    hideNonlinear_ = hideNonlinear;
     candidate_ = {};
     candidate_.appearance = appearance;
     const auto language = QString(source_.language).replace('_', '-').toStdString();
@@ -467,7 +469,7 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
         } else if (column + direction >= 0 && column + direction < columns) {
             candidate_.column = unsigned(column + direction);
         } else {
-            index_ += direction;
+            index_ = nextSpineIndex(index_, direction, hideNonlinear);
             if (index_ < 0 || index_ >= source_.spine.size()) {
                 Page boundary;
                 boundary.boundary = true;
@@ -477,6 +479,10 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
             if (direction < 0)
                 candidate_.column = spike::lastColumn;
         }
+    } else if (hideNonlinear) {
+        const int first = nextSpineIndex(-1, 1, true);
+        if (first >= 0 && first < source_.spine.size())
+            index_ = first;
     }
     complete_ = std::move(done);
     if (measure_)
@@ -493,6 +499,15 @@ void BookClient::cancelPreview()
     for (int i = queuedPreviews_.size() - 1; i >= 0; --i)
         if (queuedPreviews_[i].navigation)
             queuedPreviews_.removeAt(i);
+}
+
+int BookClient::nextSpineIndex(int from, int direction, bool hideNonlinear) const
+{
+    int index = from + direction;
+    while (index >= 0 && index < source_.spine.size() && hideNonlinear
+           && !source_.linearSpine.value(index, true))
+        index += direction;
+    return index;
 }
 
 void BookClient::submit()
@@ -678,8 +693,9 @@ bool BookClient::handle(const spike::Message &message)
     page.pages.bookPages = Query<int>::pending(generation);
     page.pages.bookProgress = Query<double>::pending(generation);
     page.spineIndex = index_;
-    page.before = index_ > 0;
-    page.after = index_ + 1 < source_.spine.size();
+    page.hideNonlinear = hideNonlinear_;
+    page.before = nextSpineIndex(index_, -1, hideNonlinear_) >= 0;
+    page.after = nextSpineIndex(index_, 1, hideNonlinear_) < source_.spine.size();
     page.anchor.href = source_.spine.value(index_);
     for (const auto index : packet.anchor.path)
         page.anchor.path.push_back(int(index));
@@ -825,7 +841,11 @@ void BookClient::accept(Page &page)
     observedLayout_ = generation;
     chapterPages_[page.spineIndex] = page.pages.chapterPages.value();
     qint64 prefix = page.pages.chapterPage.value();
-    for (int i = 0; i < page.spineIndex; ++i) {
+    if (page.hideNonlinear && !source_.linearSpine.value(page.spineIndex, true))
+        prefix = -1;
+    for (int i = 0; prefix >= 0 && i < page.spineIndex; ++i) {
+        if (page.hideNonlinear && !source_.linearSpine.value(i, true))
+            continue;
         if (chapterPages_[i] == 0) {
             prefix = -1;
             break;
@@ -835,7 +855,10 @@ void BookClient::accept(Page &page)
     if (prefix >= 0 && prefix <= std::numeric_limits<int>::max())
         page.pages.bookPage = Query<int>::exact(int(prefix), generation);
     qint64 total = 0;
-    for (const auto count : chapterPages_) {
+    for (int i = 0; i < chapterPages_.size(); ++i) {
+        if (page.hideNonlinear && !source_.linearSpine.value(i, true))
+            continue;
+        const auto count = chapterPages_[i];
         if (count == 0) {
             total = 0;
             break;

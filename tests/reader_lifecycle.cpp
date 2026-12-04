@@ -984,6 +984,129 @@ private slots:
         QCOMPARE(host.session()->image(), generic);
     }
 
+    void webKitNonlinearFlow()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        auto preferences = storage::readPreferences(paths.preferences()).object;
+        preferences["hide_nonlinear_fragments"] = true;
+        preferences["two_columns_landscape"] = false;
+        QVERIFY(storage::writePreferences(paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        files["book.opf"] =
+                "<package xmlns='http://www.idpf.org/2007/opf' version='3.0'><metadata "
+                "xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:title>Nonlinear flow</dc:title>"
+                "<dc:language>en</dc:language></metadata><manifest>"
+                "<item id='head' href='head.xhtml' media-type='application/xhtml+xml'/>"
+                "<item id='one' href='one.xhtml' media-type='application/xhtml+xml'/>"
+                "<item id='note' href='note.xhtml' media-type='application/xhtml+xml'/>"
+                "<item id='two' href='two.xhtml' media-type='application/xhtml+xml'/>"
+                "<item id='tail' href='tail.xhtml' media-type='application/xhtml+xml'/>"
+                "</manifest><spine><itemref idref='head' linear='no'/><itemref idref='one' linear='yes'/>"
+                "<itemref idref='note' linear='no'/><itemref idref='two'/>"
+                "<itemref idref='tail' linear='no'/></spine></package>";
+        for (const auto *name : { "head", "one", "note", "two", "tail" }) {
+            const auto label = QByteArray(name);
+            files[QString::fromLatin1(name) + ".xhtml"] =
+                    "<html xmlns='http://www.w3.org/1999/xhtml'><body><p id='passage'>" + label
+                    + ". <a href='note.xhtml#passage'>Open the note.</a></p></body></html>";
+        }
+        QTemporaryDir books;
+        QVERIFY(test::writeBook(books.path(), "nonlinear.epub", files));
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        const auto path = books.filePath("nonlinear.epub");
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        auto *session = host.session();
+        QCOMPARE(session->sourceLocation().href, QString("one.xhtml"));
+        QCOMPARE(session->pages(), 1);
+        QVERIFY(!session->turn(-1));
+        const auto first = session->image().copy();
+        const auto bookmark = session->state().value("position").toString();
+        const auto renderer = session->resourceStats().value("renderer_pid");
+        QVERIFY(session->turn(1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "two.xhtml");
+        QCOMPARE(session->bookPage(), 1);
+        QCOMPARE(session->bookPages(), 2);
+        QVERIFY(!session->turn(1));
+        QVERIFY(session->turn(-1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "one.xhtml");
+        QCOMPARE(session->image(), first);
+
+        // A temporary traversal choice cannot change the owner's reading flow.
+        auto preview = std::make_unique<ReaderSession>(session->fontInputs(),
+                                                       session->placeholderFamily());
+        bool ready = false;
+        preview->openPreview(
+                *session, session->imageBodySize(),
+                [&](QString error) {
+                    QVERIFY2(error.isEmpty(), qPrintable(error));
+                    ready = true;
+                },
+                [](ReaderSession &draft) {
+                    draft.editAppearance(appearance::Patch(
+                            QJsonObject{ { "hide_nonlinear_fragments", false } }));
+                });
+        QTRY_VERIFY_WITH_TIMEOUT(ready, 10000);
+        preview.reset();
+        QCOMPARE(session->image(), first);
+        QVERIFY(session->state().value("hide_nonlinear_fragments").toBool());
+
+        QVERIFY(!session->pageLinks().isEmpty());
+        QVERIFY(session->goTo(session->pageLinks().first().source));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "note.xhtml");
+        QCOMPARE(session->bookPage(), -1);
+        QCOMPARE(session->bookPages(), 2);
+        QVERIFY(session->turn(1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "two.xhtml");
+        QVERIFY(session->goTo(bookmark));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "one.xhtml");
+        QCOMPARE(session->image(), first);
+        host.window()->show();
+        QTRY_VERIFY(host.window()->readyForPresentation());
+        auto *settings = openSettings(host, "settingsStyling");
+        QVERIFY(settings);
+        auto *choice = settings->findChild<QCheckBox *>("settingsHideNonlinearFragments");
+        QVERIFY(choice && !choice->isHidden() && choice->isChecked());
+        const auto capture = qEnvironmentVariable("KOBALT_WEBKIT_NONLINEAR_CAPTURE");
+        if (!capture.isEmpty())
+            QVERIFY(host.window()->grab().save(capture));
+        choice->click();
+        auto *close = settings->findChild<QPushButton *>("settingsClose");
+        QVERIFY(close);
+        close->click();
+        QTRY_VERIFY(!session->busy() && !session->state().value("hide_nonlinear_fragments").toBool()
+                    && settings->isHidden());
+        QVERIFY(session->turn(-1));
+        QTRY_VERIFY(!session->busy() && session->sourceLocation().href == "head.xhtml");
+        for (const auto *href : { "one.xhtml", "note.xhtml", "two.xhtml", "tail.xhtml" }) {
+            QVERIFY(session->turn(1));
+            QTRY_VERIFY(!session->busy()
+                        && session->sourceLocation().href == QString::fromLatin1(href));
+        }
+        QCOMPARE(session->bookPage(), 4);
+        QCOMPARE(session->bookPages(), 5);
+        session->editAppearance(
+                appearance::Patch(QJsonObject{ { "hide_nonlinear_fragments", true } }));
+        QTRY_VERIFY(!session->busy()
+                    && session->state().value("hide_nonlinear_fragments").toBool());
+        QCOMPARE(session->sourceLocation().href, QString("tail.xhtml"));
+        QCOMPARE(session->bookPage(), -1);
+        QCOMPARE(session->bookPages(), 2);
+        QCOMPARE(session->resourceStats().value("renderer_pid"), renderer);
+        host.shutdown();
+        QTRY_VERIFY(host.idle());
+        QVERIFY(storage::readPreferences(paths.preferences())
+                        .object.value("hide_nonlinear_fragments")
+                        .toBool());
+        host.open(path);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QCOMPARE(host.session()->sourceLocation().href, QString("tail.xhtml"));
+    }
+
     // Dark mode changes paper and text without changing geometry or learned
     // counts; graphics retain their source colors, and light mode restores exactly.
     void webKitAppearancePreview()

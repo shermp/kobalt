@@ -911,6 +911,36 @@ Blaze appearance lifecycle, quick native suite, Qt 5.2 syntax, source guards and
 formatting checks pass. Screen-review captures retain the unmodified Blaze
 baseline and existing review history; user review is still pending.
 
+## F4 nonlinear traversal
+
+OPF admission retains a linearity flag beside every spine item. The full
+admitted spine, URI authority and source-location paths are unchanged. A
+per-request host traversal choice skips `linear="no"` items only when crossing
+spine boundaries; intentional links, Chapters and source bookmarks bypass that
+filter. Reopening a deliberately visited hidden section preserves the passage.
+The current section remains readable after changing the setting.
+
+Known filtered page totals omit nonlinear items. An intentionally visited
+hidden item has no exact page index in that filtered total. Counts remain
+reusable because the underlying per-spine layout is unchanged. An explicit
+global choice reaches new openings and overrides stale book fields; without
+that global key, a legacy book choice survives. Confirmed changes save through
+the existing appearance writer, and the shared Styling checkbox is restored.
+Inline asides and advanced DOM transformations remain separate work.
+
+This is host traversal and metadata, with no SDK, wire, native layout-metric or
+Blaze document-parser change. Existing appearance identity already includes the
+setting, so no cache or saved-data format changes are needed.
+
+Native, control, ASan/UBSan and packaged ARM checks pass for skipped first,
+middle and last items, intentional note links, source bookmarks, temporary
+preview policy, filtered totals, the shared Settings checkbox and reopening.
+Admission/defaults models, F2/F3 regressions, Blaze appearance checks, quick
+native tests, Qt 5.2 syntax and source guards pass. Evidence and the opened
+Styling capture are in `build/pag4/f4/nonlinear/`. Remaining F4 work is bounded
+normalization and user stylesheets; native chapter-start alignment is still
+fixed to a fresh spread.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

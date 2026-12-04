@@ -1487,6 +1487,7 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
     const auto margins = webKitMargins(output.frame.state);
     const auto renderAppearance =
             webKitAppearance(output.frame.state, size, output.frame.fontCatalog);
+    const bool hideNonlinear = output.frame.state.value("hide_nonlinear_fragments").toBool();
     webKitClient_ = new webkit::BookClient(renderer, std::move(output.webSource), capacity);
     const auto anchor = webKitClient_->contains(output.webStart) ? output.webStart : Location{};
     QPointer<ReaderSession> guard(this);
@@ -1516,7 +1517,7 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
                 if (auto finish = std::exchange(guard->pendingWebKitOpen_, {}))
                     finish(std::move(page));
             },
-            anchor, {}, false, margins);
+            anchor, {}, false, margins, {}, hideNonlinear);
     if (progress && guard && guard->revision == job && guard->lease_ == lease
         && guard->pendingWebKitOpen_)
         progress(OpeningStage::Ready, 0);
@@ -1618,7 +1619,8 @@ void ReaderSession::dispatchWebKit()
                         guard->turnBoundary(direction);
                 });
             },
-            anchor, fragment, false, margins);
+            anchor, fragment, false, margins, {},
+            desired.value("hide_nonlinear_fragments").toBool());
 }
 
 void ReaderSession::dispatchWebKitPreview()
@@ -1692,7 +1694,8 @@ void ReaderSession::dispatchWebKitPreview()
                         Qt::QueuedConnection);
             },
             source->frame.sourceLocation, {}, true, webKitMargins(desired),
-            [latest = newest, lease, job] { return latest->load() == job && !lease->revoked(); });
+            [latest = newest, lease, job] { return latest->load() == job && !lease->revoked(); },
+            desired.value("hide_nonlinear_fragments").toBool());
 }
 #endif
 
@@ -2057,6 +2060,9 @@ void ReaderSession::requestAppearance(const appearance::Requested &settings, QSi
         if (!next.value("dark_mode").isBool())
             return;
         supported["dark_mode"] = next.value("dark_mode");
+        if (!next.value("hide_nonlinear_fragments").isBool())
+            return;
+        supported["hide_nonlinear_fragments"] = next.value("hide_nonlinear_fragments");
         for (const auto *key : appearance::marginKeys) {
             const auto value = next.value(key);
             if (!value.isUndefined()) {
@@ -3079,7 +3085,8 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
                                                   finished(std::move(image), marked);
                                               });
                 },
-                {}, {}, true, webKitMargins(frame.state));
+                {}, {}, true, webKitMargins(frame.state), {},
+                frame.state.value("hide_nonlinear_fragments").toBool());
         return;
     }
 #endif
