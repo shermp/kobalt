@@ -198,6 +198,10 @@ struct Values
     // are known. chapterPercentTenths is the same for the chapter, or
     // negative when it is not known.
     int percentTenths = -1, chapterPercentTenths = -1;
+    // A source percentage can coexist with page counts. It must not hide
+    // confirmed chapter/page fields or change their units.
+    int sourcePercentTenths = -1;
+    bool sourcePercentEstimated = false;
     bool chapterPagesPending = false;
     int battery = -1;
     bool charging = false;

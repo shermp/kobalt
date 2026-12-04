@@ -1084,6 +1084,17 @@ void Reader::buildBottomControls()
         else
             pageScrubber->showCurrentPage();
     };
+    pageScrubber->percentageRequested = [this](double fraction) {
+        if (session->busy() || closing || lifecycleHidden || services.suspended())
+            return;
+        const auto origin = currentVisit();
+        session->cancelPagePreview();
+        pageScrubber->beginNavigation();
+        if (session->goToFraction(fraction))
+            pendingPassage = origin;
+        else
+            pageScrubber->showCurrentPage();
+    };
     pageScrubber->pageRequested = [this](int direction) {
         if (session->busy() || closing || lifecycleHidden || services.suspended())
             return;

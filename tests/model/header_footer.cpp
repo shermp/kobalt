@@ -399,6 +399,23 @@ int main()
     require(content(Field::BookPercent, values, false).text == strings::percentage(3),
             "Percent of book is wrong");
     {
+        auto source = values;
+        source.sourcePercentTenths = 427;
+        source.sourcePercentEstimated = true;
+        require(content(Field::BookPercent, source, false).text == "~42%",
+                "Source progress must keep its estimate mark beside known page counts");
+        source.decimalPercentages = true;
+        require(content(Field::BookPercent, source, false).text == "~42.7%"
+                        && content(Field::BookPage, source, false)
+                                == content(Field::BookPage, values, false)
+                        && content(Field::ChapterPage, source, false)
+                                == content(Field::ChapterPage, values, false),
+                "Source percentages must not hide confirmed page and chapter fields");
+        source.pages = 0;
+        require(content(Field::BookPercent, source, false).text == "~42.7%",
+                "Source progress must be available before whole-book pagination");
+    }
+    {
         auto last = values;
         last.page = last.pages;
         require(content(Field::BookPercent, last, false).text == strings::percentage(100),

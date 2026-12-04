@@ -1032,15 +1032,30 @@ frame and reports failure. Returned source progress is a separate byte-based
 estimate, never a page count or an exact pagination result. Wire version 12 adds
 validated percentage destinations and optional source extents; matching host and
 renderer binaries are required. Parsed content, saved data and SDK inputs remain
-unchanged. Existing GUI page-count/progress presentation remains in place until
-the following integration increment.
+unchanged.
+
+The shared reading menu and Percent of book header/footer field now prefer source
+progress, with an estimate mark even after page totals become available. Source
+percentages do not hide known chapter/page fields or change their units. Navigate
+uses its existing position rail as an explicit 0% to 100% control; release commits
+the jump and refreshes the retained previews. Chapter arrows, adjacent previews
+and Return to passage keep their existing behavior. A compact centered percentage
+keeps the endpoint labels distinct on phone layouts.
 
 Native, control, packaged ARM and ASan/UBSan reader checks cover filtered spine
 navigation, reflow interruption, long Unicode paragraphs, graphic-only content
 and failure recovery. Wire and Unicode checks also pass under sanitizers. Quick
 native tests, Qt 5.2 syntax, source guards and formatting pass. Evidence and the
 matching ARM package are in `build/pag4/f5/native-source/`. The Forma availability
-check was read-only; physical reader acceptance is still pending.
+check was read-only; physical reader acceptance is still pending. Headless UI
+checks cover percentage jumps and exact return to the opening image across the
+gallery's declared sizes and themes, plus control and packaged ARM renderers.
+Header/footer model checks retain estimate marks and decimal precision alongside
+page counts. Source navigation, header/footer formatting and the existing standard
+and Zen appearance flows also pass under ASan/UBSan. UI
+evidence is in `build/pag4/f5/progress-ui/`; review round 7 retains earlier
+appearance captures alongside the new menu and Navigate views. No reviewer
+verdict is invented.
 
 ## Limits and next milestone
 

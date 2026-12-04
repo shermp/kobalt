@@ -30,6 +30,11 @@ In Chapters, tap the three dots beside Close for publisher navigation.
   - Each panel keeps the same wrapping and boundary behavior as its arrows.
 - Definition, footnote and license text stops at its ends. Confirmation dialogs block paging behind them.
 - While Navigate uses the whole-book layout, page buttons move its preview by one page and the reading position changes only when you confirm the preview. Before Hybrid adopts the whole-book layout, page buttons turn the reading page and refresh the previews while Navigate stays open.
+
+- WebKit shows estimated whole-book progress before every chapter has been laid out.
+  - The reading menu and Percent of book header/footer field mark it with `~`. The estimate uses book content rather than the current text size or page count.
+  - In Navigate, tap or drag the rail between 0% and 100%. Releasing it jumps to that part of the book and refreshes the previews. The chapter arrows and adjacent-page previews remain available.
+  - Hide non-linear fragments excludes those spine sections from percentage navigation and progress. Links and Chapters can still open them directly. If a percentage target has no visible content, the reader keeps the current page and reports that the jump failed.
 - Bluetooth remotes and keyboards turn pages with the arrow keys, like Nickel's reader: right and down go forward, left and up go back. Other remote keys, such as page up and down, volume and media keys, do nothing, as in Nickel's reader.
 
 - Paginated lists and text panels also accept horizontal swipes: swipe left for Next and right for Previous.

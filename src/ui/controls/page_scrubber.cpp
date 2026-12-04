@@ -146,6 +146,16 @@ PageScrubber::PageScrubber(QWidget *parent)
     indicator->setDotMarkers(true);
     indicator->setObjectName("bookPositionIndicator");
     indicator->setAccessibleName(strings::get("reader.book_position"));
+    connect(indicator, &QSlider::valueChanged, this, [this](int percent) {
+        if (percentageNavigation && indicator->interacting()) {
+            bookPercent = percent;
+            syncRange();
+        }
+    });
+    indicator->committed = [this](int percent) {
+        if (percentageNavigation && percentageRequested)
+            percentageRequested(percent / 100.0);
+    };
     indicator->hide();
     preceding = new NavigationButton<PageThumbnail>(this);
     following = new NavigationButton<PageThumbnail>(this);
@@ -190,8 +200,7 @@ PageScrubber::PageScrubber(QWidget *parent)
     };
     auto *back = button("navigationPrevious", ControlIcon::Previous,
                         strings::get("common.previous_page"));
-    auto *forward =
-            button("navigationNext", ControlIcon::Next, strings::get("common.next_page"));
+    auto *forward = button("navigationNext", ControlIcon::Next, strings::get("common.next_page"));
     previous = back;
     next = forward;
     zoomOut = button("scrubberZoomOut", ControlIcon::Minus, strings::get("reader.zoom_out"));
@@ -464,12 +473,20 @@ void PageScrubber::syncRange(bool chaptersChanged)
                         .arg(rangeLast + 1)
                         .arg(totalPages));
     const auto scope = strings::get("reader.zoom_scale").arg(zoomScales[zoomLevel]);
+    auto bookPercentage = strings::percentArgument(bookPercent);
+    if (percentEstimated)
+        bookPercentage = strings::get("common.estimated_total").arg(bookPercentage);
     const auto chapterScope = bookPercent < 0 ? chapterTitle
-                                              : strings::get("chapter_graph.book_progress")
-                                                        .arg(strings::percentArgument(bookPercent));
+            : percentageNavigation
+            ? bookPercentage
+            : strings::get("chapter_graph.book_progress").arg(bookPercentage);
     rangeLabel->setText((chapterBar ? chapterScope : scope).toUpper());
     rangeStart->setText(first);
     rangeEnd->setText(last);
+    if (percentageNavigation) {
+        rangeStart->setText(strings::percentage(0));
+        rangeEnd->setText(strings::percentage(100));
+    }
     overviewStart->setText(label(0, printedAt(0)));
     overviewEnd->setText(label(totalPages - 1, printedAt(totalPages - 1)));
     updateButtons();
@@ -612,19 +629,31 @@ void PageScrubber::setChapterBar(bool enabled, bool keepNavigation)
 
 void PageScrubber::setChapterPosition(int index, int count, QString title, int percent,
                                       int bookPage, int bookPages, const QVector<int> &chapterPages,
-                                      const QString &printed)
+                                      const QString &printed, bool navigatePercent, bool estimated)
 {
+    const bool changed = percentageNavigation != navigatePercent;
+    if (changed) {
+        percentageNavigation = navigatePercent;
+        indicator->setReadOnlyIndicator(!navigatePercent);
+    }
+    percentEstimated = estimated;
     chapterPrintedPage = printed;
     chapterIndex = index;
     chapterCount = count;
     chapterTitle = std::move(title);
-    bookPercent = percent;
-    indicator->setRange(0, bookPages > 0 ? qMax(1, bookPages - 1) : 100);
-    indicator->setValue(bookPages > 0 ? bookPage : percent);
-    indicator->setMarkers(chapterPages);
-    indicator->setAccessibleDescription(percent < 0 ? QString()
-                                                    : strings::localizedPercent(percent));
+    if (!indicator->interacting()) {
+        bookPercent = percent;
+        indicator->setRange(0, !navigatePercent && bookPages > 0 ? qMax(1, bookPages - 1) : 100);
+        indicator->setValue(!navigatePercent && bookPages > 0 ? bookPage : percent);
+        indicator->setMarkers(navigatePercent ? QVector<int>{} : chapterPages);
+    }
+    const auto description = percent < 0 ? QString() : strings::localizedPercent(percent);
+    indicator->setAccessibleDescription(
+            estimated && percent >= 0 ? strings::get("common.estimated_total").arg(description)
+                                      : description);
     syncRange();
+    if (changed)
+        arrange();
     updateCaption();
 }
 
@@ -1072,8 +1101,8 @@ void PageScrubber::arrange()
     rangeLabel->setVisible(barVisible);
     overview->setVisible(mapVisible);
     overviewLabel->setVisible(mapVisible);
-    rangeStart->setVisible(barVisible && !chapterBar);
-    rangeEnd->setVisible(barVisible && !chapterBar);
+    rangeStart->setVisible(barVisible && (!chapterBar || percentageNavigation));
+    rangeEnd->setVisible(barVisible && (!chapterBar || percentageNavigation));
     overviewStart->setVisible(mapVisible);
     overviewEnd->setVisible(mapVisible);
     const int top = actionsAttached ? int(scrubber::gap) : int(scrubber::actionTop);

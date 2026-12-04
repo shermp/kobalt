@@ -766,7 +766,9 @@ void Reader::syncReadingControls()
         pageScrubber->setChapterPosition(
                 session->contentsSelection().current, chapters.size(), session->chapterTitle(),
                 session->hasBookProgress() ? session->mainPercent() : -1, session->bookPage(),
-                session->bookPages(), chapterPages, currentPrintedPage());
+                session->bookPages(), chapterPages, currentPrintedPage(),
+                session->usesWebKit() && session->sourceProgress().ready(),
+                session->sourceProgressEstimated());
     } else {
         pageScrubber->setBook(session->page(), session->pages(), chapters, session->imageBodySize(),
                               session->firstMainPage(), session->lastMainPage(),

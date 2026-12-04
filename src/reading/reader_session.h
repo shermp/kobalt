@@ -492,9 +492,17 @@ public:
                 && frame.state.value("rough_pages_estimated").toBool();
     }
 
-    bool hasBookProgress() const { return !webKit_ || frame.pageInfo.bookProgress.ready(); }
+    bool hasBookProgress() const
+    {
+        return !webKit_ || sourceProgress().ready() || frame.pageInfo.bookProgress.ready();
+    }
 
     const Query<double> &sourceProgress() const { return frame.pageInfo.sourceProgress; }
+
+    bool sourceProgressEstimated() const
+    {
+        return webKit_ && sourceProgress().ready() && !sourceProgress().exact();
+    }
 
     // The engine has more of the book after its last page: that page is not
     // the end of the book.
@@ -507,7 +515,9 @@ public:
     double progressFraction() const
     {
         if (webKit_)
-            return frame.pageInfo.bookProgress.ready() ? frame.pageInfo.bookProgress.value() : 0;
+            return sourceProgress().ready()               ? sourceProgress().value()
+                    : frame.pageInfo.bookProgress.ready() ? frame.pageInfo.bookProgress.value()
+                                                          : 0;
         const auto fraction = frame.state.value("book_fraction");
         return fraction.isDouble() ? qBound(0.0, fraction.toDouble(), 1.0)
                                    : pageProgressFraction(page(), pages());
@@ -516,6 +526,8 @@ public:
     int progressPercent() const
     {
         if (webKit_) {
+            if (sourceProgress().ready())
+                return qBound(0, int(progressFraction() * 100), 100);
             if (frame.pageInfo.bookPage.exact() && frame.pageInfo.bookPages.exact())
                 return pageProgressPercent(bookPage(), bookPages());
             return int(progressFraction() * 100);

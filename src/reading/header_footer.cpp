@@ -565,9 +565,13 @@ Content content(Field field, const Values &values, bool uppercase)
                                   values.decimalPercentages);
         break;
     case Field::BookPercent:
-        result.text = values.percentTenths >= 0
+        result.text = values.sourcePercentTenths >= 0
+                ? percent(values.sourcePercentTenths, values.decimalPercentages)
+                : values.percentTenths >= 0
                 ? percent(values.percentTenths, values.decimalPercentages)
                 : percentDone(values.page, values.pages, values.decimalPercentages);
+        if (values.sourcePercentTenths >= 0 && values.sourcePercentEstimated)
+            result.text = strings::get("common.estimated_total").arg(result.text);
         break;
     case Field::PageTurnTime:
         result.text = milliseconds(values.pageTurnMilliseconds);

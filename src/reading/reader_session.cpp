@@ -4343,7 +4343,9 @@ QString ReaderSession::displayBookPosition(const QString &style) const
     if (!hasBookProgress())
         return {};
     if (bookPages() <= 0)
-        return strings::percentage(mainPercent());
+        return sourceProgressEstimated()
+                ? strings::get("common.estimated_total").arg(strings::percentage(mainPercent()))
+                : strings::percentage(mainPercent());
     const auto label = displayPageLabel(bookPage(), style);
     if (mainPage() < 0 || mainPage() >= mainPages())
         return screenLabel(label, usePublisherPageNumbers);

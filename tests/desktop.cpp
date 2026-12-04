@@ -21636,7 +21636,7 @@ private slots:
         QVERIFY(capture(fixture, shot));
         QVERIFY(fixture.visible("navigationChapters"));
         QVERIFY(!fixture.visible("navigationStats") && fixture.visible("readingMenuSettings"));
-        QVERIFY(!fixture.visible("readingMenuProgress"));
+        QCOMPARE(fixture.visible("readingMenuProgress"), !zen);
         if (!zen) {
             QVERIFY(fixture.visible("navigationText") && fixture.visible("navigationLayout"));
             const auto inspect = [&] { return fixture.window.readerWindow()->inspect(); };
@@ -21764,6 +21764,84 @@ private slots:
         QTRY_VERIFY(fixture.visible("bookmark0"));
         QVERIFY(fixture.press("annotationsTab"));
         QTRY_VERIFY(fixture.visible("bookmarkListEmpty"));
+        fixture.window.readerWindow()->close();
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
+    }
+
+    void webKitProgressNavigation_data() { screenshotVariants(); }
+
+    void webKitProgressNavigation()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        QFETCH(int, preset);
+        QFETCH(bool, dark);
+        const auto previousBook = captureBook;
+        captureBook = { { "title", "Native source-progress fixture" },
+                        { "fixture", "Synthetic EPUB with equally sized prose sections" } };
+        const auto restoreBook = qScopeGuard([previousBook] { captureBook = previousBook; });
+        Fixture fixture(dark);
+        QVERIFY(fixture.prepared);
+        auto preferences = storage::readJson(fixture.paths.preferences());
+        preferences["rendering_engine"] = "webkit";
+        preferences["default_menu_view"] = "none";
+        QVERIFY(storage::writeJson(fixture.paths.preferences(), preferences));
+        auto files = test::lookupBook();
+        const QByteArray prose =
+                QByteArray("<p>Ordinary source text gives the reader an immediate position across "
+                           "chapters without counting every page in the publication.</p>")
+                        .repeated(250);
+        files["one.xhtml"] =
+                "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>First section</h1>" + prose
+                + "</body></html>";
+        files["two.xhtml"] =
+                "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>Other section</h1>" + prose
+                + "</body></html>";
+        QVERIFY(test::writeBook(fixture.directory.path(), "progress.epub", files));
+        selectPreview(fixture, preset);
+        QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
+        fixture.window.openBook(fixture.directory.filePath("progress.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        auto *page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
+        QVERIFY(page);
+        const auto first = page->image.copy();
+        QVERIFY(fixture.press("readingPage"));
+        QTRY_VERIFY(fixture.visible("readingMenuProgress"));
+        QVERIFY(fixture.widget("readingMenuProgress")->accessibleName().contains('~'));
+        const auto name = screenshotVariant(preset, dark);
+        QVERIFY(capture(fixture, name + "-menu"));
+        QVERIFY(fixture.press("navigationSeek"));
+        QTRY_VERIFY(fixture.visible("bookPositionIndicator"));
+        auto *navigator = dynamic_cast<ui::PageScrubber *>(fixture.widget("pageScrubber"));
+        QVERIFY(navigator);
+        QTRY_VERIFY_WITH_TIMEOUT(navigator->previewReady(), 10000);
+        auto *rail = static_cast<ui::SettingSlider *>(fixture.widget("bookPositionIndicator"));
+        QVERIFY(rail && rail->isEnabled());
+        QCOMPARE(rail->minimum(), 0);
+        QCOMPARE(rail->maximum(), 100);
+        QCOMPARE(static_cast<QLabel *>(fixture.widget("scrubberRangeStart"))->text(),
+                 strings::percentage(0));
+        QCOMPARE(static_cast<QLabel *>(fixture.widget("scrubberRangeEnd"))->text(),
+                 strings::percentage(100));
+        QVERIFY(capture(fixture, name + "-navigate"));
+        const int inset = ui::metrics::control::sliderInset;
+        const auto point = [&](int percent) {
+            return QPoint(inset + (rail->width() - 2 * inset) * percent / 100,
+                          rail->rect().center().y());
+        };
+        QVERIFY(fixture.click(rail, point(75)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+                !fixture.state().value("busy").toBool() && page->progressFraction > 0.6, 10000);
+        QVERIFY(page->progressFraction < 0.85);
+        QVERIFY(page->image != first);
+        QVERIFY(fixture.visible("bookPositionIndicator"));
+        QTRY_VERIFY_WITH_TIMEOUT(navigator->previewReady(), 10000);
+        QVERIFY(static_cast<QLabel *>(fixture.widget("scrubberRange"))->text().contains('~'));
+        QVERIFY(capture(fixture, name + "-navigate-2"));
+        QVERIFY(fixture.click(rail, point(0)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+                !fixture.state().value("busy").toBool() && page->progressFraction < 0.01, 10000);
+        QCOMPARE(page->image, first);
         fixture.window.readerWindow()->close();
         QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
     }

@@ -31,11 +31,13 @@ public:
         syncRange();
         updateCaption();
     }
+
     void setChapterJumps(bool enabled, bool keepNavigation = false);
     void setChapterBar(bool enabled, bool keepNavigation = false);
     void setChapterPosition(int index, int count, QString title, int percent, int bookPage,
                             int bookPages, const QVector<int> &chapterPages,
-                            const QString &printed = {});
+                            const QString &printed = {}, bool percentageNavigation = false,
+                            bool percentEstimated = false);
     void setBookmarkedPages(const QVector<int> &pages);
     void setCurrentPageBookmarked(bool marked);
     void setPreview(int page, QImage image, bool bookmarked = false);
@@ -70,6 +72,7 @@ public:
     std::function<void(int, QSize)> previewRequested;
     std::function<void(int)> accepted;
     std::function<void(int)> chapterRequested, pageRequested;
+    std::function<void(double)> percentageRequested;
     std::function<void()> cancelled;
     std::function<void()> linksRequested, returnRequested, stayRequested;
     std::function<void()> imageRequested, imageDismissed;
@@ -85,6 +88,7 @@ private:
     SettingSlider *position;
     SettingSlider *indicator;
     int bookPercent = 0;
+    bool percentageNavigation = false, percentEstimated = false;
     int chapterIndex = -1, chapterCount = 0;
     QString chapterTitle, chapterPrintedPage;
     QPushButton *previous, *next, *zoomOut, *zoomIn, *overviewToggle;

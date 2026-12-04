@@ -2798,7 +2798,8 @@ void Reader::syncNavigation()
                   progressCaption.toUpper(),
                   showProgress ? session->mainProgress() : 0,
                   showProgress ? session->chapterTicks() : QVector<double>{},
-                  true });
+                  true,
+                  session->sourceProgressEstimated() });
         // The Zen menu leaves the page visible beside its groups, so the
         // header and footer hide while it is open. The page does not reflow.
         page->setStripsHidden(zen && topControls->isVisible());

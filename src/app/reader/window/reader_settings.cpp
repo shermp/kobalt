@@ -93,6 +93,10 @@ kobalt::headerfooter::Values Reader::chromeValues(ChromeFields fields)
     values.chapterPages = session->chapterPages();
     values.page = session->usesWebKit() ? session->bookPage() + 1 : session->page() + 1;
     values.pages = session->usesWebKit() ? session->bookPages() : session->pages();
+    if (session->usesWebKit() && session->sourceProgress().ready()) {
+        values.sourcePercentTenths = int(session->sourceProgress().value() * 1000);
+        values.sourcePercentEstimated = session->sourceProgressEstimated();
+    }
     // Until the whole layout is ready, a spine item gives the chapter count
     // if the contents show that the two cover the same range.
     const auto &state = session->state();

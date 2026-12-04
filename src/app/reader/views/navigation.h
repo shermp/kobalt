@@ -83,6 +83,7 @@ struct NavigationState
     double bookFraction = 0;
     QVector<double> chapterTicks;
     bool appearanceAvailable = true;
+    bool bookProgressEstimated = false;
 };
 } // namespace kobalt
 

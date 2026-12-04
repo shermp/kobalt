@@ -518,9 +518,11 @@ public:
     }
 
     void setPosition(const QString &page, int progress, double fraction,
-                     const QVector<double> &ticks, int actionsHeight)
+                     const QVector<double> &ticks, int actionsHeight, bool estimated)
     {
-        const auto percent = strings::percentage(progress);
+        const auto percent = estimated
+                ? strings::get("common.estimated_total").arg(strings::percentage(progress))
+                : strings::percentage(progress);
         if (pageLabel == page && percentLabel == percent && bookFraction == fraction
             && chapterTicks == ticks && actionHeight == actionsHeight)
             return;
@@ -1353,7 +1355,7 @@ void Navigation::update(QSize size, const NavigationState &state)
     const int actionHeight = actionsAttached ? scrubber->attachedActionsHeight() : 0;
     if (progressShown) {
         progressStrip->setPosition(state.bookPageLabel, state.bookProgress, state.bookFraction,
-                                   state.chapterTicks, actionHeight);
+                                   state.chapterTicks, actionHeight, state.bookProgressEstimated);
         const int stripHeight = progressStrip->stripHeight();
         progressStrip->setGeometry(0, bar->y() - stripHeight, size.width(), stripHeight);
         if (progressStrip->isHidden()) {
