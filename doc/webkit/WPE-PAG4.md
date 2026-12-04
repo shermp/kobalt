@@ -1057,6 +1057,48 @@ evidence is in `build/pag4/f5/progress-ui/`; review round 7 retains earlier
 appearance captures alongside the new menu and Navigate views. No reviewer
 verdict is invented.
 
+### F5 — page-count confidence
+
+Observed viewport extents now produce estimated chapter totals and whole-book
+prefixes/totals. Visiting every spine item does not promote those observations to
+exact reading pagination. Positioned overflow, readable nested columns,
+intentional blanks and spread padding still need native fragment evidence.
+Source progress remains separate and does not change its basis when counts are
+learned. Exact page-number navigation stays unavailable with unverified counts.
+
+Shared chapter totals, remaining-page counts and count-derived percentages honor
+their estimate flags. APIs that return a bare whole-book page number without a
+confidence field leave it unknown; bookmarks and Return to passage retain their
+source targets and chapter labels. The standalone WebKit session check uses the
+supported appearance/preview APIs and current typography rather than the older
+probe's retired limits. No layout algorithm, SDK, saved-data format or persistent
+cache changes are involved.
+
+The persistence investigation found that `Appearance::sameLayout` and the
+viewport are sufficient only within the current source/runtime lifetime. A disk
+key also needs the publication fingerprint, native runtime and applied patches,
+content identities of the actual font and hyphenation resources, effective
+styles, user CSS and spread geometry. Temporary Fontconfig paths and file times
+are not content identities. No persistent count cache is enabled without this
+complete identity and explicit confidence.
+
+Background full counting remains disabled. In the pinned GLib bridge,
+`webkitWebViewRunJavaScriptWithParams` checks cancellation when the script reply
+arrives; it does not forward cancellation as an interrupt for synchronous script
+or layout work. Borrowing the sole view for another spine would require restoring
+the reading document before the next turn. A count-only request would avoid the
+snapshot but still incur that load/layout work. Source progress therefore opens
+without waiting for counting; a background implementation needs demonstrated
+foreground cancellation and restoration bounds before it can be enabled.
+
+The full standalone reader contract passes with native, control and ASan/UBSan
+renderers, including cross-engine source checkpoints and count invalidation.
+Estimate formatting, quick native tests, Qt 5.2 syntax, guards and formatting
+pass. Targeted native and packaged ARM UI checks retain percentage navigation
+and source-based return actions. Evidence is in `build/pag4/f5/count-confidence/`.
+Review round 8 adds the updated return caption and keeps the earlier appearance
+contexts and original baseline. Physical Forma acceptance is still pending.
+
 ## Limits and next milestone
 
 These results establish backend integration readiness, not completion of the shared

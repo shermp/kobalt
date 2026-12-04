@@ -2161,7 +2161,8 @@ bool Reader::openLink(QPoint point, bool direct)
 
 Reader::LinkVisit Reader::currentVisit(bool pinnedShortcut) const
 {
-    return { session->state().value("position").toString(), session->bookPage(),
+    return { session->state().value("position").toString(),
+             session->usesWebKit() && !session->hasExactBookPage() ? -1 : session->bookPage(),
              (session->chapterTitle().isEmpty() ? strings::get("reader.reading")
                                                 : session->chapterTitle())
                      .toUpper(),

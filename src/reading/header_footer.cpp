@@ -504,7 +504,7 @@ Content content(Field field, const Values &values, bool uppercase)
         } else if (values.chapterPages > 0) {
             // The current page is still to be read, as in Stats: the last page shows 1.
             const int left = qMax(1, values.chapterPages - values.chapterPage + 1);
-            result.text = pagesLeft(left, values.useScreens);
+            result.text = pagesLeft(left, values.useScreens, values.chapterPagesEstimated);
         }
         break;
     case Field::BookPagesLeft:
@@ -563,6 +563,8 @@ Content content(Field field, const Values &values, bool uppercase)
                     ? percent(values.chapterPercentTenths, values.decimalPercentages)
                     : percentDone(values.chapterPage, values.chapterPages,
                                   values.decimalPercentages);
+        if (values.chapterPagesEstimated && !result.text.isEmpty())
+            result.text = strings::get("common.estimated_total").arg(result.text);
         break;
     case Field::BookPercent:
         result.text = values.sourcePercentTenths >= 0
@@ -570,7 +572,9 @@ Content content(Field field, const Values &values, bool uppercase)
                 : values.percentTenths >= 0
                 ? percent(values.percentTenths, values.decimalPercentages)
                 : percentDone(values.page, values.pages, values.decimalPercentages);
-        if (values.sourcePercentTenths >= 0 && values.sourcePercentEstimated)
+        if (!result.text.isEmpty()
+            && (values.sourcePercentTenths >= 0 ? values.sourcePercentEstimated
+                                                : values.pagesEstimated))
             result.text = strings::get("common.estimated_total").arg(result.text);
         break;
     case Field::PageTurnTime:

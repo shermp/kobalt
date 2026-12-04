@@ -91,6 +91,7 @@ kobalt::headerfooter::Values Reader::chromeValues(ChromeFields fields)
                                                        : session->chapterTitle();
     values.chapterPage = session->chapterPage();
     values.chapterPages = session->chapterPages();
+    values.chapterPagesEstimated = session->chapterPagesEstimated();
     values.page = session->usesWebKit() ? session->bookPage() + 1 : session->page() + 1;
     values.pages = session->usesWebKit() ? session->bookPages() : session->pages();
     if (session->usesWebKit() && session->sourceProgress().ready()) {

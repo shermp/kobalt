@@ -483,6 +483,12 @@ public:
                                                      : pages();
     }
 
+    bool hasExactBookPage() const
+    {
+        return webKit_ ? frame.pageInfo.bookPage.exact()
+                       : bookPage() >= 0 && bookPages() > 0 && !bookPagesEstimated();
+    }
+
     // True while the pages of the book are an estimate.
     bool bookPagesEstimated() const
     {
@@ -676,6 +682,12 @@ public:
     int chapterPage() const { return frame.state.value("chapter_page").toInt(); }
 
     int chapterPages() const { return frame.state.value("chapter_pages").toInt(); }
+
+    bool chapterPagesEstimated() const
+    {
+        return webKit_ ? frame.pageInfo.chapterPages.state() == QueryState::ReadyEstimated
+                       : frame.state.value("rough_item_pages_estimated").toBool();
+    }
 
     const ChapterProgress &chapterPageCount() const { return frame.chapterPageCount; }
 

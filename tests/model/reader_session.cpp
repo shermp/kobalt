@@ -2807,7 +2807,9 @@ static int webKitReader(int argc, char **argv)
         require(outcome.ready(), qPrintable(openingMessage(outcome)));
         require(readyProgress == QVector<int>({ 0, 100 }), "Missing WebKit first-frame progress");
         require(reader->usesWebKit() && reader->image().size() == firstSize && reader->pages() > 0
-                        && reader->bookPages() == 0 && !reader->bookPagesEstimated(),
+                        && reader->bookPages() == 0 && !reader->bookPagesEstimated()
+                        && reader->chapterPagesEstimated() && reader->hasBookProgress()
+                        && reader->sourceProgressEstimated(),
                 "WPE did not publish a first frame or reported an unknown total as a number");
         const auto spineCount = reader->chapterPageCount();
         require(spineCount.paging == ChapterProgress::Paging::SpineItem
@@ -2817,10 +2819,9 @@ static int webKitReader(int argc, char **argv)
         const auto first = reader->image().copy();
         const auto layout = reader->layoutRevision();
         reader->setPublisherPageNumbers(true);
-        reader->editAppearance(appearance::Patch({ { "line_spacing", 150 } }), firstSize);
         require(!reader->busy() && reader->layoutRevision() == layout
-                        && reader->displayBookPosition({}).isEmpty(),
-                "Unsupported WPE settings changed the layout or exposed an unmeasured position");
+                        && reader->displayBookPosition({}).contains('~'),
+                "Publisher numbering changed the layout or hid estimated source progress");
         bool labelsUnavailable = false, boundariesUnavailable = false;
         reader->printedPageLabels(
                 { reader->state().value("position").toString() },
@@ -2829,15 +2830,18 @@ static int webKitReader(int argc, char **argv)
                 0, [&](const auto &actions) { boundariesUnavailable = actions.isEmpty(); });
         require(labelsUnavailable && boundariesUnavailable,
                 "WPE supplied unsupported publisher labels or main-text boundaries");
-        ReaderSession appearancePreview(test::readerFonts(), test::readerPlaceholder());
-        QString previewError;
-        appearancePreview.openPreview(*reader, firstSize, [&](QString error) {
-            previewError = std::move(error);
-            finished.quit();
-        });
-        finished.exec();
-        require(!previewError.isEmpty() && reader->image() == first,
-                "WPE opened an unsupported appearance preview or replaced the visible frame");
+        {
+            ReaderSession appearancePreview(test::readerFonts(), test::readerPlaceholder());
+            QString previewError;
+            appearancePreview.openPreview(*reader, firstSize, [&](QString error) {
+                previewError = std::move(error);
+                finished.quit();
+            });
+            finished.exec();
+            require(previewError.isEmpty() && appearancePreview.image() == first
+                            && reader->image() == first,
+                    "WPE appearance preview failed or replaced the committed reading frame");
+        }
         const auto wait = [&] {
             if (reader->busy())
                 finished.exec();
@@ -2887,11 +2891,14 @@ static int webKitReader(int argc, char **argv)
                 "WPE preview replaced the confirmed reading position or pixels");
         require(reader->turn(1), "WPE rejected a forward turn");
         wait();
-        require(reader->image() != first
-                        && reader->image().scaled(thumbnailBounds, Qt::KeepAspectRatio,
-                                                  Qt::SmoothTransformation)
-                                == preview,
-                "WPE preview did not match the target page");
+        require(reader->image() != first, "WPE did not turn to the previewed page");
+        QImage committedPreview;
+        reader->previewPage(reader->page(), thumbnailBounds, [&](QImage image) {
+            committedPreview = std::move(image);
+            finished.quit();
+        });
+        finished.exec();
+        require(committedPreview == preview, "WPE preview did not match the target page");
         require(reader->turn(-1), "WPE rejected a reverse turn");
         wait();
         require(reader->page() == 0 && reader->image() == first, "WPE first page did not restore");
@@ -2930,15 +2937,16 @@ static int webKitReader(int argc, char **argv)
                         && reader->chapters()[2].title.contains("Room to Breathe"),
                 "WPE did not read EPUB 3 metadata and TOC");
         require(reader->goToChapter(2), "WPE rejected a TOC entry");
-        reader->editAppearance(appearance::Patch({ { "font_pixels", 19 } }), firstSize);
+        const int reflowPixels = minimumFontPixels() + 2;
+        reader->editAppearance(appearance::Patch({ { "font_pixels", reflowPixels } }), firstSize);
         wait();
-        require(reader->sourceLocation().href == target && reader->fontSize() == 19,
+        require(reader->sourceLocation().href == target && reader->fontSize() == reflowPixels,
                 "A WPE reflow dropped the in-flight chapter jump or font request");
         const auto beforeReflow = reader->image().copy();
         require(reader->adjustWebKitFont(+3), "WPE rejected font size");
         require(reader->adjustWebKitFont(+2), "WPE rejected newer font size");
         wait();
-        require(reader->fontSize() == 24 && reader->image() != beforeReflow
+        require(reader->fontSize() == reflowPixels + 5 && reader->image() != beforeReflow
                         && reader->sourceLocation().href == target,
                 "WPE did not publish the latest font size and pixels");
         reader->resize(QSize(320, 240));
@@ -2963,8 +2971,9 @@ static int webKitReader(int argc, char **argv)
                                 sourcePositionToken(unlaidChapter, "other-publication")),
                 "WebKit confused a deferred chapter mark with an invalid position");
         reader->pageSummary(reader->page(), [&](PageSummary summary) {
-            require(summary.start == bookmark && summary.bookPage == reader->bookPage(),
-                    "WebKit substituted a local page number in a new bookmark");
+            require(summary.start == bookmark && summary.bookPage == -1
+                            && !reader->hasExactBookPage(),
+                    "WebKit presented an unverified page number in a new bookmark");
             finished.quit();
         });
         finished.exec();
@@ -2972,8 +2981,7 @@ static int webKitReader(int argc, char **argv)
                 { bookmark, sourcePositionToken(otherColumn, digest), deferred },
                 [&](BookmarkLocations locations) {
                     require(locations.pages == QVector<int>({ reader->page(), -1, -1 })
-                                    && locations.bookPages
-                                            == QVector<int>({ reader->bookPage(), -1, -1 }),
+                                    && locations.bookPages == QVector<int>({ -1, -1, -1 }),
                             "WebKit labeled unmeasured mark pages");
                     finished.quit();
                 },
@@ -3174,15 +3182,32 @@ static int webKitReader(int argc, char **argv)
                                             "<p>needle <em>through</em> markup</p></body>");
         require(test::writeBook(fixture.path(), "links.epub", files),
                 "Could not stage the WPE footnote fixture");
-        auto links = openAgain(fixture.filePath("links.epub"), {}, QSize(540, 760));
+        // This check queries every reference on the displayed page. Use the
+        // supported shared font range rather than the retired probe's 18px default.
+        auto links = openAgain(fixture.filePath("links.epub"), {}, QSize(800, 1200));
+        links->editAppearance(appearance::Patch({ { "font_pixels", minimumFontPixels() } }));
+        if (links->busy())
+            finished.exec();
+        require(links->error().isEmpty() && links->fontSize() == minimumFontPixels(),
+                "Could not prepare the link fixture's supported typography");
         require(links->usesWebKit() && links->goToChapter(0),
                 "WPE could not open the links chapter");
         finished.exec();
         const auto shown = links->pageLinks();
-        const auto findLink = [&shown](const QString &fragment) {
+        const auto findLink = [&shown, &links](const QString &fragment) {
             for (const auto &link : shown)
                 if (QUrl(link.source).fragment() == fragment)
                     return link;
+            QStringList visible;
+            for (const auto &link : shown)
+                visible.append(QUrl(link.source).fragment());
+            require(false,
+                    qPrintable(QString("Reference %1 is not visible: font %2, page %3/%4, links %5")
+                                       .arg(fragment)
+                                       .arg(links->fontSize())
+                                       .arg(links->page())
+                                       .arg(links->pages())
+                                       .arg(visible.join(','))));
             return PageLink{};
         };
         const auto detailsFor = [&](const QString &source) {
@@ -3365,12 +3390,14 @@ static int webKitReader(int argc, char **argv)
         require(links->error().isEmpty() && links->sourceLocation().href == hitLocation.href,
                 "WPE could not open the search result");
         require(links->bookPages() > links->pages() && links->bookPage() >= links->page(),
-                "WPE did not publish the exact total after observing the complete spine");
-        require(!links->bookPagesEstimated() && links->mainPages() == links->bookPages()
-                        && links->mainPercent()
-                                == pageProgressPercent(links->bookPage(), links->bookPages())
+                "WPE did not publish its observed total after visiting the complete spine");
+        require(links->bookPagesEstimated() && links->chapterPagesEstimated()
+                        && links->mainPages() == links->bookPages()
+                        && links->sourceProgress().ready()
+                        && links->mainPercent() == int(links->sourceProgress().value() * 100)
+                        && !links->go(links->bookPage())
                         && !links->state().value("whole_book_ready").toBool(),
-                "WebKit confused measured book progress with a whole-book layout");
+                "WebKit promoted extent observations to exact pagination or replaced source progress");
         QVector<QRect> match;
         links->rangeRects(hit.start, hit.end, [&](QVector<QRect> rects) {
             match = std::move(rects);
@@ -3419,8 +3446,9 @@ static int webKitReader(int argc, char **argv)
         links->resize(QSize(540, 700));
         finished.exec();
         require(links->error().isEmpty() && links->bookPages() == 0 && !links->bookPagesEstimated()
-                        && links->displayBookPosition({}).isEmpty(),
-                "WPE kept exact totals from an earlier viewport");
+                        && links->sourceProgress().ready()
+                        && links->displayBookPosition({}).contains('~'),
+                "WPE kept old viewport counts or lost independent source progress");
         links.reset();
         ReaderSession::drain([&] { finished.quit(); });
         finished.exec();

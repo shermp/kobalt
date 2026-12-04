@@ -727,7 +727,11 @@ bool BookClient::handle(const spike::Message &message)
     reserved_ = false;
     const LayoutGeneration generation{ packet.revision.document, packet.revision.layout };
     page.pages.chapterPage = Query<int>::exact(int(packet.column), generation);
-    page.pages.chapterPages = Query<int>::exact(int(packet.columns), generation);
+    // The bridge measures navigable viewport extents. Positioned overflow,
+    // nested columns and intentional blanks still need fragment evidence;
+    // observing every spine item does not make these reading counts exact.
+    page.pages.chapterPages =
+            Query<int>::estimated(int(packet.columns), QueryBasis::Pages, generation);
     page.pages.bookPage = Query<int>::pending(generation);
     page.pages.bookPages = Query<int>::pending(generation);
     page.pages.bookProgress = Query<double>::pending(generation);
@@ -895,7 +899,7 @@ void BookClient::accept(Page &page)
         prefix += chapterPages_[i];
     }
     if (prefix >= 0 && prefix <= std::numeric_limits<int>::max())
-        page.pages.bookPage = Query<int>::exact(int(prefix), generation);
+        page.pages.bookPage = Query<int>::estimated(int(prefix), QueryBasis::Pages, generation);
     qint64 total = 0;
     for (int i = 0; i < chapterPages_.size(); ++i) {
         if (page.hideNonlinear && !source_.linearSpine.value(i, true))
@@ -908,7 +912,7 @@ void BookClient::accept(Page &page)
         total += count;
     }
     if (total > 0 && total <= std::numeric_limits<int>::max())
-        page.pages.bookPages = Query<int>::exact(int(total), generation);
+        page.pages.bookPages = Query<int>::estimated(int(total), QueryBasis::Pages, generation);
     displayed_ = page;
     displayed_.image = {};
 }

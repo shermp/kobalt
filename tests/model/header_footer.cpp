@@ -248,6 +248,9 @@ int main()
                     && content(Field::BookPage, estimated, false).text
                             == QStringLiteral("%1 / ~193").arg(values.page)
                     && content(Field::BookPagesLeft, estimated, false).text == "~188 pages left"
+                    && content(Field::ChapterPagesLeft, estimated, false).text == "~15 pages left"
+                    && content(Field::ChapterPercent, estimated, false).text == "~30%"
+                    && content(Field::BookPercent, estimated, false).text == "~3%"
                     && content(Field::ChapterAndPage, missingChapter, false).text
                             == QStringLiteral("6 of 20"),
             "An estimated total needs its mark");

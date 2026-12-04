@@ -2800,7 +2800,7 @@ void ReaderSession::bookmarkLocations(QStringList positions,
         const auto href = frame.sourceLocation.href;
         const auto chapter = chapterTitle();
         const auto current = page();
-        const auto absolute = bookPage();
+        const auto absolute = hasExactBookPage() ? bookPage() : -1;
         const auto render = renderId();
         QTimer::singleShot(
                 0, this,
@@ -2904,7 +2904,7 @@ void ReaderSession::pageSummary(int page, std::function<void(PageSummary)> finis
         if (page == this->page()) {
             summary.start = frame.pageStart;
             summary.chapter = chapterTitle();
-            summary.bookPage = bookPage();
+            summary.bookPage = hasExactBookPage() ? bookPage() : -1;
         }
         QTimer::singleShot(0, this, [this, finished, summary, job = revision] {
             finished(!busy() && currentSourceFrame(job) ? summary : PageSummary{});
