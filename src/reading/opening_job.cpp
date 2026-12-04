@@ -8,6 +8,7 @@
 #include "support/diagnostics.h"
 #include "support/qt_compat.h"
 #include "support/strings.h"
+#include "support/main_thread.h"
 #include "sync/kosync.h"
 #include <QCryptographicHash>
 #include <QFile>
@@ -20,6 +21,7 @@ namespace kobalt {
 namespace {
 QByteArray readUserStyleSheet(const QString &path)
 {
+    mainthread::blocking("read user stylesheet");
     if (path.isEmpty() || !QFileInfo(path).isFile()) {
         return {};
     }
@@ -469,6 +471,7 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             source.spine = scope->spine();
             source.linearSpine = scope->linearSpineItems();
             source.language = scope->language();
+            source.userStyleSheet = readUserStyleSheet(job.userStyleSheetPath);
             for (const auto &href : source.spine) {
                 const auto uri = scope->url(href);
                 if (uri.size() > int(spike::maxBookHref)

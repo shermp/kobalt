@@ -35,6 +35,7 @@ struct Source
     std::shared_ptr<FontConfig> fonts;
     QString language = "en-US";
     QVector<bool> linearSpine;
+    QByteArray userStyleSheet;
 };
 
 struct Page
@@ -108,6 +109,7 @@ private:
     void resource(const spike::Message &);
     void resourceChunk(quint64, unsigned);
     void submit();
+    void sendUserStyle();
     void fail(QString);
     void settled();
     void finish(Page);
@@ -148,6 +150,8 @@ private:
     WebResources::Resource reading_;
     quint64 next_ = 0, renderId_ = 0, resourceId_ = 0;
     quint64 queryId_ = 0;
+    quint64 styleId_ = 0;
+    unsigned styleOffset_ = 0;
     spike::Type queryReply_ = spike::BookWordReply;
     spike::Revision queryRevision_{};
     Viewport candidateViewport_, queryViewport_;

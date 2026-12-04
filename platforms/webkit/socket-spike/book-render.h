@@ -1,6 +1,7 @@
 #pragma once
 
 #include "book-wire.h"
+#include "user-style.h"
 #include "../retained/view.h"
 
 #include <array>
@@ -59,6 +60,7 @@ private:
     GCancellable *cancellable = nullptr;
     std::deque<std::unique_ptr<Resource>> resources;
     spike::BookPage page;
+    spike::UserStyle userStyle;
     spike::Revision committed;
     uint64_t generation = 0, renderId = 0, queryId = 0, shutdownId = 0, nextResource = 0;
     const bool measure;

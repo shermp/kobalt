@@ -47,9 +47,17 @@ section has no page index in that filtered total. Inline asides remain visible.
 Confirmed font family, size and line spacing save per book without a page turn. Text size
 uses the shared density-aware 6–48 pt range, and line spacing uses 100–300%.
 Both reflow around the current source location.
-The host and renderer require wire version 9 together; older renderer installations
+The host and renderer require wire version 10 together; older renderer installations
 are rejected cleanly. Further layout and normalization work remains separate
 from the supported typography controls.
+
+Native WebKit reads `userstyle.css` on the opening worker, using the same 256 KiB
+limit and unusable-file fallback as Blaze. The opening owns those bytes until
+closing, including appearance previews and chapter changes. Bounded,
+acknowledged control messages install the CSS at WebKit's user origin before
+the first load. No stylesheet file path is sent to the renderer, and the
+publication broker and content security policy still govern resources.
+See [Custom book styles](reader/book-styles.md#custom-book-styles) for precedence.
 
 WebKit resolves publisher font declarations against Kobalt's shared reading and
 fallback font files, including decoded firmware and eligible sideloaded fonts.

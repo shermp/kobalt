@@ -46,7 +46,7 @@ Kobalt does not create the file or ship a default. Create it as a plain text fil
 
 ### How your rules combine with the book's
 
-Your rules go into Kobalt's base stylesheet, after Kobalt's built-in styles and Text settings. CREngine applies them in this order:
+With Blaze, your rules go into Kobalt's base stylesheet, after Kobalt's built-in styles and Text settings. CREngine applies them in this order:
 
 1. Ordinary rules in your file rank below the book's own styles. They apply only where the publisher sets nothing.
 2. Rules marked `!important` rank above ordinary publisher styles. Use a selector that is at least as specific as the book's.
@@ -58,6 +58,15 @@ Your rules go into Kobalt's base stylesheet, after Kobalt's built-in styles and 
    - The font family uses it when you choose a reading font other than Publisher Fonts.
 
 - When a reading font is chosen, it replaces every font except code and MathML unless your CSS sets the font itself.
+
+Native WebKit installs the file as a user stylesheet before loading the book.
+Ordinary user rules rank below publisher rules; user `!important` rules rank
+above publisher `!important` rules. Reader typography also uses user
+`!important` rules, so use Publisher choices or sufficiently specific selectors
+when overriding those settings. Dark mode still supplies the reading palette.
+CSS does not enable publisher scripts or external network and filesystem access.
+Both engines ignore missing, unreadable, oversized (over 256 KiB) and NUL-containing
+files, and keep the accepted CSS unchanged until the next opening.
 
 ### Examples
 

@@ -76,6 +76,8 @@ public:
 #endif
     );
     ~View();
+    // Set once before the first load. WebKit owns the stylesheet thereafter.
+    void setUserStyleSheet(const std::string &);
     void show(Page, GCancellable *, Completion, bool preview = false);
 #ifdef KOBALT_RELATED_VIEW_PROBE
     void prepare(Page, GCancellable *, std::function<void(const char *)>);

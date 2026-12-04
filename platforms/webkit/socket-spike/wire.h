@@ -8,7 +8,7 @@ namespace spike {
 constexpr unsigned headerSize = 20;
 constexpr unsigned maxPayload = 16384;
 constexpr uint32_t magic = 0x53455057; // WPES, on the wire
-constexpr uint16_t version = 9;
+constexpr uint16_t version = 10;
 
 enum Type : uint16_t {
     Hello = 1,
@@ -29,6 +29,7 @@ enum Type : uint16_t {
     ResourceData,
     BookWordAt,
     BookRangeRects,
+    UserStyleChunk,
     Ready = 101,
     Pending,
     Cancelled,
@@ -42,7 +43,8 @@ enum Type : uint16_t {
     BookFrameReady,
     ResourceRequest,
     BookWordReply,
-    BookRangeReply
+    BookRangeReply,
+    UserStyleAck
 };
 
 struct Message

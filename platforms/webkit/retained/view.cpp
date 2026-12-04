@@ -583,6 +583,18 @@ View::View(WebKitWebContext *context, const char *style, bool fixtureFont,
                      this);
 }
 
+void View::setUserStyleSheet(const std::string &css)
+{
+    if (css.empty())
+        return;
+    auto *sheet = webkit_user_style_sheet_new_for_world(
+            css.c_str(), WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_STYLE_LEVEL_USER, world,
+            nullptr, nullptr);
+    webkit_user_content_manager_add_style_sheet(webkit_web_view_get_user_content_manager(view),
+                                                sheet);
+    webkit_user_style_sheet_unref(sheet);
+}
+
 View::~View()
 {
     // The owner drains the asynchronous operation before destroying the view.

@@ -78,6 +78,14 @@ bool BookRender::receive(const Message &message)
         }
         return true;
     }
+    if (message.type == UserStyleChunk) {
+        if (view || !userStyle.append(message.payload))
+            return false;
+        std::string offset;
+        put(offset, userStyle.bytes.size(), 4);
+        reply(UserStyleAck, message.id, offset);
+        return true;
+    }
     if (message.type == Cancel) {
         if (message.payload.size() != 8)
             return false;
@@ -92,6 +100,8 @@ bool BookRender::receive(const Message &message)
     if (message.type == BookWordAt || message.type == BookRangeRects)
         return query(message);
     if (message.type != spike::RenderBookPage)
+        return false;
+    if (userStyle.total && !userStyle.complete())
         return false;
     const auto received = measure ? g_get_monotonic_time() : 0;
     if (renderId) {
@@ -316,6 +326,7 @@ void BookRender::render(uint64_t id, BookPage request, long long received)
 #endif
         view = std::make_unique<retained::View>(context, retained::readerStyle, false,
                                                 retained::policy, measure ? &viewTiming : nullptr);
+        view->setUserStyleSheet(userStyle.bytes);
     }
 
 #ifdef KOBALT_LAZY_BOOK_PROBE
@@ -331,6 +342,7 @@ void BookRender::render(uint64_t id, BookPage request, long long received)
                 previous = std::make_unique<retained::View>(
                         context, retained::readerStyle, false, retained::policy,
                         measure ? &viewTiming : nullptr, view.get());
+                previous->setUserStyleSheet(userStyle.bytes);
             }
             std::swap(view, previous);
             currentUri.swap(previousUri);

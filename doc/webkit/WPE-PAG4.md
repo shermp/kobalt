@@ -937,9 +937,36 @@ middle and last items, intentional note links, source bookmarks, temporary
 preview policy, filtered totals, the shared Settings checkbox and reopening.
 Admission/defaults models, F2/F3 regressions, Blaze appearance checks, quick
 native tests, Qt 5.2 syntax and source guards pass. Evidence and the opened
-Styling capture are in `build/pag4/f4/nonlinear/`. Remaining F4 work is bounded
-normalization and user stylesheets; native chapter-start alignment is still
+Styling capture are in `build/pag4/f4/nonlinear/`. Remaining F4 work includes bounded
+normalization; native chapter-start alignment is still
 fixed to a fresh spread.
+
+### F4 — user stylesheets
+
+The opening worker reads the existing `userstyle.css` path with the shared
+256 KiB bound. Missing, empty, unreadable, oversized or NUL-containing files
+leave the book readable without custom CSS. The admitted opening owns the bytes;
+changing the file affects the next opening. Borrowed previews and later chapter
+loads use the same WebView user stylesheet, without inserting source nodes or
+changing the admitted resource set.
+
+Wire version 10 adds opening-only CSS chunks and acknowledgments. Each chunk
+fits the ordinary control-message budget; ordered offsets, a consistent bounded
+total and completion before rendering are required. The host sends one chunk
+per acknowledgment, without waiting on the GUI thread. The renderer installs
+the completed CSS through the existing public WebKit user-content API before
+the first load. No SDK rebuild or WebCore patch is needed. The native library,
+source anchors and saved-data formats are unchanged; there is no persistent
+native layout cache to invalidate for these opening-owned bytes.
+
+Native, control, packaged ARM and ASan/UBSan reader checks pass with the maximum
+accepted stylesheet, its appearance preview and reflow, chapter changes,
+removal on reopening and unusable-file fallback. Ordered-transfer boundary and
+malformed-packet checks pass, including under sanitizers. Existing native
+typography and Blaze stylesheet regressions, quick native tests, Qt 5.2 syntax,
+source guards and formatting pass. Evidence and the matching checksummed ARM
+package are in `build/pag4/f4/user-style/`. No physical Forma UI acceptance is
+claimed for this increment; normalization controls remain separate work.
 
 ## Limits and next milestone
 

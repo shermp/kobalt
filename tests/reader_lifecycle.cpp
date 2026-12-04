@@ -441,6 +441,7 @@ public:
                              lease,
                              source->resources(lease) };
         request.appearanceDefaults = appearance::bookDefaults(preferences);
+        request.userStyleSheetPath = paths.directory + "/userstyle.css";
         request.temporaryAppearance = temporaryAppearance;
         request.originalAppearance = saved;
         request.positions = positions;
@@ -982,6 +983,100 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
         QCOMPARE(host.session()->fontFace(), QString("Noto Serif CJK SC"));
         QCOMPARE(host.session()->image(), generic);
+    }
+
+    void webKitUserStyleSheet()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        const auto paths = testPaths();
+        QTemporaryDir books;
+        auto files = test::lookupBook();
+        for (const auto *href : { "one.xhtml", "two.xhtml" })
+            files[href] = "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                          "<p>A native user stylesheet colors this paragraph.</p></body></html>";
+        QVERIFY(test::writeBook(books.path(), "user-style.epub", files));
+        const auto path = books.filePath("user-style.epub");
+        ReaderFixture host(paths, testFonts, testPlaceholder);
+        CloseHost cleanup{ host };
+        QSignalSpy opened(&host, &ReaderFixture::opened);
+        const auto open = [&] {
+            const int count = opened.count();
+            host.open(path);
+            QTRY_COMPARE_WITH_TIMEOUT(opened.count(), count + 1, 10000);
+        };
+        const auto close = [&] {
+            host.shutdown();
+            QTRY_VERIFY(host.idle());
+        };
+        const auto coloredPixels = [&](const ReaderSession *reader = nullptr) {
+            const auto image = (reader ? reader : host.session())
+                                       ->image()
+                                       .convertToFormat(QImage::Format_RGB32);
+            int pixels = 0;
+            for (int y = 0; y < image.height(); ++y) {
+                const auto *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+                for (int x = 0; x < image.width(); ++x)
+                    pixels += qRed(row[x]) > 180 && qGreen(row[x]) < 80 && qBlue(row[x]) < 80;
+            }
+            return pixels;
+        };
+        const auto write = [&](const QByteArray &bytes) {
+            QFile css(paths.directory + "/userstyle.css");
+            QVERIFY(css.open(QIODevice::WriteOnly));
+            QCOMPARE(css.write(bytes), qint64(bytes.size()));
+        };
+        open();
+        QVERIFY(host.session());
+        const auto anchor = host.session()->sourceLocation();
+        const auto pages = host.session()->pages();
+        QCOMPARE(coloredPixels(), 0);
+        close();
+        // Exercise the maximum accepted file across multiple control packets.
+        const QByteArray rule = "*/ p { color: #ff0000 !important; }";
+        write("/*" + QByteArray(256 * 1024 - 2 - rule.size(), ' ') + rule);
+        open();
+        QCOMPARE(host.session()->sourceLocation(), anchor);
+        QCOMPARE(host.session()->pages(), pages);
+        QVERIFY(coloredPixels() > 100);
+        const auto renderer = host.session()->resourceStats().value("renderer_pid");
+        QVERIFY(QFile::remove(paths.directory + "/userstyle.css"));
+        host.session()->editAppearance(appearance::Patch(QJsonObject{ { "word_spacing", 120 } }));
+        QTRY_VERIFY(!host.session()->busy()
+                    && host.session()->state().value("word_spacing").toInt() == 120);
+        QVERIFY(coloredPixels() > 100); // Current opening owns immutable CSS bytes.
+        QCOMPARE(host.session()->resourceStats().value("renderer_pid"), renderer);
+        auto preview = std::make_unique<ReaderSession>(host.session()->fontInputs(),
+                                                       host.session()->placeholderFamily());
+        bool previewReady = false;
+        preview->openPreview(
+                *host.session(), host.session()->imageBodySize(),
+                [&](QString error) {
+                    QVERIFY2(error.isEmpty(), qPrintable(error));
+                    previewReady = true;
+                },
+                [](ReaderSession &draft) {
+                    draft.editAppearance(appearance::Patch(QJsonObject{ { "word_spacing", 80 } }));
+                });
+        QTRY_VERIFY_WITH_TIMEOUT(previewReady, 10000);
+        QVERIFY(coloredPixels(preview.get()) > 100);
+        preview.reset();
+        QCOMPARE(host.session()->state().value("word_spacing").toInt(), 120);
+        QVERIFY(host.session()->turn(1));
+        QTRY_VERIFY(!host.session()->busy()
+                    && host.session()->sourceLocation().href == "two.xhtml");
+        QVERIFY(coloredPixels() > 100);
+        close();
+        open();
+        QCOMPARE(coloredPixels(), 0);
+        close();
+        for (const auto &invalid : { QByteArray("p { color: red !important; }") + '\0',
+                                     QByteArray(256 * 1024 + 1, 'x') }) {
+            write(invalid);
+            open();
+            QCOMPARE(coloredPixels(), 0);
+            close();
+        }
     }
 
     void webKitNonlinearFlow()

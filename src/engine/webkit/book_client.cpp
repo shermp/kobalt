@@ -10,6 +10,7 @@
 #  include "support/qt_compat.h"
 #  include "platforms/webkit/socket-spike/frame-pool.h"
 #  include "platforms/webkit/socket-spike/inherited-process.h"
+#  include "platforms/webkit/socket-spike/user-style.h"
 
 #  include <QCoreApplication>
 #  include <QLocalSocket>
@@ -535,6 +536,26 @@ void BookClient::submit()
     send(spike::RenderBookPage, data);
 }
 
+void BookClient::sendUserStyle()
+{
+    const auto &style = source_.userStyleSheet;
+    if (style.size() > int(spike::UserStyle::maximumBytes) || style.contains('\0'))
+        return fail(QStringLiteral("Invalid WebKit user stylesheet"));
+    if (styleOffset_ == unsigned(style.size())) {
+        styleId_ = 0;
+        submit();
+        return;
+    }
+    const auto length = qMin(spike::UserStyle::chunkBytes, unsigned(style.size()) - styleOffset_);
+    std::string payload;
+    spike::put(payload, styleOffset_, 4);
+    spike::put(payload, unsigned(style.size()), 4);
+    payload.append(style.constData() + styleOffset_, length);
+    styleOffset_ += length;
+    styleId_ = next_ + 1;
+    send(spike::UserStyleChunk, payload);
+}
+
 void BookClient::send(spike::Type type, const std::string &data)
 {
     auto &socket = transport_->socket;
@@ -583,7 +604,15 @@ bool BookClient::handle(const spike::Message &message)
             || spike::read(message.payload.data() + 8, 4) != pool_->capacity)
             return false;
         ready_ = true;
-        submit();
+        sendUserStyle();
+        return true;
+    }
+    if (styleId_) {
+        if (message.type != spike::UserStyleAck || message.id != styleId_
+            || message.payload.size() != 4
+            || spike::read(message.payload.data(), 4) != styleOffset_)
+            return false;
+        sendUserStyle();
         return true;
     }
     if (message.type == spike::ResourceRequest) {
