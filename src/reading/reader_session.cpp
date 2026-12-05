@@ -1250,6 +1250,8 @@ void ReaderSession::completeOpening(OpeningOutput output, const QString &identit
                         guard->refreshWebKitMainRange();
                     if (guard->usesWebKit())
                         guard->refreshWebKitPrintedPage();
+                    if (guard->usesWebKit())
+                        guard->refreshWebKitChapters();
 #endif
                     guard->startPendingSearch();
                     // Let the opening callback queue presentation before idle rendering.
@@ -1408,7 +1410,7 @@ retained::Appearance webKitAppearance(const QJsonObject &state, QSize body,
 }
 
 void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, int delta,
-                     const QByteArray &fingerprint)
+                     const QByteArray &fingerprint, bool preview = false)
 {
     frame.image = page.image;
     frame.imageBodySize = page.viewport.body;
@@ -1449,23 +1451,14 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     frame.state["pages"] = columns;
     frame.state["chapter_page"] = column + 1;
     frame.state["chapter_pages"] = columns;
-    frame.contentsSelection = {};
-    for (int i = 0; i < frame.chapters.size(); ++i) {
-        auto path = QUrl(frame.chapters[i].position).path(QUrl::FullyDecoded);
-        if (path.startsWith('/'))
-            path.remove(0, 1);
-        if (path == page.anchor.href) {
-            frame.contentsSelection = { i, i + 1 < frame.chapters.size() ? i + 1 : -1, column + 1,
-                                        columns };
-            break;
-        }
+    // Appearance previews keep the confirmed passage's source selection.
+    // Only adoption of a reading frame starts a new source lookup.
+    if (!preview) {
+        frame.contentsSelection = {};
+        frame.state["chapter_title"] = QString();
     }
-    const auto title = frame.contentsSelection.current < 0
-            ? QString()
-            : frame.chapters[frame.contentsSelection.current].title;
-    frame.state["chapter_title"] = title;
     // A measured spine item can contain several table-of-contents entries.
-    frame.chapterPageCount = { title, column + 1, columns };
+    frame.chapterPageCount = { frame.state.value("chapter_title").toString(), column + 1, columns };
     frame.state["continues_before"] = page.before;
     frame.state["continues_after"] = page.after;
     frame.state["next_page"] = column + 1 < columns ? column + 1 : column;
@@ -1780,6 +1773,30 @@ void ReaderSession::webKitChapterBoundaryActions(
             });
 }
 
+void ReaderSession::refreshWebKitChapters()
+{
+    if (!webKitClient_ || !lease_ || lease_->revoked() || busy() || pendingTurn
+        || frame.image.isNull())
+        return;
+    const auto job = revision;
+    const auto lease = lease_;
+    const auto position = frame.pageStart;
+    QPointer<ReaderSession> guard(this);
+    webKitClient_->chapterSelection([guard, job, lease, position](auto selection) {
+        if (!guard || guard->revision != job || guard->lease_ != lease || lease->revoked()
+            || guard->busy() || guard->frame.pageStart != position
+            || guard->frame.contentsSelection == selection)
+            return;
+        guard->frame.contentsSelection = selection;
+        const auto title =
+                selection.current < 0 ? QString() : guard->frame.chapters[selection.current].title;
+        guard->frame.state["chapter_title"] = title;
+        guard->frame.chapterPageCount.title = title;
+        if (guard->updated)
+            guard->updated();
+    });
+}
+
 void ReaderSession::refreshWebKitPrintedPage()
 {
     if (!usePublisherPageNumbers || !webKitClient_ || !lease_ || lease_->revoked() || busy()
@@ -1899,6 +1916,8 @@ void ReaderSession::dispatchWebKit()
                     guard->refreshWebKitMainRange();
                 if (guard && guard->revision == job)
                     guard->refreshWebKitPrintedPage();
+                if (guard && guard->revision == job)
+                    guard->refreshWebKitChapters();
                 if (guard && !guard->busy() && guard->revision == job)
                     guard->startPendingSearch();
                 if (!guard || !guard->pendingTurn || guard->revision != job)
@@ -1940,7 +1959,7 @@ void ReaderSession::dispatchWebKitPreview()
             return guard->dispatchWebKitPreview();
         if (!result.image.isNull()) {
             applied.replaceIn(guard->frame.state);
-            applyWebKitPage(guard->frame, result, job, 0, guard->fingerprint);
+            applyWebKitPage(guard->frame, result, job, 0, guard->fingerprint, true);
             guard->layoutReady_ = true;
             guard->desired = guard->frame.state;
         } else {

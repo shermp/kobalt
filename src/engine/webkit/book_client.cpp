@@ -77,6 +77,38 @@ qint64 monotonicUs()
 }
 } // namespace
 
+void Source::indexSpine()
+{
+    uriIndices.clear();
+    hrefIndices.clear();
+    printedSpineItems.clear();
+    chapterTargets.clear();
+    chapterRows.clear();
+    for (int i = 0; i < spine.size(); ++i) {
+        if (!hrefIndices.contains(spine[i])) {
+            hrefIndices.insert(spine[i], i);
+            if (!printedPages.value(spine[i]).isEmpty())
+                printedSpineItems.append(i);
+        }
+        if (i < uris.size() && !uriIndices.contains(uris[i]))
+            uriIndices.insert(uris[i], i);
+    }
+    if (chapters.size() > maximumChapterEntries)
+        return;
+    for (const auto &link : chapters) {
+        auto uri = QUrl::fromEncoded(link.position.toUtf8(), QUrl::StrictMode);
+        const auto fragment = uri.fragment(QUrl::FullyDecoded);
+        const bool valid = uri.isValid() && !uri.hasQuery()
+                && fragment.toUtf8().size() <= int(spike::maxFragmentBytes)
+                && !fragment.contains(QChar(0));
+        uri.setFragment(QString());
+        const int item = valid ? uriIndices.value(uri.toEncoded(), -1) : -1;
+        if (item >= 0)
+            chapterRows[item].append(chapterTargets.size());
+        chapterTargets.append({ item, fragment });
+    }
+}
+
 struct BookClient::Transport
 {
     InheritedProcess child;
@@ -489,7 +521,157 @@ void BookClient::sourceExtent(const QString &target,
     if (fragment.isEmpty())
         sourceAnchors({ anchor }, resolved);
     else
-        sourceMarkers({ fragment }, resolved);
+        sourceFragmentExtents({ fragment }, [this, target, pending, finished](auto values) {
+            if (values.size() != 1) {
+                finished(pending);
+                return;
+            }
+            rememberSourceExtent(target, values[0]);
+            finished(values[0]);
+        });
+}
+
+void BookClient::sourceFragmentExtents(
+        const QStringList &fragments,
+        std::function<void(QVector<Query<retained::SourceExtent>>)> finished)
+{
+    if (fragments.isEmpty() || fragments.size() > int(spike::maxSourceMarkers) || complete_
+        || closing_ || failed_ || !displayed_.source.valid()) {
+        finished({});
+        return;
+    }
+    QVector<Query<retained::SourceExtent>> values(fragments.size());
+    QVector<int> missing;
+    QStringList requested, keys;
+    for (int i = 0; i < fragments.size(); ++i) {
+        auto uri = QUrl::fromEncoded(source_.uris.value(displayed_.spineIndex));
+        uri.setFragment(fragments[i].isEmpty() ? QString() : fragments[i]);
+        const auto key = uri.toString(QUrl::FullyEncoded);
+        keys.append(key);
+        const auto cached = sourceBoundaries_.constFind(key);
+        if (cached != sourceBoundaries_.cend())
+            values[i] = *cached;
+        else if (fragments[i].isEmpty())
+            values[i] = Query<retained::SourceExtent>::exact({ true, 0, displayed_.source.total },
+                                                             { source_.lease->generation(), 0 });
+        else {
+            missing.append(i);
+            requested.append(fragments[i]);
+        }
+    }
+    if (missing.isEmpty()) {
+        finished(values);
+        return;
+    }
+    sourceMarkers(requested, [this, values, keys, missing, finished](auto markers) mutable {
+        if (markers.size() != missing.size()) {
+            finished({});
+            return;
+        }
+        for (int i = 0; i < markers.size(); ++i) {
+            const auto source = markers[i].source;
+            const auto value = source.valid()
+                    ? Query<retained::SourceExtent>::exact(source,
+                                                           { source_.lease->generation(), 0 })
+                    : Query<retained::SourceExtent>::unsupported(
+                              QStringLiteral("The source position is unavailable"));
+            values[missing[i]] = value;
+            rememberSourceExtent(keys[missing[i]], value);
+        }
+        finished(values);
+    });
+}
+
+void BookClient::chapterSelection(std::function<void(ChapterSelection)> finished)
+{
+    if (!displayed_.source.valid() || complete_ || closing_ || failed_
+        || source_.lease->revoked()) {
+        finished({});
+        return;
+    }
+    const auto &targets = source_.chapterTargets;
+    if (chapterStarts_.size() != targets.size()) {
+        chapterStarts_.resize(targets.size());
+        for (int i = 0; i < targets.size(); ++i) {
+            const auto &target = targets[i];
+            if (target.item < 0)
+                chapterStarts_[i] = Query<double>::unsupported({});
+            else if (target.fragment.isEmpty())
+                chapterStarts_[i] = source_.progress.boundary(target.item, 0, false);
+        }
+    }
+    QVector<int> pending;
+    for (const int row : source_.chapterRows.value(displayed_.spineIndex))
+        if (!chapterStarts_[row].ready() && chapterStarts_[row].state() != QueryState::Unsupported)
+            pending.append(row);
+    QPointer<BookClient> guard(this);
+    const auto revision = displayed_.revision;
+    const auto next = [guard, revision, pending, finished](auto self, int offset) -> void {
+        if (!guard || guard->complete_ || guard->closing_ || guard->failed_
+            || guard->source_.lease->revoked() || !(guard->displayed_.revision == revision)) {
+            finished({});
+            return;
+        }
+        if (offset < pending.size()) {
+            const int count = qMin(int(spike::maxSourceMarkers), int(pending.size()) - offset);
+            QStringList fragments;
+            for (int i = 0; i < count; ++i)
+                fragments.append(guard->source_.chapterTargets[pending[offset + i]].fragment);
+            guard->sourceFragmentExtents(
+                    fragments,
+                    [guard, revision, pending, offset, count, self, finished](auto values) {
+                        if (!guard || values.size() != count || guard->complete_
+                            || !(guard->displayed_.revision == revision)) {
+                            finished({});
+                            return;
+                        }
+                        for (int i = 0; i < count; ++i) {
+                            const int row = pending[offset + i];
+                            guard->chapterStarts_[row] = values[i].ready()
+                                    ? guard->source_.progress.boundary(guard->displayed_.spineIndex,
+                                                                       values[i].value().fraction(),
+                                                                       false)
+                                    : Query<double>::unsupported(values[i].reason());
+                        }
+                        qt::later(0, guard, [self, offset, count] { self(self, offset + count); });
+                    });
+            return;
+        }
+        const auto current = guard->source_.progress.boundary(
+                guard->displayed_.spineIndex, guard->displayed_.source.fraction(), false);
+        ChapterSelection result;
+        double before = -1, after = 2;
+        if (current.ready()) {
+            for (int i = 0; i < guard->chapterStarts_.size(); ++i) {
+                const auto start = guard->chapterStarts_[i];
+                if (!start.ready())
+                    continue;
+                if (start.value() <= current.value() && start.value() >= before) {
+                    result.current = i; // Equal positions retain the last row, as Blaze does.
+                    before = start.value();
+                } else if (start.value() > current.value() && start.value() < after) {
+                    result.next = i;
+                    after = start.value();
+                }
+            }
+            const int firstItem =
+                    result.current < 0 ? -1 : guard->source_.chapterTargets[result.current].item;
+            const int nextItem = result.next < 0 ? guard->source_.spine.size()
+                                                 : guard->source_.chapterTargets[result.next].item;
+            for (int i = 0; i < guard->chapterStarts_.size(); ++i) {
+                if (guard->chapterStarts_[i].ready()
+                    || guard->chapterStarts_[i].state() == QueryState::Unsupported)
+                    continue;
+                const int item = guard->source_.chapterTargets[i].item;
+                if (item >= firstItem && item <= guard->displayed_.spineIndex)
+                    result.current = -1;
+                if (item >= guard->displayed_.spineIndex && item <= nextItem)
+                    result.next = -1;
+            }
+        }
+        finished(result);
+    };
+    next(next, 0);
 }
 
 void BookClient::rememberSourceExtent(const QString &target, Query<retained::SourceExtent> source)
@@ -603,14 +785,15 @@ void BookClient::resolvePrintedPage(std::shared_ptr<PrintedDocument> document,
     QStringList fragments;
     for (int i = 0; i < count; ++i)
         fragments.append(document->targets[first + i].fragment);
-    sourceMarkers(
-            fragments, [this, document, revision, current, finished, first, count](auto markers) {
-                if (markers.size() != count || complete_ || !(revision == displayed_.revision)) {
+    sourceFragmentExtents(
+            fragments, [this, document, revision, current, finished, first, count](auto values) {
+                if (values.size() != count || complete_ || !(revision == displayed_.revision)) {
                     finished({});
                     return;
                 }
                 for (int i = 0; i < count; ++i)
-                    document->extents[first + i] = markers[i].source;
+                    document->extents[first + i] =
+                            values[i].ready() ? values[i].value() : retained::SourceExtent{};
                 document->next = qMax(document->next, first + count);
                 resolvePrintedPage(document, revision, current, finished);
             });

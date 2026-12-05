@@ -130,6 +130,18 @@ int main(int argc, char **argv)
                 source.mainStarts = { QString::fromUtf8(source.uris[0]) + "#p15",
                                       QString::fromUtf8(source.uris[0]) + "#absent" };
                 source.mainEnds = { QString::fromUtf8(source.uris[1]) + "#end" };
+                source.chapters = source.resources->navigationData().chapters;
+                source.chapters.append(
+                        { "Shared destination", QString::fromUtf8(source.uris[0]) + "#p90" });
+                for (int i = 0; i < 20; ++i)
+                    source.chapters.append(
+                            { "Unavailable",
+                              QString::fromUtf8(source.uris[0])
+                                      + QStringLiteral("#missing-chapter-%1").arg(i) });
+                source.chapters.append(
+                        { "Outside", QString::fromUtf8(source.uris[0]) + "#outside" });
+                source.chapters.append(
+                        ChapterLink{ "Foreign", "kobalt-epub://other/one.xhtml#p0" });
                 source.indexSpine();
                 require(source.printedSpineItems == QVector<int>({ 0, 1 }),
                         "Publication marker documents were not indexed in spine order");
@@ -225,8 +237,31 @@ int main(int argc, char **argv)
             loop.exec();
         return result;
     };
+    const auto chapterSelection = [&] {
+        QEventLoop loop;
+        ChapterSelection result;
+        bool complete = false;
+        client->chapterSelection([&](auto value) {
+            result = value;
+            complete = true;
+            loop.quit();
+        });
+        if (!complete)
+            loop.exec();
+        return result;
+    };
     auto first = render(QSize(480, 640), 24);
     const auto original = first.image.copy();
+    bool staleChaptersDone = false;
+    client->chapterSelection([&](auto selection) {
+        require(selection.current == -1, "A superseded chapter query selected a stale passage");
+        staleChaptersDone = true;
+    });
+    first = render(QSize(480, 640), 24);
+    require(staleChaptersDone && first.image == original,
+            "Chapter lookup delayed or changed a foreground render");
+    require((chapterSelection() == ChapterSelection{ 0, 1, 0, 0 }),
+            "Source chapter selection lost the first entry, next entry or count confidence");
     require(printedPage() == "iv", "Current publisher label did not resolve across marker batches");
     const QStringList fragments = { "",       "p0",     "p90", "tail", QString::fromUtf8("尾"),
                                     "absent", "outside" };
@@ -352,6 +387,19 @@ int main(int argc, char **argv)
     otherPage = render(QSize(480, 640), 24, other);
     require(printedPage() == "13",
             "A resolved missing marker prevented continuation through the spine");
+    require(chapterSelection().current == 3,
+            "An unlisted trailing file lost its preceding source chapter");
+    otherPage.image = {};
+    auto chapterPoint = before[2].anchor;
+    chapterPoint.path = { 105 };
+    otherPage = render(QSize(480, 640), 24, chapterPoint);
+    require((chapterSelection() == ChapterSelection{ 4, 2, 0, 0 }),
+            "Source chapter selection ignored nested entries or equal-source row order");
+    otherPage.image = {};
+    chapterPoint.path = { 140 };
+    otherPage = render(QSize(480, 640), 32, chapterPoint);
+    require((chapterSelection() == ChapterSelection{ 2, 3, 0, 0 }),
+            "Source chapter selection depended on NAV order, layout or the general cache");
     otherPage.image = {};
     client->close();
     QEventLoop drained;
@@ -368,7 +416,8 @@ int main(int argc, char **argv)
     request.webKitRenderer = QString::fromLocal8Bit(argv[1]);
     QEventLoop reading;
     const auto ready = [&] {
-        if (!session->busy() && session->currentPrintedPage() == "iv")
+        if (!session->busy() && session->currentPrintedPage() == "iv"
+            && session->contentsSelection().current == 0)
             reading.quit();
     };
     session->updated = ready;
@@ -412,6 +461,34 @@ int main(int argc, char **argv)
     session->editAppearance(appearance::Patch(qt::object({ { "font_pixels", 32 } })));
     reading.exec();
     require(session->currentPrintedPage() == "iv", "Session reflow lost its publisher label");
+    session->updated = [&] {
+        if (!session->busy() && session->contentsSelection().current == 1)
+            reading.quit();
+    };
+    require(session->goToFraction((elementBoundary.value() + mainEnd) / 2),
+            "Cannot inspect a nested source chapter");
+    reading.exec();
+    require(session->chapterTitle() == "Inner" && session->contentsSelection().next == 2
+                    && session->contentsSelection().page == 0
+                    && session->chapterPageCount().paging == ChapterProgress::Paging::SpineItem,
+            "Session selected the first spine ToC entry or invented chapter pagination");
+    {
+        const auto selected = session->contentsSelection();
+        const auto image = session->image().copy();
+        ReaderSession preview(test::readerFonts(), test::readerPlaceholder());
+        QEventLoop rendered;
+        preview.openPreview(*session, QSize(480, 640), [&](QString error) {
+            require(error.isEmpty(), qPrintable(error));
+            rendered.quit();
+        });
+        rendered.exec();
+        require(preview.contentsSelection() == selected && preview.chapterTitle() == "Inner"
+                        && session->contentsSelection() == selected && session->image() == image,
+                "Appearance preview lost or replaced the confirmed source chapter");
+    }
+    session->updated = ready;
+    require(session->goToFraction(0), "Cannot return from the source chapter check");
+    reading.exec();
     const auto actions = [&](int chapter) {
         QEventLoop loop;
         bool complete = false;

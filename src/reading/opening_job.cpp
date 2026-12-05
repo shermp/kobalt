@@ -556,12 +556,13 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
                 source.printedPages[href].append(
                         { target.fragment(QUrl::FullyDecoded), page.title });
             }
-            source.indexSpine();
             if (output.frame.chapters.isEmpty()) {
                 for (int i = 0; i < source.uris.size(); ++i)
                     output.frame.chapters.append({ QFileInfo(source.spine[i]).completeBaseName(),
                                                    QString::fromUtf8(source.uris[i]) });
             }
+            source.chapters = output.frame.chapters;
+            source.indexSpine();
             output.frame.state["title"] = output.frame.title;
             output.customPins = storage::readCustomPins(job.customPinsPath);
             if (!job.dictionariesPath.isEmpty())

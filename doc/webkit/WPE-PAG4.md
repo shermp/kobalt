@@ -1153,6 +1153,35 @@ Wire bounds and Unicode location checks also pass under sanitizers. The fresh
 ARM package and logs are in `build/pag4/f5/source-markers/`. The existing
 compositor probe was left intact rather than reviving its older API assumptions.
 
+### F5 — source table-of-contents selection
+
+The opening worker indexes admitted ToC destinations by spine item. Body targets
+are available without layout; fragment targets resolve in batches through the
+displayed native source index. Printed labels, fragment boundaries and ToC
+selection share the bounded scalar source-result cache. Each feature retains
+its required derived proofs for its source lifetime, so general cache eviction
+does not undo known chapter positions. ToC proofs are bounded by the existing
+publication entry limit; no additional WebView or whole-book scan is involved.
+
+Selection follows the nearest preceding source target, retaining the last row
+at equal positions as Blaze does. Missing and outside-body IDs are ignored;
+unknown intervening fragments prevent speculative current/next selections.
+Reflow does not change learned source positions. Foreground renders cancel
+pending marker batches, and appearance previews retain the confirmed passage's
+selection. The shared session publishes the selected title and row separately
+from its existing estimated spine page counts; this does not establish ToC
+chapter pagination, progress ticks or graph measurements.
+
+Native, control, packaged FW4 ARM and ASan/UBSan source-session checks cover
+nested entries, equal destinations, missing/foreign targets, cache eviction,
+reflow, foreground cancellation and preview ownership. Evidence is in
+`build/pag4/f5/source-chapters/`. The renderer, wire protocol and saved-data
+formats are unchanged. Full-session contracts, quick native tests, Qt 5.2 syntax
+and source guards pass. Native, control and packaged ARM publisher-navigation
+interaction checks pass on phone and six-inch layouts. Their native captures
+match the prior review checksums, so round 12 remains applicable. Physical
+acceptance remains pending.
+
 ### F5 — current publisher labels
 
 The existing publisher-numbering preference now applies to WebKit and appears

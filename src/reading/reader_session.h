@@ -751,6 +751,7 @@ private:
     void closeWebKit();
     void dispatchWebKit();
     void refreshWebKitPrintedPage();
+    void refreshWebKitChapters();
     quint64 webKitPrintedRequest_ = 0;
     QString webKitChapterBoundary(int index, bool after) const;
     void webKitMainBounds(const QJsonObject &, bool filtered,

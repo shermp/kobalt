@@ -47,24 +47,20 @@ struct Source
     QHash<QByteArray, int> uriIndices;
     QHash<QString, int> hrefIndices;
     QVector<int> printedSpineItems;
+    QVector<ChapterLink> chapters;
+
+    struct Chapter
+    {
+        int item = -1;
+        QString fragment;
+    };
+
+    QVector<Chapter> chapterTargets;
+    QHash<int, QVector<int>> chapterRows;
 
     // Prepare after navigation metadata on the admission worker. Duplicate spine
     // occurrences retain the first URL destination, as URI navigation always did.
-    void indexSpine()
-    {
-        uriIndices.clear();
-        hrefIndices.clear();
-        printedSpineItems.clear();
-        for (int i = 0; i < spine.size(); ++i) {
-            if (!hrefIndices.contains(spine[i])) {
-                hrefIndices.insert(spine[i], i);
-                if (!printedPages.value(spine[i]).isEmpty())
-                    printedSpineItems.append(i);
-            }
-            if (i < uris.size() && !uriIndices.contains(uris[i]))
-                uriIndices.insert(uris[i], i);
-        }
-    }
+    void indexSpine();
 };
 
 struct Page
@@ -159,6 +155,9 @@ public:
     }
 
     void defaultMainBounds(bool hideNonlinear, std::function<void(Query<double>, Query<double>)>);
+    // Select by source order, including multiple entries in one spine item.
+    // Unvisited fragments remain unknown; spine counts stay separate.
+    void chapterSelection(std::function<void(ChapterSelection)>);
     void searchText(const QString &, SearchCursor, SearchScope, bool first,
                     std::shared_ptr<std::atomic_bool>, std::function<void(SearchBatch)>);
     // Close detaches completions immediately. The object deletes itself after
@@ -195,6 +194,8 @@ private:
     void sourceAnchors(const QVector<Location> &, std::function<void(QVector<SourceMarker>)>);
     void sourceExtent(const QString &, std::function<void(Query<retained::SourceExtent>)>);
     void rememberSourceExtent(const QString &, Query<retained::SourceExtent>);
+    void sourceFragmentExtents(const QStringList &,
+                               std::function<void(QVector<Query<retained::SourceExtent>>)>);
     void printedPageAt(const QString &href, retained::SourceExtent, std::function<void(QString)>);
     QString previousPrintedPage(const QString &href) const;
     void finishQuery(QueryReply = {});
@@ -214,6 +215,7 @@ private:
     QHash<QString, Query<retained::SourceExtent>> sourceBoundaries_;
     QStringList sourceBoundaryOrder_;
     QVector<Query<double>> defaultMainProofs_;
+    QVector<Query<double>> chapterStarts_;
     bool defaultMainReady_ = false;
     double defaultMainFirst_ = 0, defaultMainAfter_ = 1;
 
