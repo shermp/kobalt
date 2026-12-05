@@ -225,7 +225,8 @@ The reader's return control combines the arrow and optically centered title in o
 
 - Battery warning shows the battery and its percentage only below 20% while reading. When no warning is active, the customization preview and field picker show a dimmed sample battery at 15%.
 - Percentages count the page being read, so the last page reads 100%. A page count on its own reads 5 / 33 with half-width spaces around the slash, in the strips, the preview and the field list.
-  - WebKit's book and chapter percentages use estimated source progress, marked with `~`. Chapter percentage follows the selected ToC range, including nested starts within a spine section. It stays blank while the range is unknown; separate page fields keep their measured spine estimates.
+  - WebKit's book and chapter percentages use estimated source progress, marked with `~`. Chapter percentage follows the selected ToC range, including nested starts within a spine section. It stays blank while the range is unknown.
+  - WebKit's chapter page fields show estimated counts when the ToC chapter is proved to cover the complete displayed spine section. Nested or multi-file chapter ranges leave the page values blank; Chapter with page keeps its title. Source percentage remains independent of those page fields.
 - Pages left in book counts the current page and uses the same main-text total as Page in book. Back matter shows zero. An estimate has a ~ until the exact count is ready. With publisher page numbers enabled, the field counts screens.
 - The combined chapter and page field keeps the page count visible when its title is too long. Only the chapter title ends with an ellipsis. If no title fits beside the count, the field shows the count alone.
 

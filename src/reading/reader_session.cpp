@@ -1457,6 +1457,7 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
         frame.contentsSelection = {};
         frame.state["chapter_title"] = QString();
         frame.chapterSourceProgress = {};
+        frame.chapterSpinePages = false;
     }
     // A measured spine item can contain several table-of-contents entries.
     frame.chapterPageCount = { frame.state.value("chapter_title").toString(), column + 1, columns };
@@ -1820,6 +1821,7 @@ void ReaderSession::refreshWebKitChapters()
         guard->frame.contentsSelection = selection;
         guard->frame.chapterSourceProgress = guard->webKitClient_->chapterProgress(
                 selection, guard->frame.state.value("hide_nonlinear_fragments").toBool());
+        guard->frame.chapterSpinePages = guard->webKitClient_->chapterUsesSpinePages(selection);
         const auto title =
                 selection.current < 0 ? QString() : guard->frame.chapters[selection.current].title;
         guard->frame.state["chapter_title"] = title;

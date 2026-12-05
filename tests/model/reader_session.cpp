@@ -2808,8 +2808,8 @@ static int webKitReader(int argc, char **argv)
         require(readyProgress == QVector<int>({ 0, 100 }), "Missing WebKit first-frame progress");
         require(reader->usesWebKit() && reader->image().size() == firstSize && reader->pages() > 0
                         && reader->bookPages() == 0 && !reader->bookPagesEstimated()
-                        && reader->chapterPagesEstimated() && reader->hasBookProgress()
-                        && reader->sourceProgressEstimated(),
+                        && (reader->chapterPages() == 0 || reader->chapterPagesEstimated())
+                        && reader->hasBookProgress() && reader->sourceProgressEstimated(),
                 "WPE did not publish a first frame or reported an unknown total as a number");
         const auto spineCount = reader->chapterPageCount();
         require(spineCount.paging == ChapterProgress::Paging::SpineItem
@@ -3406,7 +3406,8 @@ static int webKitReader(int argc, char **argv)
                 "WPE could not open the search result");
         require(links->bookPages() > links->pages() && links->bookPage() >= links->page(),
                 "WPE did not publish its observed total after visiting the complete spine");
-        require(links->bookPagesEstimated() && links->chapterPagesEstimated()
+        require(links->bookPagesEstimated()
+                        && (links->chapterPages() == 0 || links->chapterPagesEstimated())
                         && links->mainPages() == links->bookPages()
                         && links->sourceProgress().ready()
                         && links->mainPercent() == int(links->sourceProgress().value() * 100)

@@ -21991,6 +21991,7 @@ private slots:
         const auto name = screenshotVariant(preset, dark);
         QTRY_COMPARE(page->slotContents[0].text,
                      strings::get("common.estimated_total").arg(strings::percentage(0)));
+        QVERIFY(!page->slotContents[3].text.isEmpty());
         QVERIFY(capture(fixture, name + "-native-chapter-progress"));
         QVERIFY(fixture.press("readingPage"));
         QTRY_VERIFY(fixture.visible("readingMenuProgress"));

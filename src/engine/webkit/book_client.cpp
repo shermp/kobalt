@@ -703,6 +703,36 @@ void BookClient::chapterSelection(std::function<void(ChapterSelection)> finished
     next(next, 0);
 }
 
+bool BookClient::chapterUsesSpinePages(ChapterSelection selection) const
+{
+    if (closing_ || failed_ || selection.current < 0
+        || selection.current >= source_.chapterTargets.size())
+        return false;
+    const auto &first = source_.chapterTargets[selection.current];
+    if (first.item != displayed_.spineIndex || !first.fragment.isEmpty())
+        return false;
+    // Even a fragment at source offset zero can follow leading blank pages.
+    // Admission's body target is the only layout-free whole-spine start proof.
+    for (const int row : source_.chapterRows.value(first.item))
+        if (!source_.chapterTargets[row].fragment.isEmpty()
+            && chapterStarts_[row].state() != QueryState::Unsupported)
+            return false;
+    if (selection.next >= 0) {
+        if (selection.next >= source_.chapterTargets.size())
+            return false;
+        const auto &next = source_.chapterTargets[selection.next];
+        return next.item == first.item + 1 && next.fragment.isEmpty();
+    }
+    for (int i = 0; i < chapterStarts_.size(); ++i) {
+        const int item = source_.chapterTargets[i].item;
+        if ((chapterStarts_[i].ready() && item > first.item)
+            || (!chapterStarts_[i].ready() && chapterStarts_[i].state() != QueryState::Unsupported
+                && item >= first.item))
+            return false;
+    }
+    return true;
+}
+
 Query<double> BookClient::chapterProgress(ChapterSelection selection, bool hideNonlinear) const
 {
     if (closing_ || failed_ || !source_.lease)

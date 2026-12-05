@@ -159,6 +159,7 @@ public:
     // Unvisited fragments remain unknown; spine counts stay separate.
     void chapterSelection(std::function<void(ChapterSelection)>);
     Query<double> chapterProgress(ChapterSelection, bool hideNonlinear) const;
+    bool chapterUsesSpinePages(ChapterSelection) const;
     QVector<double> chapterTicks(double first, double after, bool hideNonlinear, int maximum) const;
     void searchText(const QString &, SearchCursor, SearchScope, bool first,
                     std::shared_ptr<std::atomic_bool>, std::function<void(SearchBatch)>);

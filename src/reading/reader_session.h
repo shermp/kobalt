@@ -79,6 +79,8 @@ struct ReaderFrame
     quint64 renderId = 0;
     PageInfo pageInfo;
     Query<double> mainSourceProgress, chapterSourceProgress;
+    // The selected ToC range is proved to be the complete displayed spine.
+    bool chapterSpinePages = false;
     Location sourceLocation;
     int turnDirection = 0;
     bool formattingWarning = false;
@@ -696,13 +698,20 @@ public:
 
     QString chapterTitle() const { return frame.state.value("chapter_title").toString(); }
 
-    int chapterPage() const { return frame.state.value("chapter_page").toInt(); }
+    int chapterPage() const
+    {
+        return webKit_ && !frame.chapterSpinePages ? 0 : frame.state.value("chapter_page").toInt();
+    }
 
-    int chapterPages() const { return frame.state.value("chapter_pages").toInt(); }
+    int chapterPages() const
+    {
+        return webKit_ && !frame.chapterSpinePages ? 0 : frame.state.value("chapter_pages").toInt();
+    }
 
     bool chapterPagesEstimated() const
     {
-        return webKit_ ? frame.pageInfo.chapterPages.state() == QueryState::ReadyEstimated
+        return webKit_ ? frame.chapterSpinePages
+                        && frame.pageInfo.chapterPages.state() == QueryState::ReadyEstimated
                        : frame.state.value("rough_item_pages_estimated").toBool();
     }
 

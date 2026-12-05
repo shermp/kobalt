@@ -1249,6 +1249,34 @@ round 14 records that behavior and round 15 shows the source percentage. The
 original feature baseline and earlier contexts remain intact. Physical acceptance
 and the user's review remain pending.
 
+### F5 — chapter page scope
+
+Measured spine extents no longer supply page fields for a different ToC range.
+A complete body-to-body chapter in adjacent spine items, or a proved final body
+chapter, can use the displayed spine's estimated counts. Internal fragment
+chapters, multi-file ranges, unresolved endpoints and unlisted trailing files
+leave chapter page values unavailable. A fragment at source offset zero alone
+does not prove the absence of leading blank pages.
+
+The shared chapter getters enforce that scope for Header/Footer and Stats.
+Chapter with page retains its title when no count is available; page-only
+fields stay blank without a permanent Calculating message. Source chapter
+percentage remains independent. Internal PageInfo and the SpineItem-tagged
+counter retain the observed extents for navigation and diagnostics. Appearance
+previews keep the confirmed scope proof while rendering their own local counts.
+
+Focused native session checks cover nested and multi-spine chapters, unlisted
+trailing content, preservation of raw spine counters and a complete final body
+chapter. Formatting checks cover unavailable counts with available source
+percentages. Evidence is in `build/pag4/f5/chapter-page-scope/`. No renderer,
+wire, cache or saved-data change is involved.
+Native, control, packaged ARM and ASan/UBSan source-session checks pass, with
+full-session contracts, sanitizer formatting checks, Qt 5.2 syntax, source guards
+and quick native validation. Paired phone/six-inch interaction checks retain the
+available body-chapter page fields; their native capture checksums match round
+15. The absence of unscoped fields is covered by the session and formatting
+regressions. Physical acceptance remains pending.
+
 ### F5 — current publisher labels
 
 The existing publisher-numbering preference now applies to WebKit and appears

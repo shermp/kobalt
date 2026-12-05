@@ -276,6 +276,14 @@ int main()
     sourceChapter.chapterPagesEstimated = true;
     require(content(Field::ChapterPercent, sourceChapter, false).text == "30.9%",
             "A separate spine estimate changed source chapter confidence");
+    sourceChapter.chapterPage = sourceChapter.chapterPages = 0;
+    sourceChapter.chapterPagesPending = false;
+    require(content(Field::ChapterPage, sourceChapter, false).empty()
+                    && content(Field::ChapterPagesLeft, sourceChapter, false).empty()
+                    && content(Field::ChapterAndPage, sourceChapter, false).text
+                            == sourceChapter.chapter
+                    && content(Field::ChapterPercent, sourceChapter, false).text == "30.9%",
+            "Unavailable chapter pages showed invented counts or perpetual calculation");
     noPages.page = noPages.pages = noPages.chapterPage = noPages.chapterPages = 0;
     noPages.percentTenths = 427;
     noPages.chapterPercentTenths = 309;

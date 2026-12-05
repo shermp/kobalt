@@ -52,6 +52,15 @@ int main(int argc, char **argv)
             "<nav epub:type='page-list'><ol><li><a href='one.xhtml#p0'>iv</a></li>"
             "<li><a href='one.xhtml#p90'>12</a></li></ol></nav></body></html>";
     require(test::writeBook(fixture.path(), "markers.epub", files), "Could not write source EPUB");
+    auto spanningFiles = files;
+    const auto tocEnd = spanningFiles["nav.xhtml"].indexOf("</nav>") + 6;
+    spanningFiles["nav.xhtml"].replace(
+            spanningFiles["nav.xhtml"].indexOf("<nav"),
+            tocEnd - spanningFiles["nav.xhtml"].indexOf("<nav"),
+            "<nav epub:type='toc'><ol><li><a href='one.xhtml'>Spanning</a></li>"
+            "<li><a href='three.xhtml'>Final</a></li></ol></nav>");
+    require(test::writeBook(fixture.path(), "spanning-chapters.epub", spanningFiles),
+            "Could not write spanning-chapter EPUB");
     auto defaultFiles = files;
     defaultFiles["book.opf"].replace("idref='two'", "idref='two' linear='no'");
     defaultFiles["nav.xhtml"].replace("<li><a href='two.xhtml'>Other</a></li>",
@@ -290,6 +299,8 @@ int main(int argc, char **argv)
             "Chapter lookup delayed or changed a foreground render");
     require((chapterSelection() == ChapterSelection{ 0, 1, 0, 0 }),
             "Source chapter selection lost the first entry, next entry or count confidence");
+    require(!client->chapterUsesSpinePages(chapterSelection()),
+            "A nested fragment chapter claimed whole-spine page counts");
     const auto firstChapterProgress = client->chapterProgress(chapterSelection(), false);
     require(firstChapterProgress.ready() && !firstChapterProgress.exact()
                     && firstChapterProgress.basis() == QueryBasis::Bytes
@@ -441,6 +452,8 @@ int main(int argc, char **argv)
     const auto finalChapterProgress = client->chapterProgress(chapterSelection(), false);
     require(finalChapterProgress.ready() && finalChapterProgress.value() == 1,
             "Unlisted trailing content enlarged the final chapter's source range");
+    require(!client->chapterUsesSpinePages(chapterSelection()),
+            "An unlisted trailing file borrowed its preceding chapter's page count");
     const auto sourceTicks = client->chapterTicks(0, 1, false, 20);
     require(sourceTicks
                             == QVector<double>({ rounded(elementBoundary.value()), rounded(mainEnd),
@@ -471,6 +484,11 @@ int main(int argc, char **argv)
         require(!tickModel->chapterProgress({}, false).ready(),
                 "A closing source client retained usable chapter progress");
     }
+    otherPage.image = {};
+    other.href = client->resources()->spine()[1];
+    otherPage = render(QSize(480, 640), 24, other);
+    require(client->chapterUsesSpinePages(chapterSelection()),
+            "A proved body-to-exclusive-spine-end chapter lost its measured pages");
     otherPage.image = {};
     auto chapterPoint = before[2].anchor;
     chapterPoint.path = { 105 };
@@ -523,6 +541,10 @@ int main(int argc, char **argv)
     const auto sessionTicks = QVector<double>({ rounded(mainEnd), rounded(firstSpineEnd) });
     require(session->chapterTicks() == sessionTicks,
             "Shared progress did not publish source ticks after chapter resolution");
+    require(session->chapterPage() == 0 && session->chapterPages() == 0
+                    && !session->chapterPagesEstimated()
+                    && session->chapterPageCount().pages == session->pages(),
+            "A ToC chapter exposed the measured spine count as its own pages");
     require(session->currentPrintedPosition() == "iv", "Current passage lost its publisher label");
     const auto historicalPositions =
             QStringList{ sourcePositionToken(before[1].anchor, fingerprint),
@@ -591,6 +613,8 @@ int main(int argc, char **argv)
                         && preview.chapterSourceProgress().ready()
                         && preview.chapterSourceProgress().value() == nestedSessionProgress.value(),
                 "Appearance preview lost or replaced the confirmed source chapter");
+        require(preview.chapterPage() == 0 && preview.chapterPages() == 0,
+                "Appearance preview exposed unscoped chapter pages");
     }
     session->updated = ready;
     require(session->goToFraction(0), "Cannot return from the source chapter check");
@@ -747,6 +771,24 @@ int main(int argc, char **argv)
         ReaderSession::drain([&] { drained.quit(); });
         drained.exec();
     };
+    openDefaults("spanning-chapters.epub");
+    require(session->chapterTitle() == "Spanning" && session->chapterPages() == 0
+                    && session->chapterPageCount().pages == session->pages(),
+            "A multi-spine ToC chapter exposed only its first spine's pages");
+    require(session->goToFraction((firstSpineEnd + secondSpineEnd) / 2),
+            "Cannot inspect the middle of a multi-spine chapter");
+    reading.exec();
+    require(session->chapterTitle() == "Spanning" && session->chapterPages() == 0
+                    && session->chapterSourceProgress().ready(),
+            "Cross-spine chapter progress lost source scope or adopted a local page count");
+    require(session->goTo(session->chapters().last().position),
+            "Cannot inspect the final body chapter");
+    reading.exec();
+    require(session->chapterPages() == session->pages()
+                    && session->chapterPage() == session->page() + 1
+                    && session->chapterPagesEstimated(),
+            "A complete single-spine chapter lost its available estimated pages");
+    closeDefaults();
     openDefaults("default-ranges.epub");
     require(session->hasMainTextBoundary() && session->mainTextMarks().isEmpty()
                     && session->mainProgress() == 0 && session->mainPages() == 0
