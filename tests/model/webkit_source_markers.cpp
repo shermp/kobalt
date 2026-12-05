@@ -545,6 +545,47 @@ int main(int argc, char **argv)
                     && !session->chapterPagesEstimated()
                     && session->chapterPageCount().pages == session->pages(),
             "A ToC chapter exposed the measured spine count as its own pages");
+    const auto localThumbnail = [&](int page) {
+        QEventLoop rendered;
+        QImage image;
+        bool complete = false;
+        session->previewPage(page, QSize(120, 160), [&](QImage value) {
+            image = std::move(value);
+            complete = true;
+            rendered.quit();
+        });
+        if (!complete)
+            rendered.exec();
+        return image;
+    };
+    require(session->page() == 0 && session->pages() > 4,
+            "The local-preview fixture does not span enough observed pages");
+    const auto firstThumbnail = localThumbnail(0);
+    const auto distantThumbnail = localThumbnail(3);
+    require(!distantThumbnail.isNull() && distantThumbnail != firstThumbnail
+                    && session->image() == firstSessionImage && session->page() == 0
+                    && session->layoutRevision() == firstSessionLayout
+                    && session->chapterTicks() == sessionTicks,
+            "A non-adjacent preview changed the reading frame, layout or source metadata");
+    for (int i = 0; i < 3; ++i) {
+        require(session->turn(1), "Cannot reach the non-adjacent preview by ordinary page turns");
+        reading.exec();
+    }
+    require(session->page() == 3 && localThumbnail(3) == distantThumbnail
+                    && localThumbnail(0) == firstThumbnail,
+            "Non-adjacent forward/reverse previews did not match their actual reading pages");
+    require(session->goToFraction(0), "Cannot restore the source after preview checks");
+    reading.exec();
+    bool cancelledPreviewEscaped = false;
+    session->previewPage(4, QSize(120, 160), [&](QImage) { cancelledPreviewEscaped = true; });
+    require(session->turn(1), "A non-adjacent preview blocked a foreground turn");
+    reading.exec();
+    require(!cancelledPreviewEscaped && session->page() == 1,
+            "A cancelled non-adjacent preview escaped or discarded the foreground turn");
+    require(session->goToFraction(0), "Cannot restore the initial passage after cancellation");
+    reading.exec();
+    require(!cancelledPreviewEscaped && session->image() == firstSessionImage,
+            "Preview cancellation changed the restored reading page");
     require(session->currentPrintedPosition() == "iv", "Current passage lost its publisher label");
     const auto historicalPositions =
             QStringList{ sourcePositionToken(before[1].anchor, fingerprint),

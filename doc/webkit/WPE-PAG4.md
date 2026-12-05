@@ -1277,6 +1277,29 @@ available body-chapter page fields; their native capture checksums match round
 15. The absence of unscoped fields is covered by the session and formatting
 regressions. Physical acceptance remains pending.
 
+### F5 — non-adjacent local previews
+
+The session's page-preview API can now request any observed local page in the
+current WebKit spine layout. It reuses the adjacent preview path for renderer
+requests, revision checks, cancellation, bookmark indication and worker-side
+thumbnail scaling. The confirmed page retains its fast scaling path. No extra
+WebView, renderer query type, image cache or background layout is introduced.
+
+These local indexes remain distinct from verified whole-book page numbers;
+the change does not enable arbitrary global page navigation from estimated
+counts. Foreground turns cancel previews through the existing serial and queue
+ownership. Focused native session checks compare distant and reverse thumbnails
+with the pages reached by ordinary turns, preserve source/frame metadata, and
+reject a preview superseded by a foreground turn. Existing adjacent and
+cross-spine preview contracts exercise the shared path. Evidence is in
+`build/pag4/f5/local-previews/`.
+Native, control, packaged ARM and ASan/UBSan source-session checks pass, with
+full-session preview contracts, Qt 5.2 syntax, source guards and quick native
+validation. Paired phone/six-inch Navigate interaction checks pass; native
+captures retain round 15's checksums. A read-only Forma inventory confirms the
+original installation and an idle reader; the current paired application still
+needs physical validation.
+
 ### F5 — current publisher labels
 
 The existing publisher-numbering preference now applies to WebKit and appears

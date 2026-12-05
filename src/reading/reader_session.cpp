@@ -3390,6 +3390,9 @@ void ReaderSession::previewPage(int page, QSize bounds, std::function<void(QImag
             scaleWebKitPreview(frame.image,
                                { imageBodySize(), QRect(frame.imageOrigin, frame.image.size()) },
                                bounds, newestPreview->load(), revision, finished);
+        else if (webKitClient_)
+            previewWebKitPage(page - this->page(), bounds, {},
+                              [finished](QImage image, bool) { finished(std::move(image)); });
         return;
     }
 #endif
@@ -3452,6 +3455,39 @@ void ReaderSession::previewPage(int page, QSize bounds, std::function<void(QImag
             Qt::QueuedConnection);
 }
 
+#ifdef KOBALT_WITH_WEBKIT
+void ReaderSession::previewWebKitPage(int delta, QSize bounds, QStringList bookmarkPositions,
+                                      std::function<void(QImage, bool)> finished)
+{
+    const auto job = revision;
+    const auto request = newestPreview->load();
+    QPointer<ReaderSession> guard(this);
+    if (!frame.image.isNull() && !frame.error.isEmpty()) {
+        finished({}, false);
+        return;
+    }
+    webKitClient_->render(
+            imageBodySize(), webKitAppearance(frame.state, imageBodySize(), frame.fontCatalog),
+            delta, newestLayout->load(),
+            [guard, job, request, bounds, bookmarkPositions, finished](webkit::Page page) {
+                if (!guard || !guard->currentSourceFrame(job)
+                    || request != guard->newestPreview->load())
+                    return;
+                if (page.image.isNull()) {
+                    finished({}, false);
+                    return;
+                }
+                const bool marked = bookmarkPositions.contains(
+                        sourcePositionToken(page.anchor, guard->fingerprint));
+                guard->scaleWebKitPreview(
+                        std::move(page.image), page.viewport, bounds, request, job,
+                        [finished, marked](QImage image) { finished(std::move(image), marked); });
+            },
+            {}, {}, true, webKitMargins(frame.state), {},
+            frame.state.value("hide_nonlinear_fragments").toBool());
+}
+#endif
+
 void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList bookmarkPositions,
                                         std::function<void(QImage, bool)> finished)
 {
@@ -3461,33 +3497,7 @@ void ReaderSession::previewAdjacentPage(int direction, QSize bounds, QStringList
         return;
 #ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit() && webKitClient_) {
-        const auto job = revision;
-        const auto request = newestPreview->load();
-        QPointer<ReaderSession> guard(this);
-        if (!frame.image.isNull() && !frame.error.isEmpty()) {
-            finished({}, false);
-            return;
-        }
-        webKitClient_->render(
-                imageBodySize(), webKitAppearance(frame.state, imageBodySize(), frame.fontCatalog),
-                direction, newestLayout->load(),
-                [guard, job, request, bounds, bookmarkPositions, finished](webkit::Page page) {
-                    if (!guard || !guard->currentSourceFrame(job)
-                        || request != guard->newestPreview->load())
-                        return;
-                    if (page.image.isNull()) {
-                        finished({}, false);
-                        return;
-                    }
-                    const bool marked = bookmarkPositions.contains(
-                            sourcePositionToken(page.anchor, guard->fingerprint));
-                    guard->scaleWebKitPreview(std::move(page.image), page.viewport, bounds, request,
-                                              job, [finished, marked](QImage image) {
-                                                  finished(std::move(image), marked);
-                                              });
-                },
-                {}, {}, true, webKitMargins(frame.state), {},
-                frame.state.value("hide_nonlinear_fragments").toBool());
+        previewWebKitPage(direction, bounds, std::move(bookmarkPositions), std::move(finished));
         return;
     }
 #endif

@@ -328,8 +328,9 @@ public:
     // engine thread reads the text before it starts that layout. Call it only
     // while the session is not busy.
     void displayedText(int page, std::function<void(QString text)> finished);
-    // Renders a bounded thumbnail with saved highlights without moving the reading position. Only
-    // the latest request can finish; navigation, reflow and cancellation drop it.
+    // Renders a bounded thumbnail of a local page in the current layout without moving the
+    // reading position. Blaze paints saved highlights onto it. Only the latest request can finish;
+    // navigation, reflow and cancellation drop it.
     void previewPage(int page, QSize bounds, std::function<void(QImage)> finished);
     void previewAdjacentPage(int direction, QSize bounds, QStringList bookmarkPositions,
                              std::function<void(QImage, bool)> finished);
@@ -763,6 +764,8 @@ private:
     void dispatchWebKit();
     void refreshWebKitPrintedPage();
     void refreshWebKitChapters();
+    void previewWebKitPage(int delta, QSize bounds, QStringList bookmarkPositions,
+                           std::function<void(QImage, bool)>);
     quint64 webKitPrintedRequest_ = 0;
     QString webKitChapterBoundary(int index, bool after) const;
     void webKitMainBounds(const QJsonObject &, bool filtered,
