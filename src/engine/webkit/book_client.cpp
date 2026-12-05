@@ -133,6 +133,14 @@ BookClient::BookClient(QString executable, Source source, QSize capacity)
 {
     if (source_.hrefIndices.isEmpty())
         source_.indexSpine();
+    chapterStarts_.resize(source_.chapterTargets.size());
+    for (int i = 0; i < source_.chapterTargets.size(); ++i) {
+        const auto &target = source_.chapterTargets[i];
+        if (target.item < 0)
+            chapterStarts_[i] = Query<double>::unsupported({});
+        else if (target.fragment.isEmpty())
+            chapterStarts_[i] = source_.progress.boundary(target.item, 0, false);
+    }
     auto &io = *transport_;
     io.deadline.setSingleShot(true);
     io.retry.setSingleShot(true);
@@ -359,7 +367,37 @@ void BookClient::sourceBoundary(const QString &target, bool filtered,
         finished(source_.progress.boundary(index, 0, filtered));
         return;
     }
-    sourceExtent(target, [this, index, filtered, finished](auto source) {
+    QVector<int> rows;
+    if (!fragment.isEmpty()) {
+        for (const int row : source_.chapterRows.value(index)) {
+            if (source_.chapterTargets[row].fragment != fragment)
+                continue;
+            const auto proof = chapterStarts_[row];
+            if (proof.ready()) {
+                const auto raw = source_.progress.at(proof.value(), false);
+                finished(raw.valid()
+                                 ? source_.progress.boundary(raw.spineIndex, raw.fraction, filtered)
+                                 : Query<double>::unsupported(
+                                           QStringLiteral("The source boundary is unavailable")));
+                return;
+            }
+            if (proof.state() == QueryState::Unsupported) {
+                finished(proof);
+                return;
+            }
+            rows.append(row);
+        }
+    }
+    sourceExtent(target, [this, index, rows, filtered, finished](auto source) {
+        // Manual ToC boundaries and chapter selection own the same source proof.
+        // A boundary learned between marker batches must survive their cancellation.
+        if (source.ready() || source.state() == QueryState::Unsupported) {
+            const auto proof = source.ready()
+                    ? source_.progress.boundary(index, source.value().fraction(), false)
+                    : Query<double>::unsupported(source.reason());
+            for (const int row : rows)
+                chapterStarts_[row] = proof;
+        }
         if (source.ready())
             finished(source_.progress.boundary(index, source.value().fraction(), filtered));
         else if (source.state() == QueryState::Unsupported)
@@ -590,17 +628,6 @@ void BookClient::chapterSelection(std::function<void(ChapterSelection)> finished
         || source_.lease->revoked()) {
         finished({});
         return;
-    }
-    const auto &targets = source_.chapterTargets;
-    if (chapterStarts_.size() != targets.size()) {
-        chapterStarts_.resize(targets.size());
-        for (int i = 0; i < targets.size(); ++i) {
-            const auto &target = targets[i];
-            if (target.item < 0)
-                chapterStarts_[i] = Query<double>::unsupported({});
-            else if (target.fragment.isEmpty())
-                chapterStarts_[i] = source_.progress.boundary(target.item, 0, false);
-        }
     }
     QVector<int> pending;
     for (const int row : source_.chapterRows.value(displayed_.spineIndex))

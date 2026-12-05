@@ -1162,6 +1162,14 @@ selection share the bounded scalar source-result cache. Each feature retains
 its required derived proofs for its source lifetime, so general cache eviction
 does not undo known chapter positions. ToC proofs are bounded by the existing
 publication entry limit; no additional WebView or whole-book scan is involved.
+Manual ToC boundaries reuse those proofs after general-cache eviction. A boundary
+learned before ToC batches complete also populates the matching admitted rows,
+so cancelling the remaining batches cannot discard the manual boundary.
+
+The manual-boundary eviction regression was reproduced before this reuse. It
+passes with native, control, packaged ARM and ASan/UBSan renderers, alongside the
+full-session contracts, Qt 5.2 syntax, source guards and quick native checks.
+Evidence is in `build/pag4/f5/chapter-boundary-proofs/`.
 
 Selection follows the nearest preceding source target, retaining the last row
 at equal positions as Blaze does. Missing and outside-body IDs are ignored;

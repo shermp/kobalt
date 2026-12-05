@@ -201,11 +201,11 @@ int main(int argc, char **argv)
             loop.exec();
         return label;
     };
-    const auto boundary = [&](const Location &location) {
+    const auto boundaryTarget = [&](const QString &target) {
         QEventLoop loop;
         Query<double> result;
         bool complete = false;
-        client->sourceBoundary(sourcePositionToken(location, fingerprint), false, [&](auto value) {
+        client->sourceBoundary(target, false, [&](auto value) {
             result = value;
             complete = true;
             loop.quit();
@@ -213,6 +213,9 @@ int main(int argc, char **argv)
         if (!complete)
             loop.exec();
         return result;
+    };
+    const auto boundary = [&](const Location &location) {
+        return boundaryTarget(sourcePositionToken(location, fingerprint));
     };
     const auto historicalLabel = [&](const Location &location) {
         QEventLoop loop;
@@ -255,6 +258,28 @@ int main(int argc, char **argv)
     };
     auto first = render(QSize(480, 640), 24);
     const auto original = first.image.copy();
+    const auto earlyTarget =
+            QString::fromUtf8(client->resources()->url(client->resources()->spine().first()))
+            + "#p90";
+    const auto earlyBoundary = boundaryTarget(earlyTarget);
+    require(earlyBoundary.ready(), "Cannot learn a boundary before ToC batches complete");
+    for (int i = 0; i < 80; ++i) {
+        Location absent;
+        absent.href = client->resources()->spine().first();
+        absent.path = { 1800000 + i };
+        require(boundary(absent).state() == QueryState::Unsupported,
+                "Cannot evict an independently learned ToC boundary");
+    }
+    Location earlyOther;
+    earlyOther.href = client->resources()->spine()[1];
+    auto earlyPage = render(QSize(480, 640), 24, earlyOther);
+    require(boundaryTarget(earlyTarget).ready()
+                    && boundaryTarget(earlyTarget).value() == earlyBoundary.value(),
+            "An independently learned manual boundary was not retained with ToC proofs");
+    earlyPage.image = {};
+    first.image = {};
+    earlyOther.href = client->resources()->spine().first();
+    first = render(QSize(480, 640), 24, earlyOther);
     bool staleChaptersDone = false;
     client->chapterSelection([&](auto selection) {
         require(selection.current == -1, "A superseded chapter query selected a stale passage");
@@ -388,6 +413,13 @@ int main(int argc, char **argv)
                     && std::abs(learnedDefaults.first.value() - defaultFirst) < 1e-9
                     && std::abs(learnedDefaults.second.value() - secondSpineEnd) < 1e-9,
             "Unrelated source lookups evicted an already proved default boundary");
+    const auto chapterTarget =
+            QString::fromUtf8(client->resources()->url(client->resources()->spine().first()))
+            + "#p90";
+    const auto chapterBoundary = boundaryTarget(chapterTarget);
+    require(chapterBoundary.ready()
+                    && std::abs(chapterBoundary.value() - elementBoundary.value()) < 1e-9,
+            "A learned ToC boundary became pending after unrelated source-query eviction");
     auto uncached = textAnchor;
     uncached.offset += 2;
     require(historicalLabel(textAnchor) == "12" && historicalLabel(uncached).isEmpty(),
