@@ -74,6 +74,47 @@ struct BookAnchor
 
 constexpr unsigned maxSourceMarkers = 16;
 
+struct BookAnchors
+{
+    std::vector<BookAnchor> anchors;
+
+    std::string encode() const
+    {
+        std::string data;
+        put(data, anchors.size(), 1);
+        for (const auto &anchor : anchors) {
+            std::string encoded;
+            anchor.append(encoded);
+            put(data, encoded.size(), 2);
+            data += encoded;
+        }
+        return data;
+    }
+
+    bool decode(const std::string &data)
+    {
+        if (data.empty())
+            return false;
+        const auto count = read(data.data(), 1);
+        if (!count || count > maxSourceMarkers)
+            return false;
+        size_t offset = 1;
+        anchors.clear();
+        for (unsigned i = 0; i < count; ++i) {
+            if (data.size() - offset < 2)
+                return false;
+            const auto size = read(data.data() + offset, 2);
+            offset += 2;
+            BookAnchor anchor;
+            if (size > data.size() - offset || !anchor.decode(data.substr(offset, size), 0))
+                return false;
+            anchors.push_back(std::move(anchor));
+            offset += size;
+        }
+        return offset == data.size();
+    }
+};
+
 struct BookMarkers
 {
     std::vector<std::string> fragments;

@@ -3,6 +3,7 @@
 #include "engine/engine_worker.h"
 #include "publication/local_resources.h"
 #include "publication/source_lease.h"
+#include "publication/source_position.h"
 #include "support/qt_compat.h"
 #include "reading/reader_session.h"
 #include "reading/rendering_mode.h"
@@ -32,6 +33,7 @@ int main(int argc, char **argv)
         body += "<p id='p" + QByteArray::number(i)
                 + "'>Ordinary source text 𐐀 with whitespace and punctuation.</p>";
     body += "<p id='tail'><span id='尾' style='display:none'></span>Endmarker</p></body></html>";
+    body.replace("id='p90'>Ordinary", "id='p90'><span>Ordinary</span>");
     files["one.xhtml"] = body;
     files["book.opf"].replace("</manifest>",
                               "<item id='nav' href='nav.xhtml' media-type='application/xhtml+xml' "
@@ -129,6 +131,19 @@ int main(int argc, char **argv)
             loop.exec();
         return label;
     };
+    const auto boundary = [&](const Location &location) {
+        QEventLoop loop;
+        Query<double> result;
+        bool complete = false;
+        client->sourceBoundary(sourcePositionToken(location, fingerprint), false, [&](auto value) {
+            result = value;
+            complete = true;
+            loop.quit();
+        });
+        if (!complete)
+            loop.exec();
+        return result;
+    };
     auto first = render(QSize(480, 640), 24);
     const auto original = first.image.copy();
     require(printedPage() == "iv", "Current publisher label did not resolve across marker batches");
@@ -146,6 +161,29 @@ int main(int argc, char **argv)
                     && before[4].source.before == before[3].source.before && !before[5].source.ready
                     && !before[6].source.ready && before[4].source.total == before[0].source.total,
             "Publisher markers lost body, hidden, Unicode, outside-body or missing-ID semantics");
+    const auto elementBoundary = boundary(before[2].anchor);
+    require(elementBoundary.ready()
+                    && std::abs(elementBoundary.value()
+                                - firstSpineEnd * before[2].source.fraction())
+                            < 1e-9,
+            "Canonical element boundary disagreed with its native fragment marker");
+    auto nestedAnchor = before[2].anchor;
+    nestedAnchor.path.append(0);
+    require(boundary(nestedAnchor).ready()
+                    && boundary(nestedAnchor).value() == elementBoundary.value(),
+            "Nested canonical element boundary lost its source order");
+    auto textAnchor = before[2].anchor;
+    textAnchor.offset = 17;
+    const auto textBoundary = boundary(textAnchor);
+    require(textBoundary.ready() && textBoundary.value() > elementBoundary.value(),
+            "Canonical text offset did not advance its native source boundary");
+    auto badAnchor = before[2].anchor;
+    badAnchor.path.append(2000000);
+    require(!boundary(badAnchor).ready(), "An absent native element invented a source boundary");
+    badAnchor = textAnchor;
+    badAnchor.offset = 2000000;
+    require(!boundary(badAnchor).ready(),
+            "An absent native text offset invented a source boundary");
     QStringList oversized;
     for (int i = 0; i < 17; ++i)
         oversized.append(QStringLiteral("p0"));
@@ -157,6 +195,9 @@ int main(int argc, char **argv)
     auto reflow = render(QSize(620, 780), 32);
     require(printedPage() == "iv", "Current publisher label changed after reflow");
     const auto after = markers(fragments);
+    textAnchor.after = false; // A fresh query after reflow, rather than a cached result.
+    require(boundary(textAnchor).ready() && boundary(textAnchor).value() == textBoundary.value(),
+            "Canonical source boundary changed after reflow");
     require(after.size() == before.size(), "Source markers lost after reflow");
     for (int i = 0; i < before.size(); ++i)
         require(after[i].source.ready == before[i].source.ready
@@ -166,12 +207,20 @@ int main(int argc, char **argv)
                 "Source markers depended on layout geometry");
     reflow.image = {};
     bool staleCompleted = false;
+    bool staleBoundaryCompleted = false;
+    auto staleAnchor = textAnchor;
+    ++staleAnchor.offset;
+    client->sourceBoundary(sourcePositionToken(staleAnchor, fingerprint), false, [&](auto stale) {
+        require(!stale.ready(), "Canonical source boundary escaped its displayed revision");
+        staleBoundaryCompleted = true;
+    });
     client->sourceMarkers({ "p90" }, [&](QVector<webkit::SourceMarker> stale) {
         require(stale.isEmpty(), "Source markers escaped their displayed revision");
         staleCompleted = true;
     });
     auto foreground = render(QSize(480, 640), 24);
-    require(staleCompleted, "Foreground work did not complete the superseded marker query");
+    require(staleCompleted && staleBoundaryCompleted,
+            "Foreground work did not complete the superseded source queries");
     require(foreground.image == original, "Marker query interfered with foreground reflow");
     foreground.image = {};
     client->close();

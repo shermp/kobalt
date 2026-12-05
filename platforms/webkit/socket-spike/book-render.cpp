@@ -98,7 +98,7 @@ bool BookRender::receive(const Message &message)
     if (message.type == ResourceData)
         return resourceData(message.payload);
     if (message.type == BookWordAt || message.type == BookRangeRects
-        || message.type == BookSourceMarkers)
+        || message.type == BookSourceMarkers || message.type == BookSourceAnchors)
         return query(message);
     if (message.type != spike::RenderBookPage)
         return false;
@@ -129,7 +129,7 @@ bool BookRender::receive(const Message &message)
 bool BookRender::query(const Message &message)
 {
     const bool word = message.type == BookWordAt;
-    const bool markers = message.type == BookSourceMarkers;
+    const bool markers = message.type == BookSourceMarkers || message.type == BookSourceAnchors;
     const auto type = markers ? BookSourceMarkersReply : word ? BookWordReply : BookRangeReply;
     if (queryId
         || (markers        ? message.payload.size() < 27
@@ -144,21 +144,32 @@ bool BookRender::query(const Message &message)
     }
     queryId = message.id;
     if (markers) {
+        const auto finished = [this, revision,
+                               type](const std::vector<retained::SourceMarker> &rows) {
+            BookMarkersReply result;
+            for (const auto &row : rows)
+                result.markers.push_back(
+                        { { row.anchor.path, row.anchor.offset, row.anchor.after }, row.source });
+            finishQuery(type, revision, rows.empty() ? std::string() : result.encode());
+        };
+        if (message.type == BookSourceAnchors) {
+            BookAnchors request;
+            if (!request.decode(message.payload.substr(24))) {
+                queryId = 0;
+                return false;
+            }
+            std::vector<retained::Location> anchors;
+            for (const auto &anchor : request.anchors)
+                anchors.push_back({ 1, {}, anchor.path, anchor.offset, anchor.after });
+            view->sourceAnchors(anchors, finished);
+            return true;
+        }
         BookMarkers request;
         if (!request.decode(message.payload.substr(24))) {
             queryId = 0;
             return false;
         }
-        view->sourceMarkers(
-                request.fragments,
-                [this, revision, type](const std::vector<retained::SourceMarker> &rows) {
-                    BookMarkersReply result;
-                    for (const auto &row : rows)
-                        result.markers.push_back(
-                                { { row.anchor.path, row.anchor.offset, row.anchor.after },
-                                  row.source });
-                    finishQuery(type, revision, rows.empty() ? std::string() : result.encode());
-                });
+        view->sourceMarkers(request.fragments, finished);
         return true;
     }
     if (word) {

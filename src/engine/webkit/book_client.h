@@ -141,7 +141,8 @@ public:
     // document yields between bounded marker batches and never navigates it.
     void printedPage(std::function<void(QString)>);
     // Source ranges can use body boundaries before their documents are loaded.
-    // Fragment boundaries wait for that document's native DOM or a prior result.
+    // Fragment and canonical element/text boundaries use that document's native
+    // DOM or a prior result, independently of pagination.
     void sourceBoundary(const QString &target, bool hideNonlinear,
                         std::function<void(Query<double>)>);
     void searchText(const QString &, SearchCursor, SearchScope, bool first,
@@ -177,6 +178,7 @@ private:
     };
 
     void startQuery(spike::Type, std::string, std::function<void(QueryReply)>);
+    void sourceAnchors(const QVector<Location> &, std::function<void(QVector<SourceMarker>)>);
     void finishQuery(QueryReply = {});
 
     struct PrintedDocument

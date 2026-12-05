@@ -170,6 +170,14 @@ function sourceMarkers(fragments) {
     });
 }
 
+function sourceAnchors(anchors) {
+    if (!Array.isArray(anchors) || !anchors.length || anchors.length > 16) return [];
+    return anchors.map(anchor => {
+        const extent = sourceExtent([...anchor, 0]);
+        return extent.length ? [anchor, extent] : [];
+    });
+}
+
 function sourceFractionPosition(fraction) {
     const index = sourceUnitIndex();
     if (!index || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return null;

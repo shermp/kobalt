@@ -5,6 +5,7 @@
 #include <wpe/headless/wpe-headless.h>
 
 #include <cmath>
+#include <algorithm>
 #include <memory>
 #include <string_view>
 #include <utility>
@@ -651,6 +652,56 @@ void View::sourceMarkers(const std::vector<std::string> &fragments,
     g_autoptr(GVariant) parameters = g_variant_ref_sink(g_variant_builder_end(&args));
     static const std::string script = std::string(sourceLocationScript)
             + "\nreturn sourceMarkers(Array.from({length:count}, (_,i) => names[i]));";
+    querySources(script, parameters, fragments.size(), std::move(done));
+}
+
+void View::sourceAnchors(const std::vector<Location> &anchors,
+                         std::function<void(std::vector<SourceMarker>)> done)
+{
+    if (!confirmed || completion || anchors.empty() || anchors.size() > 16)
+        return done({});
+    GVariantBuilder args, values;
+    g_variant_builder_init(&args, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_init(&values, G_VARIANT_TYPE_VARDICT);
+    for (size_t i = 0; i < anchors.size(); ++i) {
+        const auto &anchor = anchors[i];
+        if (anchor.version != 1 || anchor.path.size() > 128 || anchor.offset < -1
+            || anchor.offset > 2 * 1024 * 1024
+            || std::any_of(anchor.path.begin(), anchor.path.end(),
+                           [](auto index) { return index > 2 * 1024 * 1024; })) {
+            g_variant_builder_clear(&values);
+            g_variant_builder_clear(&args);
+            return done({});
+        }
+        GVariantBuilder value;
+        g_variant_builder_init(&value, G_VARIANT_TYPE_VARDICT);
+        // Async WebKit arguments support numbers, strings and dictionaries.
+        // Match the path representation used by restoration and range queries.
+        std::string path;
+        for (const auto index : anchor.path) {
+            if (!path.empty())
+                path += ',';
+            path += std::to_string(index);
+        }
+        g_variant_builder_add(&value, "{sv}", "path", g_variant_new_string(path.c_str()));
+        g_variant_builder_add(&value, "{sv}", "offset", g_variant_new_int32(anchor.offset));
+        g_variant_builder_add(&value, "{sv}", "after", g_variant_new_uint32(anchor.after));
+        g_variant_builder_add(&values, "{sv}", std::to_string(i).c_str(),
+                              g_variant_builder_end(&value));
+    }
+    g_variant_builder_add(&args, "{sv}", "anchors", g_variant_builder_end(&values));
+    g_variant_builder_add(&args, "{sv}", "count", g_variant_new_uint32(anchors.size()));
+    g_autoptr(GVariant) parameters = g_variant_ref_sink(g_variant_builder_end(&args));
+    static const std::string script = std::string(sourceLocationScript)
+            + "\nreturn sourceAnchors(Array.from({length:count}, (_,i) => "
+              "[anchors[i].path ? anchors[i].path.split(',').map(Number) : [], "
+              "anchors[i].offset, Boolean(anchors[i].after)]));";
+    querySources(script, parameters, anchors.size(), std::move(done));
+}
+
+void View::querySources(const std::string &script, GVariant *parameters, size_t count,
+                        std::function<void(std::vector<SourceMarker>)> done)
+{
     using Completion = std::function<void(std::vector<SourceMarker>)>;
 
     struct Pending
@@ -692,7 +743,7 @@ void View::sourceMarkers(const std::vector<std::string> &fragments,
                 }
                 pending->done(std::move(markers));
             },
-            new Pending{ std::move(done), fragments.size() });
+            new Pending{ std::move(done), count });
 }
 
 void View::wordAt(unsigned x, unsigned y, std::function<void(Word)> done)

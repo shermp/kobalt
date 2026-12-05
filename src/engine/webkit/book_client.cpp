@@ -317,11 +317,11 @@ void BookClient::sourceBoundary(const QString &target, bool filtered,
     QString fragment;
     const auto anchor = destination(target, source_.resources->fingerprint(), &fragment);
     const int index = source_.hrefIndices.value(anchor.href, -1);
-    if (!anchor.valid() || index < 0 || anchor.offset != -1 || !anchor.path.isEmpty()) {
+    if (!anchor.valid() || index < 0) {
         finished(Query<double>::unsupported(QStringLiteral("The source boundary is unavailable")));
         return;
     }
-    if (fragment.isEmpty()) {
+    if (fragment.isEmpty() && anchor.offset == -1 && anchor.path.isEmpty()) {
         finished(source_.progress.boundary(index, 0, filtered));
         return;
     }
@@ -336,7 +336,7 @@ void BookClient::sourceBoundary(const QString &target, bool filtered,
         finished(Query<double>::pending({ source_.lease->generation(), 0 }));
         return;
     }
-    sourceMarkers({ fragment }, [this, target, index, filtered, finished](auto markers) {
+    const auto resolved = [this, target, index, filtered, finished](auto markers) {
         if (markers.size() != 1 || !markers[0].source.valid()) {
             finished(Query<double>::pending({ source_.lease->generation(), 0 }));
             return;
@@ -348,7 +348,11 @@ void BookClient::sourceBoundary(const QString &target, bool filtered,
         while (sourceBoundaryOrder_.size() > 64)
             sourceBoundaries_.remove(sourceBoundaryOrder_.takeFirst());
         finished(source_.progress.boundary(index, source.fraction(), filtered));
-    });
+    };
+    if (fragment.isEmpty())
+        sourceAnchors({ anchor }, resolved);
+    else
+        sourceMarkers({ fragment }, resolved);
 }
 
 void BookClient::printedPage(std::function<void(QString)> finished)
@@ -438,6 +442,36 @@ void BookClient::sourceMarkers(const QStringList &fragments,
                });
 }
 
+void BookClient::sourceAnchors(const QVector<Location> &anchors,
+                               std::function<void(QVector<SourceMarker>)> finished)
+{
+    if (anchors.isEmpty() || anchors.size() > int(spike::maxSourceMarkers)) {
+        finished({});
+        return;
+    }
+    spike::BookAnchors request;
+    for (const auto &anchor : anchors) {
+        if (anchor.href != displayed_.anchor.href || anchor.offset < -1
+            || anchor.offset > 2 * 1024 * 1024 || anchor.path.size() > int(spike::maxBookPath)
+            || std::any_of(anchor.path.begin(), anchor.path.end(),
+                           [](int value) { return value < 0 || value > 2 * 1024 * 1024; })) {
+            finished({});
+            return;
+        }
+        spike::BookAnchor value;
+        value.offset = anchor.offset;
+        value.after = anchor.after;
+        for (const auto index : anchor.path)
+            value.path.push_back(unsigned(index));
+        request.anchors.push_back(std::move(value));
+    }
+    startQuery(spike::BookSourceAnchors, request.encode(),
+               [finished, count = anchors.size()](QueryReply reply) {
+                   finished(reply.markers.size() == count ? std::move(reply.markers)
+                                                          : QVector<SourceMarker>{});
+               });
+}
+
 void BookClient::startQuery(spike::Type type, std::string payload,
                             std::function<void(QueryReply)> finished)
 {
@@ -458,9 +492,10 @@ void BookClient::startQuery(spike::Type type, std::string payload,
     }
     query_ = std::move(finished);
     queryId_ = next_ + 1;
-    queryReply_ = type == spike::BookSourceMarkers ? spike::BookSourceMarkersReply
-            : type == spike::BookWordAt            ? spike::BookWordReply
-                                                   : spike::BookRangeReply;
+    queryReply_ = type == spike::BookSourceMarkers || type == spike::BookSourceAnchors
+            ? spike::BookSourceMarkersReply
+            : type == spike::BookWordAt ? spike::BookWordReply
+                                        : spike::BookRangeReply;
     queryRevision_ = displayed_.revision;
     queryViewport_ = displayed_.viewport;
     querySize_ = queryViewport_.content.size();

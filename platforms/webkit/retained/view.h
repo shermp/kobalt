@@ -97,6 +97,8 @@ public:
     void rangeRects(const Location &start, const Location &end, std::function<void(RangeGeometry)>);
     void sourceMarkers(const std::vector<std::string> &fragments,
                        std::function<void(std::vector<SourceMarker>)>);
+    void sourceAnchors(const std::vector<Location> &,
+                       std::function<void(std::vector<SourceMarker>)>);
 
     std::optional<PageInfo> pageInfo() const { return confirmed; }
 
@@ -107,6 +109,9 @@ public:
     bool sawExternalResource() const { return externalResource; }
 
 private:
+    void querySources(const std::string &script, GVariant *, size_t count,
+                      std::function<void(std::vector<SourceMarker>)>);
+
     unsigned spreadColumns() const { return candidate.appearance.columns; }
 
     unsigned spreadGap() const { return candidate.appearance.gap; }

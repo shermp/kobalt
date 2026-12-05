@@ -1222,6 +1222,30 @@ uninstrumented. Review round 12 preserves the original baseline and prior
 contexts; no user review verdict is inferred. Physical Forma acceptance remains
 separate and pending.
 
+### F5 — canonical source boundaries
+
+The native boundary query also accepts canonical element paths and counted text
+offsets. It resolves them through the same source-unit index as fragment IDs,
+without geometry queries, navigation or another WebView. Nested inline content
+and source offsets retain their positions after reflow. Missing elements and
+out-of-range text offsets do not invent a boundary. Foreign unloaded documents
+still defer to a later visit or a source-lifetime cached result.
+
+The bounded request shares the marker reply parser and asynchronous completion
+path. A foreground render supersedes pending results before they can enter the
+boundary cache. Host and renderer use wire version 14 together; the prepared
+WebKit libraries, parsed-content policy, layout policy and saved-data formats
+are unchanged. This extends the navigation foundation; historical publisher
+labels and source-based chapter selection remain separate consumers.
+
+Protocol bounds and truncation checks, native/control/FW4 ARM source contracts,
+the full native session contract, Qt 5 syntax, source guards and quick native
+checks pass. Instrumented protocol and focused session checks pass under
+ASan/UBSan. Existing shared-window publisher navigation and range persistence
+also pass with the paired native frontend. This backend-only increment reuses
+the prior UI sanitizer result; a redundant UI rebuild was stopped after the
+focused targets completed. No new UI captures or review verdicts are needed.
+
 ## Limits and next milestone
 
 These results integrate the supported appearance and reader controls. The remaining

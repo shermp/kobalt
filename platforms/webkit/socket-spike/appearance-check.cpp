@@ -81,6 +81,24 @@ int main()
         || requestCopy.decode(spike::BookMarkers{ std::vector<std::string>(17) }.encode()))
         return 1;
     spike::BookMarkersReply reply, replyCopy;
+    spike::BookAnchors anchors{ { { {}, -1, true }, { { 1, 2 }, 7, false } } }, anchorsCopy;
+    const auto anchorBytes = anchors.encode();
+    if (!anchorsCopy.decode(anchorBytes) || anchorsCopy.anchors.size() != 2
+        || anchorsCopy.anchors[1].path != anchors.anchors[1].path
+        || anchorsCopy.anchors[1].offset != 7 || anchorsCopy.anchors[1].after)
+        return 1;
+    for (size_t i = 0; i < anchorBytes.size(); ++i)
+        if (anchorsCopy.decode(anchorBytes.substr(0, i)))
+            return 1;
+    if (anchorsCopy.decode(anchorBytes + "x") || anchorsCopy.decode(spike::BookAnchors{}.encode())
+        || anchorsCopy.decode(spike::BookAnchors{ std::vector<spike::BookAnchor>(17) }.encode())
+        || anchorsCopy.decode(spike::BookAnchors{ { { {}, -2, true } } }.encode())
+        || anchorsCopy.decode(
+                spike::BookAnchors{ { { { 2 * 1024 * 1024 + 1 }, -1, true } } }.encode()))
+        return 1;
+    anchors.anchors.assign(16, { std::vector<uint32_t>(128, 1), 2 * 1024 * 1024, true });
+    if (anchors.encode().size() > spike::maxPayload || !anchorsCopy.decode(anchors.encode()))
+        return 1;
     reply.markers = { { { { 1, 2 }, -1, true }, { true, 25, 100 } }, {} };
     const auto replyBytes = reply.encode();
     if (!replyCopy.decode(replyBytes) || replyCopy.markers.size() != 2

@@ -47,7 +47,7 @@ section has no page index in that filtered total. Inline asides remain visible.
 Confirmed font family, size and line spacing save per book without a page turn. Text size
 uses the shared density-aware 6–48 pt range, and line spacing uses 100–300%.
 Both reflow around the current source location.
-The host and renderer require wire version 11 together; older renderer installations
+The host and renderer require wire version 14 together; older renderer installations
 are rejected cleanly.
 
 Native normalization exposes publisher margins, bounded chapter-start spacing,
