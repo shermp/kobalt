@@ -1169,8 +1169,8 @@ its replacement; callbacks check the source lease, revision, request and current
 preference. Pending foreground turns take priority. Current labels do not wait
 for whole-book pagination and do not promote estimated counts. Unresolved labels
 use the shared screen-number fallback. Historical source positions use the
-consumer described below. Continuing a label from an earlier spine document
-remains outstanding.
+consumers described below, including continuation from resolved earlier spine
+documents.
 
 Current-label and setting interactions pass across the declared screen/theme
 variants, with control and packaged ARM checks on phone and six-inch layouts.
@@ -1262,8 +1262,8 @@ yields between entries, including cache hits. Lease and frame checks prevent a
 superseded batch from updating the reader. Raw source extents share the existing
 bounded boundary cache; labels reuse the existing document-marker cache.
 Resolving history does not render or navigate, and requires no new wire, SDK,
-saved-data or cache-policy version. Earlier-spine label continuation remains
-outstanding.
+saved-data or cache-policy version. Cross-spine continuation follows the proof
+requirements described below.
 
 Requested-position and cached-foreign-position checks pass with native, control,
 FW4 ARM and instrumented native renderers. The full standalone session contract
@@ -1272,6 +1272,29 @@ guards and the existing shared-window numbering and range-persistence checks
 pass. The UI geometry and review round 12 remain unchanged; the prior UI
 sanitizer result applies to those unchanged controls. Evidence is in
 `build/pag4/f5/historical-labels/`.
+
+### F5 — publisher labels across spine documents
+
+A resolved print label continues into later spine documents without markers,
+and before the first marker in a later document. Continuation uses the nearest
+earlier metadata-bearing document only after its native markers have resolved.
+An unloaded or incomplete intervening page list blocks an older cached label.
+A document whose markers are all confirmed missing can be skipped. Missing
+cache evidence keeps the existing fallback; the query never opens another view.
+
+The opening worker prepares ordered marker-document indices alongside the URI
+indices. A page turn uses a binary lookup and the existing bounded marker cache,
+without rescanning the spine. The existing completed-marker scan retains each
+document's final resolved label. Current and historical label lookups share
+these rules. The renderer bundle, saved formats and cache policy are unchanged.
+
+Native, control, FW4 ARM and sanitizer checks pass for continuation and its
+deferred cases, including the production session's accepted label. The full
+session contract passes normally and under ASan/UBSan. Qt 5 syntax, source
+guards, formatting and quick native checks pass. Existing shared control and
+UI sanitizer results remain applicable; this increment changes source-label
+data, with no control or layout edits. Evidence is in
+`build/pag4/f5/continuing-labels/`.
 
 ## Limits and next milestone
 

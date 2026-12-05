@@ -403,8 +403,12 @@ void BookClient::printedPage(const QString &position, std::function<void(QString
 void BookClient::printedPageAt(const QString &href, retained::SourceExtent source,
                                std::function<void(QString)> finished)
 {
-    if (!source.valid() || !source_.printedPages.contains(href)) {
+    if (!source.valid()) {
         finished({});
+        return;
+    }
+    if (!source_.printedPages.contains(href)) {
+        finished(previousPrintedPage(href));
         return;
     }
     auto document = printedDocuments_.value(href);
@@ -416,6 +420,7 @@ void BookClient::printedPageAt(const QString &href, retained::SourceExtent sourc
     }
     if (!document) {
         document = std::make_shared<PrintedDocument>();
+        document->href = href;
         document->targets = source_.printedPages.value(href);
         if (document->targets.size() > 10000) {
             finished({});
@@ -431,6 +436,21 @@ void BookClient::printedPageAt(const QString &href, retained::SourceExtent sourc
     resolvePrintedPage(std::move(document), displayed_.revision, source, std::move(finished));
 }
 
+QString BookClient::previousPrintedPage(const QString &href) const
+{
+    const auto &items = source_.printedSpineItems;
+    auto at = std::lower_bound(items.cbegin(), items.cend(), source_.hrefIndices.value(href, -1));
+    while (at != items.cbegin()) {
+        const auto document = printedDocuments_.value(source_.spine[*--at]);
+        // An unknown intervening page list can change the label. Do not skip it.
+        if (!document || document->next < document->targets.size())
+            return {};
+        if (!document->lastLabel.isEmpty())
+            return document->lastLabel;
+    }
+    return {};
+}
+
 void BookClient::resolvePrintedPage(std::shared_ptr<PrintedDocument> document,
                                     spike::Revision revision, retained::SourceExtent current,
                                     std::function<void(QString)> finished)
@@ -441,16 +461,22 @@ void BookClient::resolvePrintedPage(std::shared_ptr<PrintedDocument> document,
     }
     if (document->next >= document->targets.size()) {
         QString label;
-        uint32_t before = 0;
+        QString lastLabel;
+        uint32_t before = 0, last = 0;
         for (int i = 0; i < document->targets.size(); ++i) {
             const auto extent = document->extents[i];
+            if (extent.valid() && (lastLabel.isEmpty() || extent.before >= last)) {
+                last = extent.before;
+                lastLabel = document->targets[i].label;
+            }
             if (extent.valid() && extent.total == current.total && extent.before <= current.before
                 && (label.isEmpty() || extent.before >= before)) {
                 before = extent.before;
                 label = document->targets[i].label;
             }
         }
-        finished(label);
+        document->lastLabel = lastLabel;
+        finished(label.isEmpty() ? previousPrintedPage(document->href) : label);
         return;
     }
     const int first = document->next;

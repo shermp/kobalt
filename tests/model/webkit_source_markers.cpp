@@ -37,7 +37,11 @@ int main(int argc, char **argv)
     files["one.xhtml"] = body;
     files["book.opf"].replace("</manifest>",
                               "<item id='nav' href='nav.xhtml' media-type='application/xhtml+xml' "
-                              "properties='nav'/></manifest>");
+                              "properties='nav'/><item id='third' href='three.xhtml' "
+                              "media-type='application/xhtml+xml'/></manifest>");
+    files["book.opf"].replace("</spine>", "<itemref idref='third'/></spine>");
+    files["three.xhtml"] =
+            "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Third section.</p></body></html>";
     files["nav.xhtml"] =
             "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'>"
             "<body><nav epub:type='toc'><ol><li><a href='one.xhtml#p0'>Part one</a>"
@@ -81,6 +85,11 @@ int main(int argc, char **argv)
                 pages.append(webkit::Source::PrintedPage{ "p90", "12" });
                 pages.append(webkit::Source::PrintedPage{ "p0", "iv" });
                 pages.append(webkit::Source::PrintedPage{ "tail", "13" });
+                source.printedPages[source.spine[1]].append(
+                        webkit::Source::PrintedPage{ "missing-print-marker", "unproven" });
+                source.indexSpine();
+                require(source.printedSpineItems == QVector<int>({ 0, 1 }),
+                        "Publication marker documents were not indexed in spine order");
                 qt::invoke(&app, [&] { admitted.quit(); }, Qt::QueuedConnection);
             },
             Qt::QueuedConnection);
@@ -246,10 +255,21 @@ int main(int argc, char **argv)
     Location other;
     other.href = client->resources()->spine().last();
     auto otherPage = render(QSize(480, 640), 24, other);
+    require(printedPage().isEmpty(),
+            "A continuing print label skipped an unloaded intervening page list");
+    otherPage.image = {};
+    other.href = client->resources()->spine()[1];
+    otherPage = render(QSize(480, 640), 24, other);
+    require(printedPage() == "13", "Print label did not continue into the next spine document");
     auto uncached = textAnchor;
     uncached.offset += 2;
     require(historicalLabel(textAnchor) == "12" && historicalLabel(uncached).isEmpty(),
             "Foreign print labels lost a cached source or borrowed the displayed DOM");
+    otherPage.image = {};
+    other.href = client->resources()->spine().last();
+    otherPage = render(QSize(480, 640), 24, other);
+    require(printedPage() == "13",
+            "A resolved missing marker prevented continuation through the spine");
     otherPage.image = {};
     client->close();
     QEventLoop drained;
@@ -363,6 +383,15 @@ int main(int argc, char **argv)
     const auto savedMarks = session->mainTextMarks();
     require(!savedMarks.value("end").toObject().contains("anchor"),
             "Native chapter choice stored a foreign Blaze anchor");
+    session->updated = [&] {
+        if (!session->busy() && session->sourceLocation().href == "two.xhtml"
+            && session->currentPrintedPage() == "12")
+            reading.quit();
+    };
+    require(session->goToChapter(3), "Cannot visit the next native spine document");
+    reading.exec();
+    require(session->currentPrintedPosition() == "12",
+            "Session did not carry a resolved publisher label across its spine boundary");
     session.reset();
     ReaderSession::drain([&] { drained.quit(); });
     drained.exec();

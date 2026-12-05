@@ -484,7 +484,6 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
                 }
                 source.uris.append(uri);
             }
-            source.indexSpine();
             source.resources = std::move(scope);
             output.frame.state["wpe_embedded_fonts"] = source.resources->hasEmbeddedFonts();
             output.frame.state["main_text_marks"] = job.saved.value("main_text_marks").toObject();
@@ -555,6 +554,7 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
                 source.printedPages[href].append(
                         { target.fragment(QUrl::FullyDecoded), page.title });
             }
+            source.indexSpine();
             if (output.frame.chapters.isEmpty()) {
                 for (int i = 0; i < source.uris.size(); ++i)
                     output.frame.chapters.append({ QFileInfo(source.spine[i]).completeBaseName(),

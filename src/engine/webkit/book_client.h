@@ -45,16 +45,21 @@ struct Source
     QHash<QString, QVector<PrintedPage>> printedPages;
     QHash<QByteArray, int> uriIndices;
     QHash<QString, int> hrefIndices;
+    QVector<int> printedSpineItems;
 
-    // Prepare on the admission worker. Duplicate spine occurrences retain the
-    // first URL destination, as ordinary URI navigation has always done.
+    // Prepare after navigation metadata on the admission worker. Duplicate spine
+    // occurrences retain the first URL destination, as URI navigation always did.
     void indexSpine()
     {
         uriIndices.clear();
         hrefIndices.clear();
+        printedSpineItems.clear();
         for (int i = 0; i < spine.size(); ++i) {
-            if (!hrefIndices.contains(spine[i]))
+            if (!hrefIndices.contains(spine[i])) {
                 hrefIndices.insert(spine[i], i);
+                if (!printedPages.value(spine[i]).isEmpty())
+                    printedSpineItems.append(i);
+            }
             if (i < uris.size() && !uriIndices.contains(uris[i]))
                 uriIndices.insert(uris[i], i);
         }
@@ -183,10 +188,12 @@ private:
     void sourceExtent(const QString &, std::function<void(retained::SourceExtent)>);
     void rememberSourceExtent(const QString &, retained::SourceExtent);
     void printedPageAt(const QString &href, retained::SourceExtent, std::function<void(QString)>);
+    QString previousPrintedPage(const QString &href) const;
     void finishQuery(QueryReply = {});
 
     struct PrintedDocument
     {
+        QString href, lastLabel;
         QVector<Source::PrintedPage> targets;
         QVector<retained::SourceExtent> extents;
         int next = 0;
