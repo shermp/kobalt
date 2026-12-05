@@ -325,29 +325,47 @@ void BookClient::sourceBoundary(const QString &target, bool filtered,
         finished(source_.progress.boundary(index, 0, filtered));
         return;
     }
+    sourceExtent(target, [this, index, filtered, finished](auto source) {
+        finished(source.valid() ? source_.progress.boundary(index, source.fraction(), filtered)
+                                : Query<double>::pending({ source_.lease->generation(), 0 }));
+    });
+}
+
+void BookClient::sourceExtent(const QString &target,
+                              std::function<void(retained::SourceExtent)> finished)
+{
+    QString fragment;
+    const auto anchor = destination(target, source_.resources->fingerprint(), &fragment);
+    if (!anchor.valid() || complete_ || closing_ || failed_) {
+        finished({});
+        return;
+    }
     const auto cached = sourceBoundaries_.constFind(target);
     if (cached != sourceBoundaries_.cend()) {
         sourceBoundaryOrder_.removeAll(target);
         sourceBoundaryOrder_.append(target);
-        finished(source_.progress.boundary(index, cached->fraction(), filtered));
+        finished(*cached);
         return;
     }
-    if (anchor.href != displayed_.anchor.href || complete_) {
-        finished(Query<double>::pending({ source_.lease->generation(), 0 }));
+    if (anchor.href != displayed_.anchor.href) {
+        finished({});
         return;
     }
-    const auto resolved = [this, target, index, filtered, finished](auto markers) {
+    if (fragment.isEmpty() && anchor.offset == -1 && anchor.path.isEmpty()
+        && displayed_.source.valid()) {
+        const retained::SourceExtent source{ true, 0, displayed_.source.total };
+        rememberSourceExtent(target, source);
+        finished(source);
+        return;
+    }
+    const auto resolved = [this, target, finished](auto markers) {
         if (markers.size() != 1 || !markers[0].source.valid()) {
-            finished(Query<double>::pending({ source_.lease->generation(), 0 }));
+            finished({});
             return;
         }
         const auto source = markers[0].source;
-        sourceBoundaries_.insert(target, source);
-        sourceBoundaryOrder_.removeAll(target);
-        sourceBoundaryOrder_.append(target);
-        while (sourceBoundaryOrder_.size() > 64)
-            sourceBoundaries_.remove(sourceBoundaryOrder_.takeFirst());
-        finished(source_.progress.boundary(index, source.fraction(), filtered));
+        rememberSourceExtent(target, source);
+        finished(source);
     };
     if (fragment.isEmpty())
         sourceAnchors({ anchor }, resolved);
@@ -355,14 +373,47 @@ void BookClient::sourceBoundary(const QString &target, bool filtered,
         sourceMarkers({ fragment }, resolved);
 }
 
+void BookClient::rememberSourceExtent(const QString &target, retained::SourceExtent source)
+{
+    sourceBoundaries_.insert(target, source);
+    sourceBoundaryOrder_.removeAll(target);
+    sourceBoundaryOrder_.append(target);
+    while (sourceBoundaryOrder_.size() > 64)
+        sourceBoundaries_.remove(sourceBoundaryOrder_.takeFirst());
+}
+
 void BookClient::printedPage(std::function<void(QString)> finished)
 {
-    const auto href = displayed_.anchor.href;
-    if (!displayed_.source.valid() || !source_.printedPages.contains(href)) {
+    printedPageAt(displayed_.anchor.href, displayed_.source, std::move(finished));
+}
+
+void BookClient::printedPage(const QString &position, std::function<void(QString)> finished)
+{
+    const auto anchor = destination(position, source_.resources->fingerprint());
+    const auto revision = displayed_.revision;
+    sourceExtent(position, [this, href = anchor.href, revision, finished](auto source) {
+        if (complete_ || closing_ || failed_ || !(revision == displayed_.revision)) {
+            finished({});
+            return;
+        }
+        printedPageAt(href, source, finished);
+    });
+}
+
+void BookClient::printedPageAt(const QString &href, retained::SourceExtent source,
+                               std::function<void(QString)> finished)
+{
+    if (!source.valid() || !source_.printedPages.contains(href)) {
         finished({});
         return;
     }
     auto document = printedDocuments_.value(href);
+    // An incomplete foreign cache cannot be resolved through the displayed DOM.
+    if (href != displayed_.anchor.href
+        && (!document || document->next < document->targets.size())) {
+        finished({});
+        return;
+    }
     if (!document) {
         document = std::make_shared<PrintedDocument>();
         document->targets = source_.printedPages.value(href);
@@ -377,18 +428,18 @@ void BookClient::printedPage(std::function<void(QString)> finished)
     printedDocumentOrder_.append(href);
     while (printedDocumentOrder_.size() > 8)
         printedDocuments_.remove(printedDocumentOrder_.takeFirst());
-    resolvePrintedPage(std::move(document), displayed_.revision, std::move(finished));
+    resolvePrintedPage(std::move(document), displayed_.revision, source, std::move(finished));
 }
 
 void BookClient::resolvePrintedPage(std::shared_ptr<PrintedDocument> document,
-                                    spike::Revision revision, std::function<void(QString)> finished)
+                                    spike::Revision revision, retained::SourceExtent current,
+                                    std::function<void(QString)> finished)
 {
     if (complete_ || closing_ || failed_ || !(revision == displayed_.revision)) {
         finished({});
         return;
     }
     if (document->next >= document->targets.size()) {
-        const auto current = displayed_.source;
         QString label;
         uint32_t before = 0;
         for (int i = 0; i < document->targets.size(); ++i) {
@@ -407,16 +458,17 @@ void BookClient::resolvePrintedPage(std::shared_ptr<PrintedDocument> document,
     QStringList fragments;
     for (int i = 0; i < count; ++i)
         fragments.append(document->targets[first + i].fragment);
-    sourceMarkers(fragments, [this, document, revision, finished, first, count](auto markers) {
-        if (markers.size() != count || complete_ || !(revision == displayed_.revision)) {
-            finished({});
-            return;
-        }
-        for (int i = 0; i < count; ++i)
-            document->extents[first + i] = markers[i].source;
-        document->next = qMax(document->next, first + count);
-        resolvePrintedPage(document, revision, finished);
-    });
+    sourceMarkers(
+            fragments, [this, document, revision, current, finished, first, count](auto markers) {
+                if (markers.size() != count || complete_ || !(revision == displayed_.revision)) {
+                    finished({});
+                    return;
+                }
+                for (int i = 0; i < count; ++i)
+                    document->extents[first + i] = markers[i].source;
+                document->next = qMax(document->next, first + count);
+                resolvePrintedPage(document, revision, current, finished);
+            });
 }
 
 void BookClient::sourceMarkers(const QStringList &fragments,

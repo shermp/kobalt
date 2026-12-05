@@ -1168,8 +1168,9 @@ current label when available. A new frame clears the old label before resolving
 its replacement; callbacks check the source lease, revision, request and current
 preference. Pending foreground turns take priority. Current labels do not wait
 for whole-book pagination and do not promote estimated counts. Unresolved labels
-use the shared screen-number fallback. Continuing a label from an earlier spine
-document and resolving arbitrary historical positions remain outstanding.
+use the shared screen-number fallback. Historical source positions use the
+consumer described below. Continuing a label from an earlier spine document
+remains outstanding.
 
 Current-label and setting interactions pass across the declared screen/theme
 variants, with control and packaged ARM checks on phone and six-inch layouts.
@@ -1235,8 +1236,8 @@ The bounded request shares the marker reply parser and asynchronous completion
 path. A foreground render supersedes pending results before they can enter the
 boundary cache. Host and renderer use wire version 14 together; the prepared
 WebKit libraries, parsed-content policy, layout policy and saved-data formats
-are unchanged. This extends the navigation foundation; historical publisher
-labels and source-based chapter selection remain separate consumers.
+are unchanged. Historical publisher labels use the consumer described below;
+source-based chapter selection remains a separate consumer.
 
 Protocol bounds and truncation checks, native/control/FW4 ARM source contracts,
 the full native session contract, Qt 5 syntax, source guards and quick native
@@ -1245,6 +1246,32 @@ ASan/UBSan. Existing shared-window publisher navigation and range persistence
 also pass with the paired native frontend. This backend-only increment reuses
 the prior UI sanitizer result; a redundant UI rebuild was stopped after the
 focused targets completed. No new UI captures or review verdicts are needed.
+
+### F5 — historical publisher labels
+
+Turning publisher numbering on can now resolve existing return-history and
+search-origin labels from their canonical source positions. The requested
+position determines the label, independently of the displayed page and viewport
+counts. Current-document positions resolve through the native source index;
+previously resolved positions can use the source-lifetime boundary and marker
+caches after another spine document opens. An incomplete foreign document stays
+unresolved, preserving the existing fallback rather than querying the wrong DOM.
+
+The batch removes duplicate positions, processes one source query at a time and
+yields between entries, including cache hits. Lease and frame checks prevent a
+superseded batch from updating the reader. Raw source extents share the existing
+bounded boundary cache; labels reuse the existing document-marker cache.
+Resolving history does not render or navigate, and requires no new wire, SDK,
+saved-data or cache-policy version. Earlier-spine label continuation remains
+outstanding.
+
+Requested-position and cached-foreign-position checks pass with native, control,
+FW4 ARM and instrumented native renderers. The full standalone session contract
+passes normally and under ASan/UBSan. Quick native checks, Qt 5 syntax, source
+guards and the existing shared-window numbering and range-persistence checks
+pass. The UI geometry and review round 12 remain unchanged; the prior UI
+sanitizer result applies to those unchanged controls. Evidence is in
+`build/pag4/f5/historical-labels/`.
 
 ## Limits and next milestone
 

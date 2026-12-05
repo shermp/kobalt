@@ -2822,17 +2822,28 @@ static int webKitReader(int argc, char **argv)
         require(!reader->busy() && reader->layoutRevision() == layout
                         && reader->displayBookPosition({}).contains('~'),
                 "Publisher numbering changed the layout or hid estimated source progress");
-        bool labelsUnavailable = false, boundariesReturned = false;
-        reader->printedPageLabels(
-                { reader->state().value("position").toString() },
-                [&](const auto &labels) { labelsUnavailable = labels.isEmpty(); });
+        bool labelsReturned = false, boundariesReturned = false;
+        const auto settled = [&] {
+            if (labelsReturned && boundariesReturned)
+                finished.quit();
+        };
+        const auto historyPosition = reader->state().value("position").toString();
+        reader->printedPageLabels({ historyPosition, "invalid-position" }, [&](const auto &labels) {
+            require(!labels.contains("invalid-position")
+                            && (labels.isEmpty()
+                                || (labels.size() == 1
+                                    && !labels.value(historyPosition).isEmpty())),
+                    "Native historical labels included an unresolved source");
+            labelsReturned = true;
+            settled();
+        });
         reader->chapterBoundaryActions(0, [&](const auto &) {
             boundariesReturned = true;
-            finished.quit();
+            settled();
         });
-        if (!boundariesReturned)
+        if (!boundariesReturned || !labelsReturned)
             finished.exec();
-        require(labelsUnavailable && boundariesReturned,
+        require(labelsReturned && boundariesReturned,
                 "WPE historical labels or main-text action completion violated their contract");
         {
             ReaderSession appearancePreview(test::readerFonts(), test::readerPlaceholder());

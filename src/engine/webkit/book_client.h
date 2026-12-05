@@ -140,6 +140,7 @@ public:
     // The current label is independent of viewport counts. Resolving a new
     // document yields between bounded marker batches and never navigates it.
     void printedPage(std::function<void(QString)>);
+    void printedPage(const QString &sourcePosition, std::function<void(QString)>);
     // Source ranges can use body boundaries before their documents are loaded.
     // Fragment and canonical element/text boundaries use that document's native
     // DOM or a prior result, independently of pagination.
@@ -179,6 +180,9 @@ private:
 
     void startQuery(spike::Type, std::string, std::function<void(QueryReply)>);
     void sourceAnchors(const QVector<Location> &, std::function<void(QVector<SourceMarker>)>);
+    void sourceExtent(const QString &, std::function<void(retained::SourceExtent)>);
+    void rememberSourceExtent(const QString &, retained::SourceExtent);
+    void printedPageAt(const QString &href, retained::SourceExtent, std::function<void(QString)>);
     void finishQuery(QueryReply = {});
 
     struct PrintedDocument
@@ -189,7 +193,7 @@ private:
     };
 
     void resolvePrintedPage(std::shared_ptr<PrintedDocument>, spike::Revision,
-                            std::function<void(QString)>);
+                            retained::SourceExtent, std::function<void(QString)>);
     QHash<QString, std::shared_ptr<PrintedDocument>> printedDocuments_;
     QStringList printedDocumentOrder_;
     QHash<QString, retained::SourceExtent> sourceBoundaries_;

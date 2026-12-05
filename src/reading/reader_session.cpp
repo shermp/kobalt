@@ -2212,6 +2212,38 @@ void ReaderSession::printedPageLabels(QStringList positions,
                                       std::function<void(QHash<QString, QString>)> finished)
 {
     if (usesWebKit()) {
+#ifdef KOBALT_WITH_WEBKIT
+        if (webKitClient_ && currentSourceFrame(revision) && !busy()) {
+            positions.removeDuplicates();
+            const auto job = revision;
+            const auto lease = lease_;
+            QPointer<ReaderSession> guard(this);
+            const auto next = [guard, job, lease, positions,
+                               finished](auto self, int index,
+                                         QHash<QString, QString> labels) -> void {
+                if (!guard || guard->lease_ != lease || !guard->currentSourceFrame(job))
+                    return;
+                if (index == positions.size()) {
+                    finished(labels);
+                    return;
+                }
+                const auto position = positions[index];
+                guard->webKitClient_->printedPage(
+                        position, [guard, self, index, position, labels](QString label) mutable {
+                            if (!guard)
+                                return;
+                            if (!label.isEmpty())
+                                labels.insert(position, label);
+                            // Cached results can complete synchronously. Yield between
+                            // entries so a long return history cannot monopolize input.
+                            qt::later(0, guard,
+                                      [self, index, labels] { self(self, index + 1, labels); });
+                        });
+            };
+            next(next, 0, {});
+            return;
+        }
+#endif
         finished({});
         return;
     }

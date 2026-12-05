@@ -88,17 +88,20 @@ int main(int argc, char **argv)
     auto *client = new webkit::BookClient(QString::fromLocal8Bit(argv[1]), std::move(source),
                                           QSize(640, 800));
     quint64 layout = 0;
-    const auto render = [&](QSize size, unsigned pixels) {
+    const auto render = [&](QSize size, unsigned pixels, const Location &target = Location{}) {
         QEventLoop loop;
         webkit::Page page;
         bool complete = false;
         retained::Appearance appearance;
         appearance.fontPixels = pixels;
-        client->render(size, appearance, 0, ++layout, [&](webkit::Page value) {
-            page = std::move(value);
-            complete = true;
-            loop.quit();
-        });
+        client->render(
+                size, appearance, 0, ++layout,
+                [&](webkit::Page value) {
+                    page = std::move(value);
+                    complete = true;
+                    loop.quit();
+                },
+                target);
         if (!complete)
             loop.exec();
         require(!page.image.isNull(), qPrintable(page.error));
@@ -144,6 +147,19 @@ int main(int argc, char **argv)
             loop.exec();
         return result;
     };
+    const auto historicalLabel = [&](const Location &location) {
+        QEventLoop loop;
+        QString result;
+        bool complete = false;
+        client->printedPage(sourcePositionToken(location, fingerprint), [&](QString value) {
+            result = std::move(value);
+            complete = true;
+            loop.quit();
+        });
+        if (!complete)
+            loop.exec();
+        return result;
+    };
     auto first = render(QSize(480, 640), 24);
     const auto original = first.image.copy();
     require(printedPage() == "iv", "Current publisher label did not resolve across marker batches");
@@ -177,6 +193,9 @@ int main(int argc, char **argv)
     const auto textBoundary = boundary(textAnchor);
     require(textBoundary.ready() && textBoundary.value() > elementBoundary.value(),
             "Canonical text offset did not advance its native source boundary");
+    require(historicalLabel(textAnchor) == "12" && historicalLabel(before[3].anchor) == "13"
+                    && historicalLabel(before[1].anchor) == "iv" && printedPage() == "iv",
+            "Historical print labels used the displayed passage instead of the requested source");
     auto badAnchor = before[2].anchor;
     badAnchor.path.append(2000000);
     require(!boundary(badAnchor).ready(), "An absent native element invented a source boundary");
@@ -198,6 +217,7 @@ int main(int argc, char **argv)
     textAnchor.after = false; // A fresh query after reflow, rather than a cached result.
     require(boundary(textAnchor).ready() && boundary(textAnchor).value() == textBoundary.value(),
             "Canonical source boundary changed after reflow");
+    require(historicalLabel(textAnchor) == "12", "Historical print label changed after reflow");
     require(after.size() == before.size(), "Source markers lost after reflow");
     for (int i = 0; i < before.size(); ++i)
         require(after[i].source.ready == before[i].source.ready
@@ -223,6 +243,14 @@ int main(int argc, char **argv)
             "Foreground work did not complete the superseded source queries");
     require(foreground.image == original, "Marker query interfered with foreground reflow");
     foreground.image = {};
+    Location other;
+    other.href = client->resources()->spine().last();
+    auto otherPage = render(QSize(480, 640), 24, other);
+    auto uncached = textAnchor;
+    uncached.offset += 2;
+    require(historicalLabel(textAnchor) == "12" && historicalLabel(uncached).isEmpty(),
+            "Foreign print labels lost a cached source or borrowed the displayed DOM");
+    otherPage.image = {};
     client->close();
     QEventLoop drained;
     webkit::BookClient::drain([&] { drained.quit(); });
@@ -250,6 +278,24 @@ int main(int argc, char **argv)
     const auto firstSessionImage = session->image().copy();
     const auto firstSessionLayout = session->layoutRevision();
     require(session->currentPrintedPosition() == "iv", "Current passage lost its publisher label");
+    const auto historicalPositions =
+            QStringList{ sourcePositionToken(before[1].anchor, fingerprint),
+                         sourcePositionToken(textAnchor, fingerprint),
+                         sourcePositionToken(textAnchor, fingerprint),
+                         sourcePositionToken(before[3].anchor, fingerprint), "invalid-position" };
+    QHash<QString, QString> historyLabels;
+    QEventLoop history;
+    session->printedPageLabels(historicalPositions, [&](auto labels) {
+        historyLabels = std::move(labels);
+        history.quit();
+    });
+    history.exec();
+    require(historyLabels.size() == 3 && historyLabels.value(historicalPositions[0]) == "iv"
+                    && historyLabels.value(historicalPositions[1]) == "12"
+                    && historyLabels.value(historicalPositions[3]) == "12"
+                    && session->image() == firstSessionImage
+                    && session->layoutRevision() == firstSessionLayout,
+            "Session return-history labels lost source positions or changed the reading page");
     session->setPublisherPageNumbers(false);
     require(session->currentPrintedPage().isEmpty() && session->currentPrintedPosition().isEmpty()
                     && session->image() == firstSessionImage
