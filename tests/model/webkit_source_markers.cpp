@@ -5,12 +5,14 @@
 #include "publication/source_lease.h"
 #include "support/qt_compat.h"
 #include "reading/reader_session.h"
+#include "reading/rendering_mode.h"
 #include "book_fixtures.h"
 #include "reader_inputs.h"
 
 #include <QGuiApplication>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <cmath>
 
 using namespace kobalt;
 
@@ -23,6 +25,7 @@ int main(int argc, char **argv)
     QTimer::singleShot(90000, &app, [] { require(false, "Source-marker check timed out"); });
     QTemporaryDir fixture;
     auto files = test::lookupBook();
+    files["book.opf"].replace("version='2.0'", "version='3.0'");
     QByteArray body = "<html xmlns='http://www.w3.org/1999/xhtml'><head>"
                       "<title id='outside'>Outside the reading source</title></head><body>";
     for (int i = 0; i < 180; ++i)
@@ -35,12 +38,18 @@ int main(int argc, char **argv)
                               "properties='nav'/></manifest>");
     files["nav.xhtml"] =
             "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'>"
-            "<body><nav epub:type='page-list'><ol><li><a href='one.xhtml#p0'>iv</a></li>"
+            "<body><nav epub:type='toc'><ol><li><a href='one.xhtml#p0'>Part one</a>"
+            "<ol><li><a href='one.xhtml#p90'>Inner</a></li></ol></li>"
+            "<li><a href='one.xhtml#p120'>Later</a></li>"
+            "<li><a href='two.xhtml'>Other</a></li></ol></nav>"
+            "<nav epub:type='page-list'><ol><li><a href='one.xhtml#p0'>iv</a></li>"
             "<li><a href='one.xhtml#p90'>12</a></li></ol></nav></body></html>";
     require(test::writeBook(fixture.path(), "markers.epub", files), "Could not write source EPUB");
     auto lease = std::make_shared<SourceLease>();
     webkit::Source source;
     source.lease = lease;
+    double firstSpineEnd = 0;
+    QByteArray fingerprint;
     QEventLoop admitted;
     qt::invoke(
             engineWorker(),
@@ -50,8 +59,19 @@ int main(int argc, char **argv)
                         openLocalWebResources(fixture.filePath("markers.epub"), lease, &error);
                 require(bool(source.resources), qPrintable(error));
                 source.spine = source.resources->spine();
+                source.progress = source.resources->progressMap();
+                firstSpineEnd = source.progress.boundary(1, 0, false).value();
+                fingerprint = source.resources->fingerprint();
                 for (const auto &href : source.spine)
                     source.uris.append(source.resources->url(href));
+                source.indexSpine();
+                auto repeated = source;
+                repeated.spine.append(source.spine.first());
+                repeated.uris.append(source.uris.first());
+                repeated.indexSpine();
+                require(repeated.uriIndices.value(source.uris.first(), -1) == 0
+                                && repeated.hrefIndices.value(source.spine.first(), -1) == 0,
+                        "Indexed URI navigation changed duplicate-spine destination semantics");
                 auto &pages = source.printedPages[source.spine.first()];
                 for (int i = 0; i < 20; ++i)
                     pages.append({ QStringLiteral("missing%1").arg(i), "invalid" });
@@ -115,6 +135,9 @@ int main(int argc, char **argv)
     const QStringList fragments = { "",       "p0",     "p90", "tail", QString::fromUtf8("尾"),
                                     "absent", "outside" };
     const auto before = markers(fragments);
+    const auto later = markers({ "p120" });
+    require(later.size() == 1 && later[0].source.valid(), "Later chapter marker is unavailable");
+    const double mainEnd = firstSpineEnd * later[0].source.fraction();
     require(before.size() == fragments.size() && before[0].source.valid()
                     && before[0].source.before == 0 && before[1].source.before == 0
                     && before[2].source.before > 0
@@ -192,6 +215,104 @@ int main(int argc, char **argv)
     session->editAppearance(appearance::Patch(qt::object({ { "font_pixels", 32 } })));
     reading.exec();
     require(session->currentPrintedPage() == "iv", "Session reflow lost its publisher label");
+    const auto actions = [&](int chapter) {
+        QEventLoop loop;
+        bool complete = false;
+        QVector<ReaderSession::ChapterBoundaryAction> result;
+        session->chapterBoundaryActions(chapter, [&](auto value) {
+            result = std::move(value);
+            complete = true;
+            loop.quit();
+        });
+        if (!complete)
+            loop.exec();
+        return result;
+    };
+    const auto mark = [&](int chapter, bool start, bool reset = false) {
+        for (const auto &action : actions(chapter))
+            if (action.start == start && action.reset == reset)
+                return action.apply();
+        return false;
+    };
+    const auto unmarked = session->image().copy();
+    const auto unmarkedLayout = session->layoutRevision();
+    require(mark(0, false) && session->hasMainTextBoundary()
+                    && session->mainSourceProgress().ready()
+                    && session->mainSourceProgress().basis() == QueryBasis::Bytes
+                    && !session->mainSourceProgress().exact() && session->mainPages() == 0
+                    && session->mainPage() == -1,
+            "Native main-text marks invented page counts or lost source confidence");
+    require(session->image() == unmarked && session->layoutRevision() == unmarkedLayout,
+            "Marking a source range rendered the page");
+    require(mark(1, true) && session->mainTextMarks().contains("end"),
+            "Setting the first manual start discarded a compatible end");
+    require(mark(1, true, true) && mark(0, true) && session->mainTextMarks().contains("end")
+                    && mark(1, true) && !session->mainTextMarks().contains("end"),
+            "Moving an existing manual start forward did not restore the default end");
+    require(mark(1, true, true) && mark(0, false), "Cannot restore the test source interval");
+    require(session->goToFraction(mainEnd / 2), "Cannot navigate inside the source main text");
+    reading.exec();
+    require(session->mainSourceProgress().ready()
+                    && std::abs(session->mainProgress() - session->progressFraction() / mainEnd)
+                            < 1e-9,
+            "Main-text end excluded a nested entry or used page-count progress");
+    require(mark(2, true) && !session->mainTextMarks().contains("end")
+                    && session->mainProgress() == 0,
+            "Moving the source start forward did not restore the default end");
+    require(mark(2, true, true) && !session->hasMainTextBoundary()
+                    && session->mainTextMarks().isEmpty(),
+            "Restoring source boundaries retained manual choices");
+    require(mark(0, false), "Cannot recreate the main-text choice for reopening");
+    auto saved = session->state();
+    saved["fingerprint"] = QString::fromLatin1(fingerprint);
+    const auto savedMarks = session->mainTextMarks();
+    require(!savedMarks.value("end").toObject().contains("anchor"),
+            "Native chapter choice stored a foreign Blaze anchor");
+    session.reset();
+    ReaderSession::drain([&] { drained.quit(); });
+    drained.exec();
+    // Existing records can move between engines without storing a native URI
+    // as Blaze's XPointer anchor. Each engine resolves the index/title choice.
+    renderingMode::setOverride(0);
+    session = std::make_unique<ReaderSession>(test::readerFonts(), test::readerPlaceholder());
+    const auto blazeLease = std::make_shared<SourceLease>();
+    OpenRequest blaze{
+        path, path, QSize(480, 640), saved, {}, blazeLease, localResourceFactory(path, blazeLease)
+    };
+    session->open(std::move(blaze), [&](OpeningResult result) {
+        require(result.ready(), "Blaze could not open native main-text choices");
+        reading.quit();
+    });
+    reading.exec();
+    const auto blazeMarks = session->mainTextMarks();
+    const auto blazeEnd = blazeMarks.value("end").toObject();
+    require(blazeEnd.value("index").toInt(-1) == 0
+                    && blazeEnd.value("title").toString() == "Part one"
+                    && !blazeEnd.value("anchor").toString().isEmpty(),
+            "Blaze did not reconstruct the compatible chapter choice");
+    saved = session->state();
+    saved["fingerprint"] = QString::fromLatin1(fingerprint);
+    session.reset();
+    ReaderSession::drain([&] { drained.quit(); });
+    drained.exec();
+    renderingMode::setOverride(-1);
+    session = std::make_unique<ReaderSession>(test::readerFonts(), test::readerPlaceholder());
+    const auto nativeLease = std::make_shared<SourceLease>();
+    OpenRequest native{
+        path, path, QSize(480, 640), saved, {}, nativeLease, localResourceFactory(path, nativeLease)
+    };
+    native.backend = renderingEngine::Backend::WebKit;
+    native.webKitRenderer = QString::fromLocal8Bit(argv[1]);
+    session->updated = [&] {
+        if (!session->busy() && session->mainSourceProgress().ready())
+            reading.quit();
+    };
+    session->open(std::move(native), [&](OpeningResult result) {
+        require(result.ready(), "Native reader could not reopen Blaze main-text choices");
+    });
+    reading.exec();
+    require(session->mainTextMarks() == blazeMarks && session->hasMainTextBoundary(),
+            "Native reader discarded Blaze's compatible source anchor");
     session.reset();
     ReaderSession::drain([&] { drained.quit(); });
     drained.exec();

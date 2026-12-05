@@ -1345,7 +1345,10 @@ void ReadingBook::checkpointWebKit(std::function<void(bool)> done)
     rememberAppearance();
     const auto location = session_->sourceLocation();
     const auto fingerprint = session_->sourceHash();
-    if (!session_->webKitPositionChanged() || !location.valid() || fingerprint.isEmpty()) {
+    const bool savePosition = session_->webKitPositionChanged() && location.valid();
+    const bool saveMarks = session_->webKitMainMarksChanged();
+    const auto marks = session_->mainTextMarks();
+    if ((!savePosition && !saveMarks) || fingerprint.isEmpty()) {
         if (done)
             done(!appearanceDirty);
         return;
@@ -1355,7 +1358,7 @@ void ReadingBook::checkpointWebKit(std::function<void(bool)> done)
     const std::weak_ptr<ReadingBook *> guard = alive;
     writer->post(
             [paths = paths_, identity = identity_, legacy = statePath, location, fingerprint,
-             observed = baseline] {
+             observed = baseline, savePosition, saveMarks, marks] {
                 const auto read = storage::readBookState(paths, identity, legacy);
                 if (read.status != storage::ReadStatus::Ok
                     && read.status != storage::ReadStatus::Missing)
@@ -1366,11 +1369,24 @@ void ReadingBook::checkpointWebKit(std::function<void(bool)> done)
                     record["book"] = identity;
                     record["fingerprint"] = QString::fromLatin1(fingerprint);
                 }
-                if (!rememberSourcePosition(record, location, fingerprint, QStringLiteral("wpe")))
-                    return true;
+                const auto sourceFingerprint = QString::fromLatin1(fingerprint);
+                const bool changedSource =
+                        record.value("fingerprint").toString() != sourceFingerprint;
+                bool positionSaved = false;
+                if (savePosition || (saveMarks && changedSource))
+                    positionSaved = rememberSourcePosition(record, location, fingerprint,
+                                                           QStringLiteral("wpe"));
+                // Do not bind new marks to a replacement publication while an
+                // unsupported source companion prevents a safe position update.
+                if (saveMarks && changedSource && !positionSaved)
+                    return false;
+                if (saveMarks) {
+                    record["main_text_marks"] = marks;
+                    record["fingerprint"] = sourceFingerprint;
+                }
                 const auto savedNative =
                         ReadingProgress::fromJson(record.value("nickel_progress").toObject());
-                if (observed.valid && observed.book == identity
+                if (positionSaved && observed.valid && observed.book == identity
                     && (!savedNative.valid || observed.modified >= savedNative.modified))
                     record["nickel_progress"] = observed.json();
                 if (record != read.object

@@ -97,6 +97,8 @@ BookClient::BookClient(QString executable, Source source, QSize capacity)
       measure_(qgetenv("KOBALT_WPE_PERF") == "1"),
       pool_(new FramePool(source_.lease->generation(), capacity.width(), capacity.height()))
 {
+    if (source_.hrefIndices.isEmpty())
+        source_.indexSpine();
     auto &io = *transport_;
     io.deadline.setSingleShot(true);
     io.retry.setSingleShot(true);
@@ -223,7 +225,7 @@ Location BookClient::destination(const QString &token, const QByteArray &fingerp
     if (id.toUtf8().size() > int(spike::maxFragmentBytes) || id.contains(QChar(0)))
         return {};
     uri.setFragment(QString());
-    const auto index = source_.uris.indexOf(uri.toEncoded());
+    const auto index = source_.uriIndices.value(uri.toEncoded(), -1);
     if (index < 0)
         return {};
     if (fragment)
@@ -307,6 +309,46 @@ void BookClient::rangeGeometry(const QString &start, const QString &end,
     encode(last, data);
     startQuery(spike::BookRangeRects, std::move(data),
                [finished](QueryReply reply) { finished(std::move(reply.range)); });
+}
+
+void BookClient::sourceBoundary(const QString &target, bool filtered,
+                                std::function<void(Query<double>)> finished)
+{
+    QString fragment;
+    const auto anchor = destination(target, source_.resources->fingerprint(), &fragment);
+    const int index = source_.hrefIndices.value(anchor.href, -1);
+    if (!anchor.valid() || index < 0 || anchor.offset != -1 || !anchor.path.isEmpty()) {
+        finished(Query<double>::unsupported(QStringLiteral("The source boundary is unavailable")));
+        return;
+    }
+    if (fragment.isEmpty()) {
+        finished(source_.progress.boundary(index, 0, filtered));
+        return;
+    }
+    const auto cached = sourceBoundaries_.constFind(target);
+    if (cached != sourceBoundaries_.cend()) {
+        sourceBoundaryOrder_.removeAll(target);
+        sourceBoundaryOrder_.append(target);
+        finished(source_.progress.boundary(index, cached->fraction(), filtered));
+        return;
+    }
+    if (anchor.href != displayed_.anchor.href || complete_) {
+        finished(Query<double>::pending({ source_.lease->generation(), 0 }));
+        return;
+    }
+    sourceMarkers({ fragment }, [this, target, index, filtered, finished](auto markers) {
+        if (markers.size() != 1 || !markers[0].source.valid()) {
+            finished(Query<double>::pending({ source_.lease->generation(), 0 }));
+            return;
+        }
+        const auto source = markers[0].source;
+        sourceBoundaries_.insert(target, source);
+        sourceBoundaryOrder_.removeAll(target);
+        sourceBoundaryOrder_.append(target);
+        while (sourceBoundaryOrder_.size() > 64)
+            sourceBoundaries_.remove(sourceBoundaryOrder_.takeFirst());
+        finished(source_.progress.boundary(index, source.fraction(), filtered));
+    });
 }
 
 void BookClient::printedPage(std::function<void(QString)> finished)
@@ -545,7 +587,7 @@ void BookClient::render(QSize size, retained::Appearance appearance, int directi
         candidate_.sourceFraction =
                 uint32_t(qRound64(sourceTarget.fraction * spike::sourceFractionScale));
     } else if (target.valid()) {
-        index_ = source_.spine.indexOf(target.href);
+        index_ = source_.hrefIndices.value(target.href, -1);
         if (index_ < 0) {
             done(errorPage(QStringLiteral("WebKit destination is outside the book spine")));
             return;

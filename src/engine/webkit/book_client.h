@@ -43,6 +43,22 @@ struct Source
     QByteArray userStyleSheet;
     SpineProgress progress;
     QHash<QString, QVector<PrintedPage>> printedPages;
+    QHash<QByteArray, int> uriIndices;
+    QHash<QString, int> hrefIndices;
+
+    // Prepare on the admission worker. Duplicate spine occurrences retain the
+    // first URL destination, as ordinary URI navigation has always done.
+    void indexSpine()
+    {
+        uriIndices.clear();
+        hrefIndices.clear();
+        for (int i = 0; i < spine.size(); ++i) {
+            if (!hrefIndices.contains(spine[i]))
+                hrefIndices.insert(spine[i], i);
+            if (i < uris.size() && !uriIndices.contains(uris[i]))
+                uriIndices.insert(uris[i], i);
+        }
+    }
 };
 
 struct Page
@@ -96,7 +112,16 @@ public:
     void accept(Page &);
     BookClient *recover();
 
-    bool contains(const Location &location) const { return source_.spine.contains(location.href); }
+    bool contains(const Location &location) const
+    {
+        return source_.hrefIndices.contains(location.href);
+    }
+
+    int sourceItemIndex(const QString &target) const
+    {
+        return source_.hrefIndices.value(destination(target, source_.resources->fingerprint()).href,
+                                         -1);
+    }
 
     std::shared_ptr<WebResources> resources() const { return source_.resources; }
 
@@ -115,6 +140,10 @@ public:
     // The current label is independent of viewport counts. Resolving a new
     // document yields between bounded marker batches and never navigates it.
     void printedPage(std::function<void(QString)>);
+    // Source ranges can use body boundaries before their documents are loaded.
+    // Fragment boundaries wait for that document's native DOM or a prior result.
+    void sourceBoundary(const QString &target, bool hideNonlinear,
+                        std::function<void(Query<double>)>);
     void searchText(const QString &, SearchCursor, SearchScope, bool first,
                     std::shared_ptr<std::atomic_bool>, std::function<void(SearchBatch)>);
     // Close detaches completions immediately. The object deletes itself after
@@ -161,6 +190,8 @@ private:
                             std::function<void(QString)>);
     QHash<QString, std::shared_ptr<PrintedDocument>> printedDocuments_;
     QStringList printedDocumentOrder_;
+    QHash<QString, retained::SourceExtent> sourceBoundaries_;
+    QStringList sourceBoundaryOrder_;
 
     std::unique_ptr<Transport> transport_;
     QString executable_;

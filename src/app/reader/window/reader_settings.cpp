@@ -95,7 +95,7 @@ kobalt::headerfooter::Values Reader::chromeValues(ChromeFields fields)
     values.page = session->usesWebKit() ? session->bookPage() + 1 : session->page() + 1;
     values.pages = session->usesWebKit() ? session->bookPages() : session->pages();
     if (session->usesWebKit() && session->sourceProgress().ready()) {
-        values.sourcePercentTenths = int(session->sourceProgress().value() * 1000);
+        values.sourcePercentTenths = int(session->mainProgress() * 1000);
         values.sourcePercentEstimated = session->sourceProgressEstimated();
     }
     // Until the whole layout is ready, a spine item gives the chapter count
@@ -139,6 +139,12 @@ kobalt::headerfooter::Values Reader::chromeValues(ChromeFields fields)
                     session->displayPageLabel(session->bookPage(), secondaryNumberStyle());
     }
     values.useScreens = publisherPagesEnabled();
+    if (session->usesWebKit() && session->hasMainTextBoundary()) {
+        // Source boundaries do not establish a main-text page offset or total.
+        values.page = 0;
+        values.pages = 0;
+        values.matterPage.clear();
+    }
     values.printedPage = currentPrintedPage();
     values.deviceStatus = !hideNativeStatus();
     // The chooser previews every field. The slot map also previews assigned

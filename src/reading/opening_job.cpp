@@ -484,8 +484,10 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
                 }
                 source.uris.append(uri);
             }
+            source.indexSpine();
             source.resources = std::move(scope);
             output.frame.state["wpe_embedded_fonts"] = source.resources->hasEmbeddedFonts();
+            output.frame.state["main_text_marks"] = job.saved.value("main_text_marks").toObject();
             if (!state.restart)
                 output.webStart = sourceStart;
             output.savedMatches = state.savedMatches;

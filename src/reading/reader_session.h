@@ -78,6 +78,7 @@ struct ReaderFrame
 {
     quint64 renderId = 0;
     PageInfo pageInfo;
+    Query<double> mainSourceProgress;
     Location sourceLocation;
     int turnDirection = 0;
     bool formattingWarning = false;
@@ -258,6 +259,8 @@ public:
     bool webKitAlignmentChanged() const { return webKitAlignmentChanged_; }
 
     bool webKitHyphenationChanged() const { return webKitHyphenationChanged_; }
+
+    bool webKitMainMarksChanged() const { return webKitMainMarksChanged_; }
 
     const Location &sourceLocation() const { return frame.sourceLocation; }
 
@@ -505,6 +508,8 @@ public:
 
     const Query<double> &sourceProgress() const { return frame.pageInfo.sourceProgress; }
 
+    const Query<double> &mainSourceProgress() const { return frame.mainSourceProgress; }
+
     bool sourceProgressEstimated() const
     {
         return webKit_ && sourceProgress().ready() && !sourceProgress().exact();
@@ -566,9 +571,15 @@ public:
 
     bool mainPagesEstimated() const { return frame.mainTextPagesEstimated || bookPagesEstimated(); }
 
-    int mainPages() const { return qMax(0, lastMainPage() - firstMainPage() + 1); }
+    int mainPages() const
+    {
+        return webKit_ && hasMainTextBoundary() ? 0 : qMax(0, lastMainPage() - firstMainPage() + 1);
+    }
 
-    int mainPage() const { return bookPage() - firstMainPage(); }
+    int mainPage() const
+    {
+        return webKit_ && hasMainTextBoundary() ? -1 : bookPage() - firstMainPage();
+    }
 
     double mainProgress() const;
     // Where chapters start on the progress bar, on the same scale
@@ -579,6 +590,8 @@ public:
     // statsPercent in tenths of a percent, for one-decimal percentages.
     int statsPercentTenths(bool wholeVolume) const
     {
+        if (webKit_)
+            return qBound(0, int((wholeVolume ? progressFraction() : mainProgress()) * 1000), 1000);
         if (!wholeVolume && mainPages() != bookPages())
             return mainPage() < 0 ? 0 : pageProgressTenths(mainPage(), mainPages());
         if (bookPages() > 0 && bookPage() >= 0)
@@ -588,6 +601,8 @@ public:
 
     int statsPercent(bool wholeVolume) const
     {
+        if (webKit_)
+            return wholeVolume ? progressPercent() : mainPercent();
         if (!wholeVolume && mainPages() != bookPages())
             return mainPercent();
         return bookPages() > 0 ? pageProgressPercent(bookPage(), bookPages()) : progressPercent();
@@ -725,6 +740,7 @@ private:
     bool webKitOpticalSizeChanged_ = false;
     bool webKitAlignmentChanged_ = false;
     bool webKitHyphenationChanged_ = false;
+    bool webKitMainMarksChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     webkit::BookClient *webKitClient_ = nullptr;
     QPointer<ReaderSession> webKitPreviewSource_;
@@ -736,6 +752,12 @@ private:
     void dispatchWebKit();
     void refreshWebKitPrintedPage();
     quint64 webKitPrintedRequest_ = 0;
+    QString webKitChapterBoundary(int index, bool after) const;
+    void webKitMainBounds(const QJsonObject &, bool filtered,
+                          std::function<void(Query<double>, Query<double>)>);
+    void refreshWebKitMainRange();
+    void webKitChapterBoundaryActions(int, std::function<void(QVector<ChapterBoundaryAction>)>);
+    quint64 webKitMainRequest_ = 0;
     void dispatchWebKitPreview();
     bool setWebKitFontPixels(int pixels);
     void scaleWebKitPreview(QImage, webkit::Viewport, QSize, quint64 request, quint64 job,

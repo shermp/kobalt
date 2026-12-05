@@ -152,6 +152,8 @@ In Chapters, tap the three dots beside Close for publisher navigation.
 ## Main text
 
 - Hold a row in Chapters to mark the start or end of the book. Marking an end includes the selected chapter and its nested entries. Files that the contents do not list, such as the later parts of a split chapter, belong to the chapter before them.
+  - WebKit supports manual marks through source boundaries without rendering the whole book. Body boundaries are available from the admitted spine; fragment boundaries need their document to have been opened. Unresolved choices stay dimmed. Its progress bar and percentages use the resolved source range and remain estimates; main-text page numbers stay unavailable until sufficient pagination exists.
+  - WebKit's Navigate percentage rail continues to cover the full admitted volume, including material outside the marked main text. While saved fragment boundaries await their document, the reader keeps its whole-volume source estimate. Automatic publication main-text defaults are not yet supplied by WebKit.
 
 - Mark as start and Mark as end appear first. An unavailable mark is dimmed. Restore actions appear below the divider. The resulting start must precede the first excluded passage. This also applies to boundaries supplied by the EPUB and to passages on the same page.
 

@@ -61,8 +61,10 @@ All fields keep record format 1, legacy JSON schema 1 and database schema 4. Mis
 
 ### Main text marks
 
-- The manual `start` and `end` each store the TOC entry’s zero-based `index`, `title`, source `position` and resolved `anchor`. For an older choice without an anchor, the reader checks the index and title. It ignores the choice if the entry no longer matches. If the entry matches, the reader saves the resolved anchor or removes the choice if it cannot resolve the boundary.
-- If the boundaries cross on load, the reader drops the manual end first. It drops the manual start only if the range is still invalid.
+- The manual `start` and `end` each store the TOC entry’s zero-based `index`, `title` and source `position`. Blaze adds a resolved `anchor`. For a choice without an anchor, it checks the index and title, ignoring the choice if the entry no longer matches. A matching entry gets a resolved anchor or loses its choice if the boundary cannot be resolved.
+- WebKit resolves matching index/title choices in its own admitted source. New choices omit a Blaze anchor so Blaze can reconstruct it when switching engines. An inherited Blaze anchor stays intact until that side is changed. A fragment that needs an unloaded native document remains deferred; it does not discard the saved choice.
+- WebKit checkpoints changed marks through the background writer even if the reading position has not moved. Clearing the choices is saved too. The writer reads the latest supported record and preserves other fields.
+- If resolved boundaries cross on load, the reader drops the manual end first. It drops the manual start only if the range is still invalid. WebKit validates against the full source flow, so hiding non-linear fragments cannot discard a valid saved range.
 - The start points to the first included passage. The end points to the first excluded passage, or the end of the spine.
 - The reader recalculates page numbers after reflow. The resume position and bookmarks keep their source locations.
 

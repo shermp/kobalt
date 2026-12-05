@@ -1140,6 +1140,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     webKitOpticalSizeChanged_ = false;
     webKitAlignmentChanged_ = false;
     webKitHyphenationChanged_ = false;
+    webKitMainMarksChanged_ = false;
 #ifdef KOBALT_WITH_WEBKIT
     const auto renderer = selection.renderer;
     webKit_ = selection.backend == renderingEngine::Backend::WebKit;
@@ -1245,6 +1246,8 @@ void ReaderSession::completeOpening(OpeningOutput output, const QString &identit
                 finished(outcome);
                 if (guard) {
 #ifdef KOBALT_WITH_WEBKIT
+                    if (guard->usesWebKit())
+                        guard->refreshWebKitMainRange();
                     if (guard->usesWebKit())
                         guard->refreshWebKitPrintedPage();
 #endif
@@ -1419,6 +1422,7 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     frame.state["bottom_margin_pixels"] = page.viewport.body.height() - page.viewport.content.y()
             - page.viewport.content.height();
     frame.pageInfo = page.pages;
+    frame.mainSourceProgress = {};
     if (page.pages.bookPages.exact() && page.pages.bookPage.exact())
         frame.pageInfo.bookProgress = Query<double>::exact(
                 pageProgressFraction(page.pages.bookPage.value(), page.pages.bookPages.value()),
@@ -1533,6 +1537,222 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
     if (progress && guard && guard->revision == job && guard->lease_ == lease
         && guard->pendingWebKitOpen_)
         progress(OpeningStage::Ready, 0);
+}
+
+namespace {
+int markedWebKitChapter(const QVector<ChapterLink> &links, const QJsonObject &marks, bool start)
+{
+    const auto mark = marks.value(start ? "start" : "end").toObject();
+    const int index = mark.value("index").toInt(-1);
+    return index >= 0 && index < links.size() && !links[index].position.isEmpty()
+                    && links[index].title == mark.value("title").toString()
+            ? index
+            : -1;
+}
+} // namespace
+
+QString ReaderSession::webKitChapterBoundary(int index, bool after) const
+{
+    const auto &links = frame.chapters;
+    if (!webKitClient_ || index < 0 || index >= links.size() || links[index].position.isEmpty())
+        return {};
+    const auto first = links[index].position;
+    if (!after)
+        return first;
+    const auto resources = webKitClient_->resources();
+    const auto spine = resources->spine();
+    const auto item = [&](const QString &position) {
+        return webKitClient_->sourceItemIndex(position);
+    };
+    int last = item(first);
+    if (last < 0)
+        return {};
+    for (int i = index + 1; i < links.size(); ++i) {
+        const int next = item(links[i].position);
+        if (next < 0)
+            continue;
+        if (links[i].depth <= links[index].depth) {
+            if (next == last && QUrl(links[i].position) != QUrl(first))
+                return links[i].position;
+            // Unlisted spine sections belong to the chapter before them.
+            if (next > last)
+                return QString::fromUtf8(resources->url(spine[next]));
+        } else
+            last = qMax(last, next);
+    }
+    return QStringLiteral(""); // Exclusive end of the admitted spine.
+}
+
+void ReaderSession::webKitMainBounds(const QJsonObject &marks, bool filtered,
+                                     std::function<void(Query<double>, Query<double>)> finished)
+{
+    if (!webKitClient_ || !lease_ || lease_->revoked())
+        return;
+    const auto job = revision;
+    const auto lease = lease_;
+    const LayoutGeneration generation{ lease->generation(), 0 };
+    const auto first =
+            webKitChapterBoundary(markedWebKitChapter(frame.chapters, marks, true), false);
+    const auto after =
+            webKitChapterBoundary(markedWebKitChapter(frame.chapters, marks, false), true);
+    QPointer<ReaderSession> guard(this);
+    const auto gotFirst = [guard, job, lease, generation, after, filtered,
+                           finished](Query<double> start) {
+        if (!guard || guard->revision != job || guard->lease_ != lease || lease->revoked())
+            return;
+        const auto gotAfter = [guard, job, lease, start, finished](Query<double> end) {
+            if (guard && guard->revision == job && guard->lease_ == lease && !lease->revoked())
+                finished(start, end);
+        };
+        if (after.isEmpty())
+            gotAfter(Query<double>::estimated(1, QueryBasis::Bytes, generation));
+        else
+            guard->webKitClient_->sourceBoundary(after, filtered, gotAfter);
+    };
+    if (first.isEmpty())
+        gotFirst(Query<double>::estimated(0, QueryBasis::Bytes, generation));
+    else
+        webKitClient_->sourceBoundary(first, filtered, gotFirst);
+}
+
+void ReaderSession::refreshWebKitMainRange()
+{
+    if (!webKitClient_ || !lease_ || lease_->revoked() || busy())
+        return;
+    const auto marks = mainTextMarks();
+    const bool bounded = markedWebKitChapter(frame.chapters, marks, true) >= 0
+            || markedWebKitChapter(frame.chapters, marks, false) >= 0;
+    frame.state["main_text_bounded"] = bounded;
+    frame.mainSourceProgress = sourceProgress();
+    if (!bounded)
+        return;
+    frame.mainSourceProgress = Query<double>::pending({ lease_->generation(), 0 });
+    const auto request = ++webKitMainRequest_;
+    QPointer<ReaderSession> guard(this);
+    webKitMainBounds(marks, false, [guard, request, marks](auto first, auto after) {
+        if (!guard || guard->webKitMainRequest_ != request || guard->mainTextMarks() != marks)
+            return;
+        if (!first.ready() || !after.ready())
+            return;
+        // Repair crossed saved choices against the full publication, never
+        // against a projection that can exclude a valid non-linear range.
+        if (first.value() >= after.value()) {
+            auto repaired = marks;
+            repaired.remove(markedWebKitChapter(guard->frame.chapters, marks, false) >= 0
+                                    ? "end"
+                                    : "start");
+            guard->applyChapterMarks(repaired);
+            return;
+        }
+        const bool filtered = guard->frame.state.value("hide_nonlinear_fragments").toBool();
+        guard->webKitMainBounds(marks, filtered, [guard, request, marks](auto start, auto end) {
+            if (!guard || guard->webKitMainRequest_ != request || guard->mainTextMarks() != marks
+                || !start.ready() || !end.ready() || start.value() >= end.value()
+                || !guard->sourceProgress().ready())
+                return;
+            const auto current = guard->sourceProgress();
+            guard->frame.mainSourceProgress = Query<double>::estimated(
+                    qBound(0.0, (current.value() - start.value()) / (end.value() - start.value()),
+                           1.0),
+                    QueryBasis::Bytes, current.generation());
+            if (guard->updated)
+                guard->updated();
+        });
+    });
+}
+
+void ReaderSession::webKitChapterBoundaryActions(
+        int index, std::function<void(QVector<ChapterBoundaryAction>)> finished)
+{
+    const auto firstTarget = webKitChapterBoundary(index, false);
+    const auto afterTarget = webKitChapterBoundary(index, true);
+    if (!webKitClient_ || !lease_ || lease_->revoked() || busy() || firstTarget.isEmpty()) {
+        finished({});
+        return;
+    }
+    const auto original = mainTextMarks();
+    const auto job = revision;
+    QPointer<ReaderSession> guard(this);
+    webKitMainBounds(
+            original, false,
+            [guard, job, index, original, firstTarget, afterTarget, finished](auto oldFirst,
+                                                                              auto oldAfter) {
+                if (!guard || guard->revision != job || guard->mainTextMarks() != original)
+                    return;
+                guard->webKitClient_->sourceBoundary(
+                        firstTarget, false,
+                        [guard, job, index, original, oldFirst, oldAfter, afterTarget,
+                         finished](auto entryFirst) {
+                            if (!guard || guard->revision != job
+                                || guard->mainTextMarks() != original)
+                                return;
+                            const auto create = [guard, job, index, original, oldFirst, oldAfter,
+                                                 entryFirst, finished](Query<double> entryAfter) {
+                                if (!guard || guard->revision != job
+                                    || guard->mainTextMarks() != original)
+                                    return;
+                                QVector<ChapterBoundaryAction> actions;
+                                for (bool start : { true, false }) {
+                                    const auto key = start ? "start" : "end";
+                                    for (bool reset : { false, true }) {
+                                        auto marks = original;
+                                        double first = oldFirst.ready() ? oldFirst.value() : -1;
+                                        double after = oldAfter.ready() ? oldAfter.value() : -1;
+                                        if (reset) {
+                                            if (!marks.contains(key))
+                                                continue;
+                                            marks.remove(key);
+                                            (start ? first : after) = start ? 0 : 1;
+                                        } else {
+                                            if (!entryFirst.ready()
+                                                || (!start
+                                                    && (!entryAfter.ready()
+                                                        || entryFirst.value()
+                                                                >= entryAfter.value())))
+                                                continue;
+                                            const auto &link = guard->frame.chapters[index];
+                                            // Omitting a Blaze-specific anchor keeps the existing
+                                            // index/title fallback usable when switching engines.
+                                            marks[key] =
+                                                    qt::object({ { "index", index },
+                                                                 { "title", link.title },
+                                                                 { "position", link.position } });
+                                            if (start) {
+                                                first = entryFirst.value();
+                                                if ((markedWebKitChapter(guard->frame.chapters,
+                                                                         original, true)
+                                                             >= 0
+                                                     && oldFirst.ready()
+                                                     && first > oldFirst.value())
+                                                    || (after >= 0 && first >= after)) {
+                                                    marks.remove("end");
+                                                    after = 1;
+                                                }
+                                            } else
+                                                after = entryAfter.value();
+                                        }
+                                        if ((!reset && (first < 0 || after < 0))
+                                            || (first >= 0 && after >= 0 && first >= after))
+                                            continue;
+                                        actions.append(
+                                                { start, reset, [guard, job, original, marks] {
+                                                     if (!guard || !guard->currentSourceFrame(job)
+                                                         || guard->mainTextMarks() != original)
+                                                         return false;
+                                                     guard->applyChapterMarks(marks);
+                                                     return true;
+                                                 } });
+                                    }
+                                }
+                                finished(actions);
+                            };
+                            if (afterTarget.isEmpty())
+                                create(Query<double>::estimated(
+                                        1, QueryBasis::Bytes, { guard->lease_->generation(), 0 }));
+                            else
+                                guard->webKitClient_->sourceBoundary(afterTarget, false, create);
+                        });
+            });
 }
 
 void ReaderSession::refreshWebKitPrintedPage()
@@ -1650,6 +1870,8 @@ void ReaderSession::dispatchWebKit()
                     guard->turnBoundary(delta);
                 if (guard && guard->updated)
                     guard->updated();
+                if (guard && guard->revision == job)
+                    guard->refreshWebKitMainRange();
                 if (guard && guard->revision == job)
                     guard->refreshWebKitPrintedPage();
                 if (guard && !guard->busy() && guard->revision == job)
@@ -4293,6 +4515,8 @@ int ReaderSession::lastMainPage() const
 
 double ReaderSession::mainProgress() const
 {
+    if (usesWebKit() && frame.mainSourceProgress.ready())
+        return frame.mainSourceProgress.value();
     if (firstMainPage() == 0 && lastMainPage() == bookPages() - 1)
         return progressFraction();
     return mainPage() < 0 ? 0 : pageProgressFraction(mainPage(), mainPages());
@@ -4305,6 +4529,8 @@ QVector<double> ReaderSession::chapterTicks() const
 
 int ReaderSession::mainPercent() const
 {
+    if (usesWebKit() && frame.mainSourceProgress.ready())
+        return qBound(0, int(frame.mainSourceProgress.value() * 100), 100);
     if (firstMainPage() == 0 && lastMainPage() == bookPages() - 1)
         return progressPercent();
     return mainPage() < 0 ? 0 : pageProgressPercent(mainPage(), mainPages());
@@ -4384,7 +4610,7 @@ QString ReaderSession::displayBookPosition(const QString &style) const
 {
     if (!hasBookProgress())
         return {};
-    if (bookPages() <= 0)
+    if (bookPages() <= 0 || (usesWebKit() && hasMainTextBoundary()))
         return sourceProgressEstimated()
                 ? strings::get("common.estimated_total").arg(strings::percentage(mainPercent()))
                 : strings::percentage(mainPercent());
@@ -4399,9 +4625,12 @@ QString ReaderSession::displayBookPosition(const QString &style) const
 void ReaderSession::chapterBoundaryActions(
         int index, std::function<void(QVector<ChapterBoundaryAction>)> finished)
 {
-    // WebKit can navigate the TOC, but has no main-text boundary model.
     if (usesWebKit()) {
+#ifdef KOBALT_WITH_WEBKIT
+        webKitChapterBoundaryActions(index, std::move(finished));
+#else
         finished({});
+#endif
         return;
     }
     const auto links = frame.chapters;
@@ -4497,6 +4726,17 @@ void ReaderSession::chapterBoundaryActions(
 
 void ReaderSession::applyChapterMarks(const QJsonObject &marks)
 {
+#ifdef KOBALT_WITH_WEBKIT
+    if (usesWebKit()) {
+        webKitMainMarksChanged_ |= mainTextMarks() != marks;
+        frame.state["main_text_marks"] = marks;
+        desired["main_text_marks"] = marks;
+        refreshWebKitMainRange();
+        if (updated)
+            updated();
+        return;
+    }
+#endif
     frame.state["main_text_marks"] = marks;
     const auto engine = engine_;
     const auto lease = lease_;

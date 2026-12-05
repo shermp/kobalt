@@ -343,7 +343,8 @@ void checkWebResources(const QString &fixture, const QString &scratch)
                 "Source percentage mapping did not round-trip");
         for (const auto invalid : { -0.1, 1.1, std::numeric_limits<double>::infinity(),
                                     std::numeric_limits<double>::quiet_NaN() })
-            require(!map.at(invalid, false).valid() && !map.progress(0, invalid, false).ready(),
+            require(!map.at(invalid, false).valid() && !map.progress(0, invalid, false).ready()
+                            && !map.boundary(0, invalid, false).ready(),
                     "An invalid percentage reached the source flow");
         require(!map.progress(-1, 0.5, false).ready() && !map.progress(2, 0.5, false).ready(),
                 "Source progress accepted an unadmitted spine index");
@@ -361,6 +362,13 @@ void checkWebResources(const QString &fixture, const QString &scratch)
                         && repeated.progress(1, 0, false).value() == 0.5,
                 "Spine occurrences collapsed in source progress");
         const SpineProgress hidden({ 20 }, { false });
+        require(leading.boundary(0, 0.5, true).value() == 0
+                        && leading.boundary(2, 0.5, true).value() == 1
+                        && leading.boundary(3, 0, true).value() == 1
+                        && !leading.boundary(3, 0.5, true).ready()
+                        && !leading.boundary(4, 0, true).ready()
+                        && !hidden.boundary(0, 0, true).ready(),
+                "Source range boundaries lost skipped items or the exclusive spine end");
         require(hidden.valid() && !hidden.at(0.5, true).valid() && hidden.at(0.5, false).valid(),
                 "An empty filtered flow invented a percentage destination");
         require(!SpineProgress().valid() && !SpineProgress({ -1 }, {}).valid()

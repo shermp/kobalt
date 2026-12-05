@@ -21901,6 +21901,48 @@ private slots:
                 QTRY_COMPARE(inspect().value("main_page_label").toString(), QString("13"));
             QCOMPARE(page->image, reference);
         }
+        QVERIFY(openContents());
+        const auto boundaryMenu = [&] {
+            auto *row = fixture.widget("chapter1");
+            QVERIFY(row && row->isVisible());
+            QTest::mousePress(row, Qt::LeftButton);
+            QTRY_VERIFY(fixture.visible("chapterActions"));
+            QTest::mouseRelease(row, Qt::LeftButton);
+        };
+        for (const auto *action : { "markStart", "markEnd" }) {
+            boundaryMenu();
+            QVERIFY(fixture.widget(action)->isEnabled());
+            QVERIFY(fixture.press(action));
+            QTRY_VERIFY(!fixture.visible("chapterActions"));
+            QCOMPARE(page->image, reference);
+        }
+        const auto marked = inspect().value("main_text_marks").toObject();
+        QVERIFY(!marked.isEmpty());
+        fixture.window.readerWindow()->close();
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
+        fixture.window.openBook(fixture.directory.filePath("publisher-navigation.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 2, 10000);
+        QTRY_COMPARE(inspect().value("main_text_marks").toObject(), marked);
+        QTRY_COMPARE(inspect().value("main_page_label").toString(), QString("13"));
+        page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
+        QVERIFY(page);
+        QCOMPARE(page->image, reference);
+        QVERIFY(openContents());
+        boundaryMenu();
+        QVERIFY(fixture.visible("resetStart") && fixture.visible("resetEnd"));
+        QVERIFY(capture(fixture, name + "-chapters-boundaries"));
+        QVERIFY(fixture.press("resetEnd"));
+        QTRY_VERIFY(!fixture.visible("chapterActions"));
+        boundaryMenu();
+        QVERIFY(fixture.press("resetStart"));
+        QTRY_VERIFY(!fixture.visible("chapterActions"));
+        QCOMPARE(page->image, reference);
+        QVERIFY(inspect().value("main_text_marks").toObject().isEmpty());
+        fixture.window.readerWindow()->close();
+        QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
+        fixture.window.openBook(fixture.directory.filePath("publisher-navigation.epub"));
+        QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 3, 10000);
+        QVERIFY(inspect().value("main_text_marks").toObject().isEmpty());
         fixture.window.readerWindow()->close();
         QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
     }

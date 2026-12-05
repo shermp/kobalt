@@ -2822,14 +2822,18 @@ static int webKitReader(int argc, char **argv)
         require(!reader->busy() && reader->layoutRevision() == layout
                         && reader->displayBookPosition({}).contains('~'),
                 "Publisher numbering changed the layout or hid estimated source progress");
-        bool labelsUnavailable = false, boundariesUnavailable = false;
+        bool labelsUnavailable = false, boundariesReturned = false;
         reader->printedPageLabels(
                 { reader->state().value("position").toString() },
                 [&](const auto &labels) { labelsUnavailable = labels.isEmpty(); });
-        reader->chapterBoundaryActions(
-                0, [&](const auto &actions) { boundariesUnavailable = actions.isEmpty(); });
-        require(labelsUnavailable && boundariesUnavailable,
-                "WPE supplied unsupported publisher labels or main-text boundaries");
+        reader->chapterBoundaryActions(0, [&](const auto &) {
+            boundariesReturned = true;
+            finished.quit();
+        });
+        if (!boundariesReturned)
+            finished.exec();
+        require(labelsUnavailable && boundariesReturned,
+                "WPE historical labels or main-text action completion violated their contract");
         {
             ReaderSession appearancePreview(test::readerFonts(), test::readerPlaceholder());
             QString previewError;

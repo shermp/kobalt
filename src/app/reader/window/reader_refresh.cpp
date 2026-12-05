@@ -63,8 +63,10 @@ void Reader::refresh()
     if (syncCoordinator && isVisible() && !services.suspended())
         syncCoordinator->resume();
     const bool darkReady = publishPendingDarkMode();
-    // An exact page count can arrive without a turn; draw its ticks then.
-    if (auto ticks = session->chapterTicks(); ticks != page->progressTicks) {
+    // Counts and source ranges can arrive without a turn; repaint their strips.
+    if (auto ticks = session->chapterTicks();
+        ticks != page->progressTicks || session->mainProgress() != page->progressFraction) {
+        page->progressFraction = session->mainProgress();
         page->progressTicks = std::move(ticks);
         page->refreshStrips();
         if (chromeView())
@@ -765,8 +767,10 @@ void Reader::syncReadingControls()
             chapterPages.append(chapter.first);
         pageScrubber->setChapterPosition(
                 session->contentsSelection().current, chapters.size(), session->chapterTitle(),
-                session->hasBookProgress() ? session->mainPercent() : -1, session->bookPage(),
-                session->bookPages(), chapterPages, currentPrintedPage(),
+                session->hasBookProgress() ? (session->usesWebKit() ? session->progressPercent()
+                                                                    : session->mainPercent())
+                                           : -1,
+                session->bookPage(), session->bookPages(), chapterPages, currentPrintedPage(),
                 session->usesWebKit() && session->sourceProgress().ready(),
                 session->sourceProgressEstimated());
     } else {

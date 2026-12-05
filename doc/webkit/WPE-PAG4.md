@@ -1112,8 +1112,9 @@ targets within admitted spine members are retained. Each list is independent,
 so a malformed optional tail does not discard a completed table of contents.
 
 Navigation destinations use admitted metadata directly. Current printed labels
-also use the native source-marker query described below; main-text boundaries
-remain separate work. No SDK, layout algorithm or saved-data format changes are
+also use the native source-marker query described below. Manual main-text
+boundaries use the same source index; automatic defaults remain separate work.
+No SDK, layout algorithm or saved-data format changes are
 needed for these controls.
 
 Bounded parser regressions and the full native reader session pass under
@@ -1140,7 +1141,8 @@ limited to 16 IDs of at most 512 UTF-8 bytes each, with bounded source paths and
 extents. Host replies belong to the displayed revision; foreground reflow
 discards a superseded query. This is the source-resolution foundation for
 current publisher labels and main-text boundaries. The current-label consumer is
-described below; main-text boundaries remain separate work. Saved source
+described below, followed by manual main-text ranges. Automatic defaults remain
+separate work. Saved source
 locations, SDK inputs and pagination are unchanged.
 
 Focused host checks pass with native, control, packaged ARM and ASan/UBSan
@@ -1179,6 +1181,46 @@ screen comparisons retain the original typography, alignment, spacing and
 dividers. Review round 10 keeps the earlier contexts and correct System page
 identities; evidence is in `build/pag4/f5/current-labels/`. User review and physical
 Forma acceptance remain pending.
+
+### F5 — manual source main-text ranges
+
+The shared Chapters menu now offers native Mark as start, Mark as end and
+restore actions when their source boundaries can be resolved. An end includes
+the selected entry's descendants and unlisted split-spine content before the
+next chapter, following the shared reader contract. Body boundaries use admitted
+spine metadata; fragments use the actual native DOM and a bounded source-lifetime
+cache. Unloaded fragments remain deferred without borrowing the reading view.
+URI and href indices are prepared on the opening worker so a large table of
+contents does not multiply linear spine searches on the main thread.
+
+Resolved main-text progress is a byte-based source estimate, separate from
+whole-volume source progress and from pagination. Marking or restoring a range
+does not render the page. Progress strips can update independently of page
+pixels. Navigate's percentage rail retains the whole-volume scale, so it can
+reach material outside the range. Until an unloaded saved fragment resolves,
+the whole-volume source estimate remains available. Main-text page offsets and
+totals stay unknown; source ranges never promote viewport counts to exact pages.
+
+New manual choices use the existing index/title/position fields without a
+Blaze-specific anchor. Blaze can resolve that supported fallback on reopening;
+WebKit preserves inherited Blaze anchors until the corresponding choice changes.
+Crossed choices are repaired against the full source flow, independently of
+non-linear filtering. Setting a first start retains a fitting end, while moving
+an existing start forward restores the default end. Saved format and cache
+versions remain unchanged. The asynchronous checkpoint writer saves changed or
+cleared choices even without a reading move, preserving the latest supported
+record. Close-and-reopen checks exercise both paths in the shared reader window.
+Automatic publication boundaries, main-text finish
+acceptance and the remaining navigation features are still outstanding.
+
+Qt 5 syntax, source guards, quick native checks and the shared book-checkpoint
+tests pass. Native navigation captures cover the supported display variants;
+representative control and FW4 ARM runs pass the same save/reset workflow.
+Source-range and full-session checks pass normally and under ASan/UBSan, as does
+the shared-window close-and-reopen regression. The SDK libraries remain
+uninstrumented. Review round 12 preserves the original baseline and prior
+contexts; no user review verdict is inferred. Physical Forma acceptance remains
+separate and pending.
 
 ## Limits and next milestone
 

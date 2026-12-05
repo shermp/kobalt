@@ -61,6 +61,21 @@ public:
                                         QueryBasis::Bytes, { generation_, 0 });
     }
 
+    // A range boundary may name a skipped item or the exclusive end of the
+    // spine. Both still have a position in the filtered flow, unlike a reading
+    // position inside a skipped item.
+    Query<double> boundary(int spineIndex, double local, bool hideNonlinear) const
+    {
+        const auto &ends = ends_[hideNonlinear ? 1 : 0];
+        if (!(local >= 0 && local <= 1) || spineIndex < 0 || spineIndex > ends.size()
+            || ends.isEmpty() || !ends.last() || (spineIndex == ends.size() && local != 0))
+            return unavailable();
+        const qint64 before = spineIndex ? ends[spineIndex - 1] : 0;
+        const qint64 weight = spineIndex < ends.size() ? ends[spineIndex] - before : 0;
+        return Query<double>::estimated(qBound(0.0, (before + weight * local) / ends.last(), 1.0),
+                                        QueryBasis::Bytes, { generation_, 0 });
+    }
+
     Target at(double fraction, bool hideNonlinear) const
     {
         const auto &ends = ends_[hideNonlinear ? 1 : 0];
