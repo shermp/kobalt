@@ -55,6 +55,7 @@ int main(int argc, char **argv)
     webkit::Source source;
     source.lease = lease;
     double firstSpineEnd = 0;
+    double secondSpineEnd = 0;
     QByteArray fingerprint;
     QEventLoop admitted;
     qt::invoke(
@@ -67,6 +68,7 @@ int main(int argc, char **argv)
                 source.spine = source.resources->spine();
                 source.progress = source.resources->progressMap();
                 firstSpineEnd = source.progress.boundary(1, 0, false).value();
+                secondSpineEnd = source.progress.boundary(2, 0, false).value();
                 fingerprint = source.resources->fingerprint();
                 for (const auto &href : source.spine)
                     source.uris.append(source.resources->url(href));
@@ -349,6 +351,14 @@ int main(int argc, char **argv)
                 return action.apply();
         return false;
     };
+    require(mark(3, false), "Cannot mark the final listed chapter as the main-text end");
+    require(session->goToFraction(secondSpineEnd / 10), "Cannot inspect the trailing boundary");
+    reading.exec();
+    require(std::abs(session->mainProgress() - session->progressFraction() / secondSpineEnd) < 1e-9,
+            "The final listed chapter included an unlisted trailing spine file");
+    require(mark(3, false, true) && session->goToFraction(0),
+            "Cannot restore the source range after its trailing-boundary check");
+    reading.exec();
     const auto unmarked = session->image().copy();
     const auto unmarkedLayout = session->layoutRevision();
     require(mark(0, false) && session->hasMainTextBoundary()

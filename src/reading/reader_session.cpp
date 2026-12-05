@@ -1580,6 +1580,8 @@ QString ReaderSession::webKitChapterBoundary(int index, bool after) const
         } else
             last = qMax(last, next);
     }
+    if (last + 1 < spine.size())
+        return QString::fromUtf8(resources->url(spine[last + 1]));
     return QStringLiteral(""); // Exclusive end of the admitted spine.
 }
 

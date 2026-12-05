@@ -1188,8 +1188,10 @@ Forma acceptance remain pending.
 The shared Chapters menu now offers native Mark as start, Mark as end and
 restore actions when their source boundaries can be resolved. An end includes
 the selected entry's descendants and unlisted split-spine content before the
-next chapter, following the shared reader contract. Body boundaries use admitted
-spine metadata; fragments use the actual native DOM and a bounded source-lifetime
+next chapter, following the shared reader contract. The final listed entry ends
+after its last included spine file, matching Blaze even when an unlisted section
+follows. Body boundaries use admitted spine metadata; fragments use the actual
+native DOM and a bounded source-lifetime
 cache. Unloaded fragments remain deferred without borrowing the reading view.
 URI and href indices are prepared on the opening worker so a large table of
 contents does not multiply linear spine searches on the main thread.
@@ -1222,6 +1224,12 @@ the shared-window close-and-reopen regression. The SDK libraries remain
 uninstrumented. Review round 12 preserves the original baseline and prior
 contexts; no user review verdict is inferred. Physical Forma acceptance remains
 separate and pending.
+
+The final-listed-chapter case was reproduced under the previous native rule
+and corrected to match Blaze's existing boundary. The ordinary mark-and-navigate
+regression passes with native, control, FW4 ARM and instrumented native renderers,
+alongside full-session and quick native checks. Evidence is in
+`build/pag4/f5/trailing-boundary/`.
 
 ### F5 — canonical source boundaries
 
