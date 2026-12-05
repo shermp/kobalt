@@ -1249,6 +1249,8 @@ passage after it, independently of NAV order. A front-matter index cannot become
 the end of a later body. Body targets resolve from admission metadata; fragment
 targets use the native DOM. Confirmed-unavailable targets are distinct from
 pending queries and share the bounded source-query cache. Invalid IDs are ignored.
+The admitted default hints retain their own bounded scalar proofs while other
+documents remain deferred; unrelated source-query eviction cannot undo a visit.
 Spine interval bounds prove when an unloaded hint cannot displace an already
 resolved boundary, so irrelevant later documents do not delay the range.
 
@@ -1276,6 +1278,9 @@ numbering and range persistence also pass; their captures retain the prior
 checksums, so review round 12 remains applicable. The prior UI sanitizer result
 is reused for unchanged controls; SDK libraries remain uninstrumented. Evidence
 is in `build/pag4/f5/default-ranges/`. Physical acceptance remains pending.
+An eviction regression fails before retaining partial default proofs and passes
+with native, control, packaged FW4 ARM and instrumented renderers; its evidence
+is in `build/pag4/f5/default-proof-cache/`.
 
 ### F5 — canonical source boundaries
 

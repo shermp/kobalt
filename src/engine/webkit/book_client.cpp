@@ -364,6 +364,8 @@ void BookClient::defaultMainBounds(bool filtered,
         finished(unavailable, unavailable);
         return;
     }
+    if (defaultMainProofs_.size() != positions.size())
+        defaultMainProofs_.resize(positions.size());
     const auto starts = source_.mainStarts.size();
     QPointer<BookClient> guard(this);
     using Unknown = QVector<QPair<bool, int>>;
@@ -405,27 +407,34 @@ void BookClient::defaultMainBounds(bool filtered,
             }
             return;
         }
-        guard->sourceBoundary(
-                positions[index], false,
-                [guard, self, index, starts, positions, first, after, foundStart,
-                 unknown](auto value) mutable {
-                    if (!guard)
-                        return;
-                    if (!value.ready()) {
-                        if (value.state() != QueryState::Unsupported)
-                            unknown.append(qMakePair(index < starts,
-                                                     guard->sourceItemIndex(positions[index])));
-                    } else if (index < starts) {
-                        if (value.value() < 1) {
-                            first = qMin(first, value.value());
-                            foundStart = true;
-                        }
-                    } else if (value.value() > first)
-                        after = qMin(after, value.value());
-                    qt::later(0, guard, [self, index, first, after, foundStart, unknown] {
-                        self(self, index + 1, first, after, foundStart, unknown);
-                    });
-                });
+        auto resolved = [guard, self, index, starts, positions, first, after, foundStart,
+                         unknown](auto value) mutable {
+            if (!guard)
+                return;
+            // Default metadata owns its learned proofs. General source-result
+            // eviction must not make an already visited boundary unknown again.
+            if (value.ready() || value.state() == QueryState::Unsupported)
+                guard->defaultMainProofs_[index] = value;
+            if (!value.ready()) {
+                if (value.state() != QueryState::Unsupported)
+                    unknown.append(
+                            qMakePair(index < starts, guard->sourceItemIndex(positions[index])));
+            } else if (index < starts) {
+                if (value.value() < 1) {
+                    first = qMin(first, value.value());
+                    foundStart = true;
+                }
+            } else if (value.value() > first)
+                after = qMin(after, value.value());
+            qt::later(0, guard, [self, index, first, after, foundStart, unknown] {
+                self(self, index + 1, first, after, foundStart, unknown);
+            });
+        };
+        const auto cached = guard->defaultMainProofs_[index];
+        if (cached.ready() || cached.state() == QueryState::Unsupported)
+            resolved(cached);
+        else
+            guard->sourceBoundary(positions[index], false, resolved);
     };
     next(next, 0, starts ? 1.0 : 0.0, 1.0, false, {});
 }

@@ -213,6 +213,7 @@ private:
     QStringList printedDocumentOrder_;
     QHash<QString, Query<retained::SourceExtent>> sourceBoundaries_;
     QStringList sourceBoundaryOrder_;
+    QVector<Query<double>> defaultMainProofs_;
     bool defaultMainReady_ = false;
     double defaultMainFirst_ = 0, defaultMainAfter_ = 1;
 

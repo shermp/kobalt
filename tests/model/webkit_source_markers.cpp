@@ -42,6 +42,7 @@ int main(int argc, char **argv)
     files["book.opf"].replace("</spine>", "<itemref idref='third'/></spine>");
     files["three.xhtml"] =
             "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Third section.</p></body></html>";
+    files["two.xhtml"].replace("</body>", "<span id='end'></span></body>");
     files["nav.xhtml"] =
             "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'>"
             "<body><nav epub:type='toc'><ol><li><a href='one.xhtml#p0'>Part one</a>"
@@ -85,7 +86,7 @@ int main(int argc, char **argv)
             "Could not write unavailable-start EPUB");
     auto deferredFiles = defaultFiles;
     deferredFiles["nav.xhtml"].replace("one.xhtml#p150", "two.xhtml#end");
-    deferredFiles["two.xhtml"].replace("</body>", "<p id='end'>Back matter.</p></body>");
+    deferredFiles["two.xhtml"].replace("<span id='end'></span>", "<p id='end'>Back matter.</p>");
     require(test::writeBook(fixture.path(), "deferred-ranges.epub", deferredFiles),
             "Could not write deferred-range EPUB");
     auto lease = std::make_shared<SourceLease>();
@@ -126,6 +127,9 @@ int main(int argc, char **argv)
                 pages.append(webkit::Source::PrintedPage{ "tail", "13" });
                 source.printedPages[source.spine[1]].append(
                         webkit::Source::PrintedPage{ "missing-print-marker", "unproven" });
+                source.mainStarts = { QString::fromUtf8(source.uris[0]) + "#p15",
+                                      QString::fromUtf8(source.uris[0]) + "#absent" };
+                source.mainEnds = { QString::fromUtf8(source.uris[1]) + "#end" };
                 source.indexSpine();
                 require(source.printedSpineItems == QVector<int>({ 0, 1 }),
                         "Publication marker documents were not indexed in spine order");
@@ -201,6 +205,19 @@ int main(int argc, char **argv)
         bool complete = false;
         client->printedPage(sourcePositionToken(location, fingerprint), [&](QString value) {
             result = std::move(value);
+            complete = true;
+            loop.quit();
+        });
+        if (!complete)
+            loop.exec();
+        return result;
+    };
+    const auto defaultBounds = [&] {
+        QEventLoop loop;
+        QPair<Query<double>, Query<double>> result;
+        bool complete = false;
+        client->defaultMainBounds(false, [&](auto first, auto after) {
+            result = qMakePair(first, after);
             complete = true;
             loop.quit();
         });
@@ -284,6 +301,16 @@ int main(int argc, char **argv)
                         && after[i].source.total == before[i].source.total
                         && after[i].anchor == before[i].anchor,
                 "Source markers depended on layout geometry");
+    const auto partialDefaults = defaultBounds();
+    require(!partialDefaults.first.ready() && !partialDefaults.second.ready(),
+            "An unvisited default end was guessed");
+    for (int i = 0; i < 80; ++i) {
+        auto absent = textAnchor;
+        absent.path.append(1900000 + i);
+        require(boundary(absent).state() == QueryState::Unsupported,
+                "Cannot exercise the bounded source-result cache");
+    }
+    require(historicalLabel(textAnchor) == "12", "Cannot restore the historical-label test point");
     reflow.image = {};
     bool staleCompleted = false;
     bool staleBoundaryCompleted = false;
@@ -311,6 +338,11 @@ int main(int argc, char **argv)
     other.href = client->resources()->spine()[1];
     otherPage = render(QSize(480, 640), 24, other);
     require(printedPage() == "13", "Print label did not continue into the next spine document");
+    const auto learnedDefaults = defaultBounds();
+    require(learnedDefaults.first.ready() && learnedDefaults.second.ready()
+                    && std::abs(learnedDefaults.first.value() - defaultFirst) < 1e-9
+                    && std::abs(learnedDefaults.second.value() - secondSpineEnd) < 1e-9,
+            "Unrelated source lookups evicted an already proved default boundary");
     auto uncached = textAnchor;
     uncached.offset += 2;
     require(historicalLabel(textAnchor) == "12" && historicalLabel(uncached).isEmpty(),
