@@ -110,6 +110,8 @@ struct Package
     QMap<QString, QString> declaredFonts;
     QStringList spine;
     QVector<bool> linearSpine;
+    QVector<QPair<QString, bool>> guide;
+    bool epub3 = false, guideOverflow = false;
 };
 
 using ReadPackageResource = std::function<QByteArray(const QString &, qint64)>;
@@ -184,6 +186,7 @@ bool readPackage(const ReadPackageResource &read, Package &result, bool scoped)
     const QRegularExpression propertySeparator("\\s+");
     bool spineSeen = false, manifestSeen = false;
     int matchingIdentifiers = 0, depth = 0, metadataDepth = -1, manifestDepth = -1, spineDepth = -1;
+    int guideDepth = -1;
 
     while (!package.atEnd()) {
         package.readNext();
@@ -196,6 +199,8 @@ bool readPackage(const ReadPackageResource &read, Package &result, bool scoped)
                 manifestDepth = -1;
             if (depth == spineDepth)
                 spineDepth = -1;
+            if (depth == guideDepth)
+                guideDepth = -1;
             --depth;
             continue;
         }
@@ -211,6 +216,7 @@ bool readPackage(const ReadPackageResource &read, Package &result, bool scoped)
                 || package.namespaceUri() != QStringLiteral("http://www.idpf.org/2007/opf"))
                 return false;
             identifierId = package.attributes().value("unique-identifier").toString();
+            result.epub3 = package.attributes().value("version").toString().startsWith("3.");
         } else if (depth == 2
                    && package.namespaceUri() == QStringLiteral("http://www.idpf.org/2007/opf")
                    && package.name() == QStringLiteral("metadata"))
@@ -222,6 +228,22 @@ bool readPackage(const ReadPackageResource &read, Package &result, bool scoped)
                 return false;
             manifestSeen = true;
             manifestDepth = depth;
+        } else if (scoped && depth == 2 && package.name() == QStringLiteral("guide")
+                   && package.namespaceUri() == QStringLiteral("http://www.idpf.org/2007/opf")) {
+            guideDepth = depth;
+        } else if (scoped && !result.epub3 && depth == guideDepth + 1 && guideDepth == 2
+                   && package.name() == QStringLiteral("reference")
+                   && package.namespaceUri() == QStringLiteral("http://www.idpf.org/2007/opf")) {
+            const auto type = package.attributes().value("type").toString();
+            const auto href = package.attributes().value("href").toString();
+            if ((type == "text" || type == "bibliography" || type == "glossary" || type == "index")
+                && !href.isEmpty() && href.toUtf8().size() <= 2048 && !result.guideOverflow) {
+                if (result.guide.size() == WebResources::maximumMainTextHints) {
+                    result.guide.clear();
+                    result.guideOverflow = true;
+                } else
+                    result.guide.append(qMakePair(href, type == "text"));
+            }
         } else if (depth == 2 && package.name() == QStringLiteral("spine")) {
             spineDepth = depth;
             if (scoped
@@ -508,6 +530,9 @@ std::unique_ptr<WebResources> WebResources::open(const Publication &publication,
     scope->title_ = package.title;
     scope->author_ = package.author;
     scope->language_ = package.language;
+    scope->packagePath_ = package.path;
+    scope->guide_ = package.guide;
+    scope->epub3_ = package.epub3;
     const auto toc = package.items.value(package.toc);
     if (toc.media == QStringLiteral("application/x-dtbncx+xml") && cache->contains(toc.path))
         scope->ncx_ = toc.path;
@@ -564,10 +589,37 @@ QVector<ChapterLink> WebResources::chapters()
 WebResources::Navigation WebResources::navigationData()
 {
     Navigation result;
+    if (lease_->revoked())
+        return result;
+    QSet<QString> spineMembers;
+    for (const auto &href : spine_)
+        spineMembers.insert(href);
+    const auto targetFor = [&](const QString &base, const QString &link) -> QString {
+        QUrl href(link, QUrl::StrictMode);
+        if (!href.isValid() || href.hasQuery())
+            return {};
+        const auto fragment = href.fragment(QUrl::FullyDecoded);
+        href.setFragment(QString());
+        const auto name = link.startsWith('#')
+                ? base
+                : packageMember(base, href.toString(QUrl::FullyEncoded), true);
+        if (fragment.toUtf8().size() > 512 || fragment.contains(QChar(0))
+            || !spineMembers.contains(name))
+            return {};
+        auto target = QUrl::fromEncoded(url(name));
+        if (!fragment.isEmpty())
+            target.setFragment(fragment, QUrl::DecodedMode);
+        return target.toString(QUrl::FullyEncoded);
+    };
+    for (const auto &reference : guide_) {
+        const auto target = targetFor(packagePath_, reference.first);
+        if (!target.isEmpty())
+            (reference.second ? result.mainStarts : result.mainEnds).append(target);
+    }
     const bool ncx = navigation_.isEmpty();
     const auto member = ncx ? ncx_ : navigation_;
     if (member.isEmpty() || lease_->revoked())
-        return result;
+        return lease_->revoked() ? Navigation{} : result;
     // The admitted OPF names the document. Read within the same cache and
     // bound as the package. Only resolved spine members become menu targets.
     const auto bytes = cache_->readBounded(member, packageLimit);
@@ -583,28 +635,30 @@ WebResources::Navigation WebResources::navigationData()
         struct Entry
         {
             QString title, link, fallback;
+            int role = 0;
         };
 
         QVector<Entry> entries;
+        QStringList mainStarts, mainEnds;
+        bool hintOverflow = false, complete = false;
         int depth = 0, navigationDepth = -1, textDepth = -1;
         auto append = [&](const Entry &entry, int level) {
-            QUrl href(entry.link, QUrl::StrictMode);
-            if (!href.isValid() || href.hasQuery())
+            const auto target = targetFor(member, entry.link);
+            if (target.isEmpty())
                 return;
-            const auto fragment = href.fragment(QUrl::FullyDecoded);
-            href.setFragment(QString());
-            const auto name = entry.link.startsWith('#')
-                    ? member
-                    : packageMember(member, href.toString(QUrl::FullyEncoded), true);
+            if (entry.role && !hintOverflow) {
+                if (mainStarts.size() + mainEnds.size() == maximumMainTextHints) {
+                    hintOverflow = true;
+                    mainStarts.clear();
+                    mainEnds.clear();
+                } else
+                    (entry.role == 1 ? mainStarts : mainEnds).append(target);
+            }
             const auto title = entry.title.simplified().isEmpty() ? entry.fallback.simplified()
                                                                   : entry.title.simplified();
-            if (title.isEmpty() || fragment.toUtf8().size() > 512 || fragment.contains(QChar(0))
-                || !spine_.contains(name))
+            if (title.isEmpty())
                 return;
-            auto target = QUrl::fromEncoded(url(name));
-            if (!fragment.isEmpty())
-                target.setFragment(fragment, QUrl::DecodedMode);
-            items.append({ title.left(1024), target.toString(QUrl::FullyEncoded), -1, level });
+            items.append({ title.left(1024), target, -1, level });
         };
         while (!xml.atEnd() && items.size() < maximumChapterEntries && !lease_->revoked()) {
             xml.readNext();
@@ -640,6 +694,20 @@ WebResources::Navigation WebResources::navigationData()
                     && (ncx ? tag == QStringLiteral("content") : tag == QStringLiteral("a"))) {
                     auto &entry = entries.last();
                     entry.link = attributes.value(ncx ? "src" : "href").toString();
+                    if (!ncx && epub3_ && kind == QLatin1String("landmarks")) {
+                        const auto types =
+                                attributes
+                                        .value(QStringLiteral("http://www.idpf.org/2007/ops"),
+                                               QStringLiteral("type"))
+                                        .toString()
+                                        .split(QRegularExpression(QStringLiteral("\\s+")));
+                        entry.role = types.contains("bodymatter") ? 1
+                                : types.contains("backmatter") || types.contains("appendix")
+                                        || types.contains("index") || types.contains("bibliography")
+                                        || types.contains("glossary")
+                                ? 2
+                                : 0;
+                    }
                     if (ncx) {
                         // NCX places the label before the target and before nested rows.
                         append(entry, entries.size() - 1);
@@ -663,12 +731,20 @@ WebResources::Navigation WebResources::navigationData()
                 }
                 if (!entries.isEmpty() && tag == row)
                     entries.removeLast();
-                if (depth == navigationDepth)
+                if (depth == navigationDepth) {
+                    complete = true;
                     break;
+                }
                 --depth;
             }
         }
-        return xml.hasError() || lease_->revoked() ? QVector<ChapterLink>{} : items;
+        if (xml.hasError() || lease_->revoked())
+            return {};
+        if (complete && !hintOverflow) {
+            result.mainStarts.append(mainStarts);
+            result.mainEnds.append(mainEnds);
+        }
+        return items;
     };
     result.chapters = parse(QStringLiteral("toc"));
     result.printedPages = parse(QStringLiteral("page-list"));

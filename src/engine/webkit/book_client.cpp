@@ -326,18 +326,123 @@ void BookClient::sourceBoundary(const QString &target, bool filtered,
         return;
     }
     sourceExtent(target, [this, index, filtered, finished](auto source) {
-        finished(source.valid() ? source_.progress.boundary(index, source.fraction(), filtered)
-                                : Query<double>::pending({ source_.lease->generation(), 0 }));
+        if (source.ready())
+            finished(source_.progress.boundary(index, source.value().fraction(), filtered));
+        else if (source.state() == QueryState::Unsupported)
+            finished(Query<double>::unsupported(source.reason()));
+        else
+            finished(Query<double>::pending({ source_.lease->generation(), 0 }));
     });
 }
 
+void BookClient::defaultMainBounds(bool filtered,
+                                   std::function<void(Query<double>, Query<double>)> finished)
+{
+    if (closing_ || failed_ || source_.lease->revoked())
+        return;
+    if (defaultMainReady_ || !hasDefaultMainBounds()) {
+        const auto project = [this, filtered](double fraction) {
+            const auto target = source_.progress.at(fraction, false);
+            return target.valid()
+                    ? source_.progress.boundary(target.spineIndex, target.fraction, filtered)
+                    : Query<double>::unsupported(
+                              QStringLiteral("Main-text progress is unavailable"));
+        };
+        finished(project(defaultMainFirst_), project(defaultMainAfter_));
+        return;
+    }
+    auto positions = source_.mainStarts;
+    positions.append(source_.mainEnds);
+    if (positions.size() > WebResources::maximumMainTextHints) {
+        finished(Query<double>::unsupported(QStringLiteral("Too many main-text hints")),
+                 Query<double>::unsupported(QStringLiteral("Too many main-text hints")));
+        return;
+    }
+    if (!source_.progress.valid()) {
+        const auto unavailable =
+                Query<double>::unsupported(QStringLiteral("Main-text progress is unavailable"));
+        finished(unavailable, unavailable);
+        return;
+    }
+    const auto starts = source_.mainStarts.size();
+    QPointer<BookClient> guard(this);
+    using Unknown = QVector<QPair<bool, int>>;
+    const auto next = [guard, positions, starts, filtered,
+                       finished](auto self, int index, double first, double after, bool foundStart,
+                                 Unknown unknown) -> void {
+        if (!guard || guard->closing_ || guard->failed_ || guard->source_.lease->revoked())
+            return;
+        if (index == starts && !foundStart)
+            first = 0;
+        if (index == positions.size()) {
+            if (guard->defaultMainReady_) {
+                guard->defaultMainBounds(filtered, finished);
+                return;
+            }
+            bool pending = false;
+            for (const auto &candidate : unknown) {
+                const int item = candidate.second;
+                const auto low = guard->source_.progress.boundary(item, 0, false);
+                const auto high = guard->source_.progress.boundary(item + 1, 0, false);
+                // A later hint cannot displace an already proved earlier boundary.
+                // An end wholly before the body cannot become its excluded passage.
+                if (item < 0 || !low.ready() || !high.ready()
+                    || (candidate.first ? !foundStart || low.value() < first
+                                        : high.value() > first && low.value() < after)) {
+                    pending = true;
+                    break;
+                }
+            }
+            if (pending) {
+                const auto waiting =
+                        Query<double>::pending({ guard->source_.lease->generation(), 0 });
+                finished(waiting, waiting);
+            } else {
+                guard->defaultMainFirst_ = first < after ? first : 0;
+                guard->defaultMainAfter_ = first < after ? after : 1;
+                guard->defaultMainReady_ = true;
+                guard->defaultMainBounds(filtered, finished);
+            }
+            return;
+        }
+        guard->sourceBoundary(
+                positions[index], false,
+                [guard, self, index, starts, positions, first, after, foundStart,
+                 unknown](auto value) mutable {
+                    if (!guard)
+                        return;
+                    if (!value.ready()) {
+                        if (value.state() != QueryState::Unsupported)
+                            unknown.append(qMakePair(index < starts,
+                                                     guard->sourceItemIndex(positions[index])));
+                    } else if (index < starts) {
+                        if (value.value() < 1) {
+                            first = qMin(first, value.value());
+                            foundStart = true;
+                        }
+                    } else if (value.value() > first)
+                        after = qMin(after, value.value());
+                    qt::later(0, guard, [self, index, first, after, foundStart, unknown] {
+                        self(self, index + 1, first, after, foundStart, unknown);
+                    });
+                });
+    };
+    next(next, 0, starts ? 1.0 : 0.0, 1.0, false, {});
+}
+
 void BookClient::sourceExtent(const QString &target,
-                              std::function<void(retained::SourceExtent)> finished)
+                              std::function<void(Query<retained::SourceExtent>)> finished)
 {
     QString fragment;
     const auto anchor = destination(target, source_.resources->fingerprint(), &fragment);
-    if (!anchor.valid() || complete_ || closing_ || failed_) {
-        finished({});
+    if (!anchor.valid()) {
+        finished(Query<retained::SourceExtent>::unsupported(
+                QStringLiteral("The source position is unavailable")));
+        return;
+    }
+    const auto pending = Query<retained::SourceExtent>::pending({ source_.lease->generation(), 0 });
+    if (complete_ || closing_ || failed_) {
+        finished(pending);
         return;
     }
     const auto cached = sourceBoundaries_.constFind(target);
@@ -348,22 +453,27 @@ void BookClient::sourceExtent(const QString &target,
         return;
     }
     if (anchor.href != displayed_.anchor.href) {
-        finished({});
+        finished(pending);
         return;
     }
     if (fragment.isEmpty() && anchor.offset == -1 && anchor.path.isEmpty()
         && displayed_.source.valid()) {
-        const retained::SourceExtent source{ true, 0, displayed_.source.total };
+        const auto source = Query<retained::SourceExtent>::exact(
+                { true, 0, displayed_.source.total }, { source_.lease->generation(), 0 });
         rememberSourceExtent(target, source);
         finished(source);
         return;
     }
-    const auto resolved = [this, target, finished](auto markers) {
-        if (markers.size() != 1 || !markers[0].source.valid()) {
-            finished({});
+    const auto resolved = [this, target, pending, finished](auto markers) {
+        if (markers.size() != 1) {
+            finished(pending);
             return;
         }
-        const auto source = markers[0].source;
+        const auto source = markers[0].source.valid()
+                ? Query<retained::SourceExtent>::exact(markers[0].source,
+                                                       { source_.lease->generation(), 0 })
+                : Query<retained::SourceExtent>::unsupported(
+                          QStringLiteral("The source position is unavailable"));
         rememberSourceExtent(target, source);
         finished(source);
     };
@@ -373,7 +483,7 @@ void BookClient::sourceExtent(const QString &target,
         sourceMarkers({ fragment }, resolved);
 }
 
-void BookClient::rememberSourceExtent(const QString &target, retained::SourceExtent source)
+void BookClient::rememberSourceExtent(const QString &target, Query<retained::SourceExtent> source)
 {
     sourceBoundaries_.insert(target, source);
     sourceBoundaryOrder_.removeAll(target);
@@ -396,7 +506,7 @@ void BookClient::printedPage(const QString &position, std::function<void(QString
             finished({});
             return;
         }
-        printedPageAt(href, source, finished);
+        printedPageAt(href, source.ready() ? source.value() : retained::SourceExtent{}, finished);
     });
 }
 

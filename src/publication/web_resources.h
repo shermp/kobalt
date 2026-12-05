@@ -17,9 +17,12 @@ class SourceLease;
 class WebResources
 {
 public:
+    static constexpr int maximumMainTextHints = 64;
+
     struct Navigation
     {
         QVector<ChapterLink> chapters, printedPages, landmarks;
+        QStringList mainStarts, mainEnds;
     };
 
     struct Resource
@@ -96,12 +99,15 @@ private:
     QStringList spine_;
     QVector<bool> linearSpine_;
     QString navigation_, ncx_, title_, author_, language_;
+    QString packagePath_;
+    QVector<QPair<QString, bool>> guide_;
     QMap<QByteArray, Member> members_;
     std::shared_ptr<ResourceCache> cache_;
     std::shared_ptr<SourceLease> lease_;
     qint64 servedBytes_ = 0;
     int requests_ = 0;
     bool hasEmbeddedFonts_ = false;
+    bool epub3_ = false;
     int searchItem_ = -1;
     QVector<SearchBlock> searchBlocks_;
     QMap<QByteArray, QPair<int, int>> indexedElements_;

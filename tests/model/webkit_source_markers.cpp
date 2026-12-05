@@ -51,6 +51,43 @@ int main(int argc, char **argv)
             "<nav epub:type='page-list'><ol><li><a href='one.xhtml#p0'>iv</a></li>"
             "<li><a href='one.xhtml#p90'>12</a></li></ol></nav></body></html>";
     require(test::writeBook(fixture.path(), "markers.epub", files), "Could not write source EPUB");
+    auto defaultFiles = files;
+    defaultFiles["book.opf"].replace("idref='two'", "idref='two' linear='no'");
+    defaultFiles["nav.xhtml"].replace("<li><a href='two.xhtml'>Other</a></li>",
+                                      "<li><a href='two.xhtml'>Other</a></li>"
+                                      "<li><a href='three.xhtml'>Tail</a></li>");
+    defaultFiles["nav.xhtml"].replace(
+            "</body>",
+            "<nav epub:type='landmarks'><ol>"
+            "<li><a epub:type='backmatter' href='one.xhtml#p150'>Back</a></li>"
+            "<li><a epub:type='bodymatter' href='one.xhtml#p15'>Body</a></li>"
+            "<li><a epub:type='bodymatter' href='one.xhtml#absent'>Missing body</a></li>"
+            "<li><a epub:type='index' href='one.xhtml#p0'>Front index</a></li>"
+            "<li><a epub:type='bodymatter' href='three.xhtml#later-body'>Later body</a></li>"
+            "<li><a epub:type='index' href='three.xhtml#later-index'>Later index</a></li>"
+            "</ol></nav></body>");
+    require(test::writeBook(fixture.path(), "default-ranges.epub", defaultFiles),
+            "Could not write default-range EPUB");
+    auto guideFiles = defaultFiles;
+    guideFiles["book.opf"].replace("version='3.0'", "version='2.0'");
+    guideFiles["book.opf"].replace(
+            "</package>",
+            "<guide><reference type='index' href='one.xhtml#p0'/>"
+            "<reference type='bibliography' href='one.xhtml#p150'/>"
+            "<reference type='text' href='one.xhtml#p15'/></guide></package>");
+    require(test::writeBook(fixture.path(), "guide-ranges.epub", guideFiles),
+            "Could not write EPUB 2 default-range EPUB");
+    auto missingStartFiles = defaultFiles;
+    missingStartFiles["nav.xhtml"].replace("href='one.xhtml#p15'", "href='one.xhtml#absent-start'");
+    missingStartFiles["nav.xhtml"].replace(
+            "<li><a epub:type='bodymatter' href='three.xhtml#later-body'>Later body</a></li>", "");
+    require(test::writeBook(fixture.path(), "missing-start-ranges.epub", missingStartFiles),
+            "Could not write unavailable-start EPUB");
+    auto deferredFiles = defaultFiles;
+    deferredFiles["nav.xhtml"].replace("one.xhtml#p150", "two.xhtml#end");
+    deferredFiles["two.xhtml"].replace("</body>", "<p id='end'>Back matter.</p></body>");
+    require(test::writeBook(fixture.path(), "deferred-ranges.epub", deferredFiles),
+            "Could not write deferred-range EPUB");
     auto lease = std::make_shared<SourceLease>();
     webkit::Source source;
     source.lease = lease;
@@ -177,6 +214,12 @@ int main(int argc, char **argv)
     const QStringList fragments = { "",       "p0",     "p90", "tail", QString::fromUtf8("尾"),
                                     "absent", "outside" };
     const auto before = markers(fragments);
+    const auto defaultMarkers = markers({ "p15", "p150" });
+    require(defaultMarkers.size() == 2 && defaultMarkers[0].source.valid()
+                    && defaultMarkers[1].source.valid(),
+            "Default source-range markers are unavailable");
+    const double defaultFirst = firstSpineEnd * defaultMarkers[0].source.fraction();
+    const double defaultAfter = firstSpineEnd * defaultMarkers[1].source.fraction();
     const auto later = markers({ "p120" });
     require(later.size() == 1 && later[0].source.valid(), "Later chapter marker is unavailable");
     const double mainEnd = firstSpineEnd * later[0].source.fraction();
@@ -209,11 +252,16 @@ int main(int argc, char **argv)
             "Historical print labels used the displayed passage instead of the requested source");
     auto badAnchor = before[2].anchor;
     badAnchor.path.append(2000000);
-    require(!boundary(badAnchor).ready(), "An absent native element invented a source boundary");
+    require(boundary(badAnchor).state() == QueryState::Unsupported,
+            "An absent native element stayed pending after native confirmation");
     badAnchor = textAnchor;
     badAnchor.offset = 2000000;
     require(!boundary(badAnchor).ready(),
             "An absent native text offset invented a source boundary");
+    auto unloaded = textAnchor;
+    unloaded.href = client->resources()->spine().last();
+    require(boundary(unloaded).state() == QueryState::PendingLayout,
+            "An unloaded document was confused with a confirmed-invalid source target");
     QStringList oversized;
     for (int i = 0; i < 17; ++i)
         oversized.append(QStringLiteral("p0"));
@@ -450,7 +498,119 @@ int main(int argc, char **argv)
     session.reset();
     ReaderSession::drain([&] { drained.quit(); });
     drained.exec();
-    qInfo("Native publisher source markers: bounded DOM resolution and reflow stability passed");
+    const auto openDefaults = [&](const QString &name, QJsonObject state = {},
+                                  bool waitForRange = true) {
+        session = std::make_unique<ReaderSession>(test::readerFonts(), test::readerPlaceholder());
+        const auto sourcePath = fixture.filePath(name);
+        const auto access = std::make_shared<SourceLease>();
+        OpenRequest input{ sourcePath,
+                           sourcePath,
+                           QSize(480, 640),
+                           state,
+                           {},
+                           access,
+                           localResourceFactory(sourcePath, access) };
+        input.backend = renderingEngine::Backend::WebKit;
+        input.webKitRenderer = QString::fromLocal8Bit(argv[1]);
+        session->updated = [&] {
+            if (!session->busy() && session->mainSourceProgress().ready())
+                reading.quit();
+        };
+        session->open(std::move(input), [&](OpeningResult result) {
+            require(result.ready(), "Cannot open native publication defaults");
+            if (!waitForRange)
+                reading.quit();
+        });
+        reading.exec();
+    };
+    const auto closeDefaults = [&] {
+        session.reset();
+        ReaderSession::drain([&] { drained.quit(); });
+        drained.exec();
+    };
+    openDefaults("default-ranges.epub");
+    require(session->hasMainTextBoundary() && session->mainTextMarks().isEmpty()
+                    && session->mainProgress() == 0 && session->mainPages() == 0
+                    && !session->webKitMainMarksChanged(),
+            "Publication defaults became manual marks or invented main-text page counts");
+    require(session->goToFraction((defaultFirst + defaultAfter) / 2),
+            "Cannot navigate inside the publication's default range");
+    reading.exec();
+    const auto expectedDefault = [&] {
+        return qBound(0.0,
+                      (session->progressFraction() - defaultFirst) / (defaultAfter - defaultFirst),
+                      1.0);
+    };
+    require(std::abs(session->mainProgress() - expectedDefault()) < 1e-9,
+            "Default range used NAV order or retained a front-matter index as its end");
+    const auto defaultImage = session->image().copy();
+    const auto defaultLayout = session->layoutRevision();
+    const auto defaultProgress = session->mainProgress();
+    require(mark(1, true) && session->mainTextMarks().contains("start") && mark(1, true, true)
+                    && session->mainTextMarks().isEmpty()
+                    && std::abs(session->mainProgress() - defaultProgress) < 1e-9,
+            "Restoring the default start used the whole-volume start");
+    require(mark(0, false) && mark(0, false, true)
+                    && std::abs(session->mainProgress() - defaultProgress) < 1e-9,
+            "Restoring the default end used the whole-volume end");
+    require(!mark(3, true), "An unmarked start after the default end was accepted");
+    require(mark(4, false)
+                    && std::abs(session->mainProgress()
+                                - (session->progressFraction() - defaultFirst) / (1 - defaultFirst))
+                            < 1e-9,
+            "An explicit end-of-book mark was confused with the publication's default end");
+    require(mark(3, true) && session->mainTextMarks().contains("end") && !mark(4, true),
+            "Moving a manual start did not revalidate the restored default end");
+    require(mark(3, true, true) && mark(4, false, true) && session->mainTextMarks().isEmpty()
+                    && session->image() == defaultImage
+                    && session->layoutRevision() == defaultLayout,
+            "Manual/default boundary changes rendered or moved the reading page");
+    session->editAppearance(
+            appearance::Patch(qt::object({ { "hide_nonlinear_fragments", true } })));
+    reading.exec();
+    require(session->state().value("hide_nonlinear_fragments").toBool()
+                    && std::abs(session->mainProgress() - defaultProgress) < 1e-9,
+            "Filtering a non-linear section changed the cached default source range");
+    closeDefaults();
+    openDefaults("guide-ranges.epub");
+    require(session->goToFraction((defaultFirst + defaultAfter) / 2),
+            "Cannot inspect the EPUB 2 guide range");
+    reading.exec();
+    require(std::abs(session->mainProgress() - expectedDefault()) < 1e-9
+                    && session->mainTextMarks().isEmpty(),
+            "EPUB 2 guide defaults did not reach the native source range");
+    closeDefaults();
+    openDefaults("missing-start-ranges.epub");
+    require(session->goToFraction(defaultAfter / 2), "Cannot inspect an unavailable default start");
+    reading.exec();
+    require(std::abs(session->mainProgress() - session->progressFraction() / defaultAfter) < 1e-9,
+            "Confirmed-invalid start hints blocked the usable default end");
+    closeDefaults();
+    openDefaults("deferred-ranges.epub", {}, false);
+    require(session->hasMainTextBoundary() && !session->mainSourceProgress().ready()
+                    && session->mainTextMarks().isEmpty() && actions(0).isEmpty(),
+            "An unloaded default fragment was guessed or stored as a manual choice");
+    auto deferredState = session->state();
+    deferredState["fingerprint"] = QString::fromLatin1(session->sourceHash());
+    QJsonObject manual;
+    const auto links = session->chapters();
+    for (const auto &side : { qMakePair(QString("start"), 0), qMakePair(QString("end"), 2) }) {
+        const auto &link = links[side.second];
+        manual[side.first] = qt::object({ { "index", side.second },
+                                          { "title", link.title },
+                                          { "position", link.position } });
+    }
+    deferredState["main_text_marks"] = manual;
+    require(session->goToChapter(3), "Cannot visit the deferred default fragment");
+    reading.exec();
+    require(session->mainSourceProgress().ready() && session->mainTextMarks().isEmpty(),
+            "Visiting a default fragment did not resolve the publication range");
+    closeDefaults();
+    openDefaults("deferred-ranges.epub", deferredState);
+    require(session->mainTextMarks() == manual && session->mainSourceProgress().ready(),
+            "An unloaded default prevented two valid manual sides from reopening");
+    closeDefaults();
+    qInfo("Native publisher source markers, labels and source main-text ranges passed");
     QTimer::singleShot(0, &app, &QCoreApplication::quit);
     return app.exec();
 }

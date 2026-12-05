@@ -201,6 +201,7 @@ void checkWebResources(const QString &fixture, const QString &scratch)
         return openLocalWebResources(scratch, std::move(resourceLease), &error);
     };
     auto navigationOpf = opf;
+    navigationOpf.replace("<package ", "<package version='3.0' ");
     navigationOpf.replace("</manifest>",
                           "<item id='nav' href='nav.xhtml' media-type='application/xhtml+xml' "
                           "properties='nav'/></manifest>");
@@ -238,7 +239,8 @@ void checkWebResources(const QString &fixture, const QString &scratch)
                         && QUrl(data.printedPages[2].position).fragment(QUrl::FullyDecoded)
                                 == QString::fromUtf8("p-𐐀")
                         && data.landmarks.first().position == base + "#main"
-                        && data.printedPages[0].page == -1,
+                        && data.mainStarts == QStringList({ base + "#main" })
+                        && data.mainEnds.isEmpty() && data.printedPages[0].page == -1,
                 "Publisher labels lost their source target or acquired layout page numbers");
 #ifdef KOBALT_WITH_WEBKIT
         OpeningJob opening;
@@ -248,9 +250,62 @@ void checkWebResources(const QString &fixture, const QString &scratch)
         const auto output = runWebKitOpening(opening);
         require(output.outcome.ready() && output.frame.chapters.size() == 1
                         && output.frame.printedPages.size() == 3
-                        && output.frame.landmarks.size() == 1,
+                        && output.frame.landmarks.size() == 1
+                        && output.webSource.mainStarts.size() == 1,
                 "Native opening did not deliver admitted publisher navigation to the shared UI");
 #endif
+    }
+    files["OPS/nav.xhtml"] = navigationHead
+            + "<nav epub:type='landmarks'><ol>"
+              "<li><a epub:type='bibliography backmatter' href='ch%20ap.xhtml#back'>Back</a></li>"
+              "<li><a epub:type='bodymatter' href='ch%20ap.xhtml#body'></a></li>"
+              "<li><a type='bodymatter' href='ch%20ap.xhtml#unprefixed'>Wrong type</a></li>"
+              "<li><a xmlns:other='urn:other' other:type='bodymatter' "
+              "href='ch%20ap.xhtml#wrong-namespace'>Wrong namespace</a></li>"
+              "<li><a epub:type='bodymatter' href='https://example.org/book'>Remote</a></li>"
+              "</ol></nav></body></html>";
+    {
+        auto navigation = openSynthetic(navigationOpf);
+        const auto data = navigation->navigationData();
+        const auto base = QString::fromLatin1(navigation->url("OPS/ch ap.xhtml"));
+        require(data.mainStarts == QStringList({ base + "#body" })
+                        && data.mainEnds == QStringList({ base + "#back" }),
+                "Main-text hints lost namespace, unlabeled-target or admission rules");
+    }
+    files["OPS/nav.xhtml"] = navigationHead
+            + "<nav epub:type='landmarks'><ol><li><a epub:type='bodymatter' "
+              "href='ch%20ap.xhtml#body'>Body</a></li><broken";
+    {
+        auto navigation = openSynthetic(navigationOpf);
+        const auto data = navigation->navigationData();
+        require(data.mainStarts.isEmpty() && data.mainEnds.isEmpty(),
+                "Malformed landmarks published partial main-text hints");
+    }
+    files["OPS/nav.xhtml"] = navigationHead + "<nav epub:type='landmarks'><ol>"
+            + QByteArray("<li><a epub:type='bodymatter' href='ch%20ap.xhtml#body'>Body</a></li>")
+                      .repeated(WebResources::maximumMainTextHints + 1)
+            + "</ol></nav></body></html>";
+    {
+        auto navigation = openSynthetic(navigationOpf);
+        const auto data = navigation->navigationData();
+        require(data.mainStarts.isEmpty() && data.mainEnds.isEmpty(),
+                "Excessive main-text hints produced a partial default range");
+    }
+    auto guideOpf = opf;
+    guideOpf.replace("<package ", "<package version='2.0' ");
+    guideOpf.replace("</package>",
+                     "<guide><reference type='index' href='ch%20ap.xhtml#front'/>"
+                     "<reference type='text' href='ch%20ap.xhtml#body'/>"
+                     "<reference type='bibliography' href='ch%20ap.xhtml#back'/>"
+                     "<reference type='cover' href='ch%20ap.xhtml#cover'/>"
+                     "<reference type='text' href='https://example.org/book'/></guide></package>");
+    {
+        auto navigation = openSynthetic(guideOpf);
+        const auto data = navigation->navigationData();
+        const auto base = QString::fromLatin1(navigation->url("OPS/ch ap.xhtml"));
+        require(data.mainStarts == QStringList({ base + "#body" })
+                        && data.mainEnds == QStringList({ base + "#front", base + "#back" }),
+                "EPUB 2 guide defaults were lost without a navigation document");
     }
     files["OPS/nav.xhtml"] = navigationHead + contents + "<broken";
     {

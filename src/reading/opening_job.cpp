@@ -546,6 +546,8 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
             output.frame.chapters = navigation.chapters;
             output.frame.printedPages = navigation.printedPages;
             output.frame.landmarks = navigation.landmarks;
+            source.mainStarts = navigation.mainStarts;
+            source.mainEnds = navigation.mainEnds;
             for (const auto &page : navigation.printedPages) {
                 const QUrl target(page.position);
                 auto href = target.path(QUrl::FullyDecoded);

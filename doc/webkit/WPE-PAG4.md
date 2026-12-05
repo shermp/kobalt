@@ -1113,7 +1113,8 @@ so a malformed optional tail does not discard a completed table of contents.
 
 Navigation destinations use admitted metadata directly. Current printed labels
 also use the native source-marker query described below. Manual main-text
-boundaries use the same source index; automatic defaults remain separate work.
+boundaries and explicit publication defaults use the same source index, as
+described below.
 No SDK, layout algorithm or saved-data format changes are
 needed for these controls.
 
@@ -1141,8 +1142,8 @@ limited to 16 IDs of at most 512 UTF-8 bytes each, with bounded source paths and
 extents. Host replies belong to the displayed revision; foreground reflow
 discards a superseded query. This is the source-resolution foundation for
 current publisher labels and main-text boundaries. The current-label consumer is
-described below, followed by manual main-text ranges. Automatic defaults remain
-separate work. Saved source
+described below, followed by manual main-text ranges and publication defaults.
+Saved source
 locations, SDK inputs and pagination are unchanged.
 
 Focused host checks pass with native, control, packaged ARM and ASan/UBSan
@@ -1213,8 +1214,9 @@ an existing start forward restores the default end. Saved format and cache
 versions remain unchanged. The asynchronous checkpoint writer saves changed or
 cleared choices even without a reading move, preserving the latest supported
 record. Close-and-reopen checks exercise both paths in the shared reader window.
-Automatic publication boundaries, main-text finish
-acceptance and the remaining navigation features are still outstanding.
+Explicit publication defaults are described below. Inline semantic and narrative
+boundary detection, main-text finish acceptance and the remaining navigation
+features are still outstanding.
 
 Qt 5 syntax, source guards, quick native checks and the shared book-checkpoint
 tests pass. Native navigation captures cover the supported display variants;
@@ -1230,6 +1232,50 @@ and corrected to match Blaze's existing boundary. The ordinary mark-and-navigate
 regression passes with native, control, FW4 ARM and instrumented native renderers,
 alongside full-session and quick native checks. Evidence is in
 `build/pag4/f5/trailing-boundary/`.
+
+### F5: explicit publication main-text defaults
+
+The existing package and navigation parser supplies EPUB 3 landmark and EPUB 2
+guide hints on the opening worker. Native defaults recognize `bodymatter`,
+`backmatter`, `appendix`, `index`, `bibliography` and `glossary` landmark semantics;
+the legacy guide recognizes `text`, `bibliography`, `glossary` and `index`.
+Only admitted spine targets qualify. Unlabeled anchors can still supply hints;
+namespaced semantics and URL checks remain strict. An excessive hint group is
+ignored rather than used partially. No spine-content parser or extra WebView
+is introduced.
+
+Source order selects the earliest usable start and the earliest excluded
+passage after it, independently of NAV order. A front-matter index cannot become
+the end of a later body. Body targets resolve from admission metadata; fragment
+targets use the native DOM. Confirmed-unavailable targets are distinct from
+pending queries and share the bounded source-query cache. Invalid IDs are ignored.
+Spine interval bounds prove when an unloaded hint cannot displace an already
+resolved boundary, so irrelevant later documents do not delay the range.
+
+Relevant unloaded fragments remain deferred, retaining whole-volume source
+progress in the meantime. Two explicit manual sides can reopen without waiting
+for those defaults. A reset or a changed start that restores the default end
+must still produce a valid range, following Blaze's existing action contract.
+An explicit manual end of book stays distinct from an absent manual end.
+Resolved default bounds are cached as source fractions and projected through
+the selected non-linear flow without changing the stable byte weights.
+
+Defaults remain disposable metadata, not manual choices or saved fields. The
+record format, renderer bundle and wire version remain unchanged. Cached DOM
+content and pagination geometry are unchanged, so no parsed-document or rendering
+cache policy is invalidated. Inline EPUB semantics and narrative inference are
+still separate work; this is explicit metadata support rather than complete
+automatic-boundary parity with Blaze.
+
+Public metadata checks pass normally and under ASan/UBSan. Native, control,
+packaged FW4 ARM and instrumented source-session checks cover both EPUB versions,
+manual/reset interactions and deferred hints. The confirmed-invalid-target case
+was reproduced before the query-state refinement. Full-session contracts, Qt 5
+syntax, source guards, formatting and quick native checks pass. Shared-window
+numbering and range persistence also pass; their captures retain the prior
+checksums, so review round 12 remains applicable. The prior UI sanitizer result
+is reused for unchanged controls; SDK libraries remain uninstrumented. Evidence
+is in `build/pag4/f5/default-ranges/`. Physical acceptance remains pending.
 
 ### F5 — canonical source boundaries
 

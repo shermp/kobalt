@@ -1593,28 +1593,39 @@ void ReaderSession::webKitMainBounds(const QJsonObject &marks, bool filtered,
     const auto job = revision;
     const auto lease = lease_;
     const LayoutGeneration generation{ lease->generation(), 0 };
-    const auto first =
-            webKitChapterBoundary(markedWebKitChapter(frame.chapters, marks, true), false);
-    const auto after =
-            webKitChapterBoundary(markedWebKitChapter(frame.chapters, marks, false), true);
+    const int startIndex = markedWebKitChapter(frame.chapters, marks, true);
+    const int endIndex = markedWebKitChapter(frame.chapters, marks, false);
+    const auto first = webKitChapterBoundary(startIndex, false);
+    const auto after = webKitChapterBoundary(endIndex, true);
     QPointer<ReaderSession> guard(this);
-    const auto gotFirst = [guard, job, lease, generation, after, filtered,
-                           finished](Query<double> start) {
+    const auto defaults = [guard, job, lease, generation, first, after, endIndex, filtered,
+                           finished](Query<double> defaultFirst, Query<double> defaultAfter) {
         if (!guard || guard->revision != job || guard->lease_ != lease || lease->revoked())
             return;
-        const auto gotAfter = [guard, job, lease, start, finished](Query<double> end) {
-            if (guard && guard->revision == job && guard->lease_ == lease && !lease->revoked())
-                finished(start, end);
+        const auto gotFirst = [guard, job, lease, generation, after, endIndex, filtered,
+                               defaultAfter, finished](Query<double> start) {
+            if (!guard || guard->revision != job || guard->lease_ != lease || lease->revoked())
+                return;
+            const auto gotAfter = [guard, job, lease, start, finished](Query<double> end) {
+                if (guard && guard->revision == job && guard->lease_ == lease && !lease->revoked())
+                    finished(start, end);
+            };
+            if (endIndex < 0)
+                gotAfter(defaultAfter);
+            else if (after.isEmpty())
+                gotAfter(Query<double>::estimated(1, QueryBasis::Bytes, generation));
+            else
+                guard->webKitClient_->sourceBoundary(after, filtered, gotAfter);
         };
-        if (after.isEmpty())
-            gotAfter(Query<double>::estimated(1, QueryBasis::Bytes, generation));
+        if (first.isEmpty())
+            gotFirst(defaultFirst);
         else
-            guard->webKitClient_->sourceBoundary(after, filtered, gotAfter);
+            guard->webKitClient_->sourceBoundary(first, filtered, gotFirst);
     };
-    if (first.isEmpty())
-        gotFirst(Query<double>::estimated(0, QueryBasis::Bytes, generation));
+    if (startIndex >= 0 && endIndex >= 0)
+        defaults({}, {}); // Both manual sides are independent of publication hints.
     else
-        webKitClient_->sourceBoundary(first, filtered, gotFirst);
+        webKitClient_->defaultMainBounds(filtered, defaults);
 }
 
 void ReaderSession::refreshWebKitMainRange()
@@ -1623,7 +1634,8 @@ void ReaderSession::refreshWebKitMainRange()
         return;
     const auto marks = mainTextMarks();
     const bool bounded = markedWebKitChapter(frame.chapters, marks, true) >= 0
-            || markedWebKitChapter(frame.chapters, marks, false) >= 0;
+            || markedWebKitChapter(frame.chapters, marks, false) >= 0
+            || webKitClient_->hasDefaultMainBounds();
     frame.state["main_text_bounded"] = bounded;
     frame.mainSourceProgress = sourceProgress();
     if (!bounded)
@@ -1643,7 +1655,8 @@ void ReaderSession::refreshWebKitMainRange()
             repaired.remove(markedWebKitChapter(guard->frame.chapters, marks, false) >= 0
                                     ? "end"
                                     : "start");
-            guard->applyChapterMarks(repaired);
+            if (repaired != marks)
+                guard->applyChapterMarks(repaired);
             return;
         }
         const bool filtered = guard->frame.state.value("hide_nonlinear_fragments").toBool();
@@ -1675,85 +1688,95 @@ void ReaderSession::webKitChapterBoundaryActions(
     const auto original = mainTextMarks();
     const auto job = revision;
     QPointer<ReaderSession> guard(this);
-    webKitMainBounds(
-            original, false,
-            [guard, job, index, original, firstTarget, afterTarget, finished](auto oldFirst,
-                                                                              auto oldAfter) {
-                if (!guard || guard->revision != job || guard->mainTextMarks() != original)
+    const auto current = [guard, job, original] {
+        return guard && guard->currentSourceFrame(job) && guard->mainTextMarks() == original;
+    };
+
+    struct Inputs
+    {
+        Query<double> defaultFirst, defaultAfter, oldFirst, oldAfter, entryFirst;
+    };
+
+    const auto inputs = std::make_shared<Inputs>();
+    const auto create = [guard, index, original, current, inputs,
+                         finished](Query<double> entryAfter) {
+        if (!current())
+            return;
+        const auto value = [](const Query<double> &query) {
+            return query.ready() ? query.value() : -1;
+        };
+        QVector<ChapterBoundaryAction> actions;
+        for (bool start : { true, false }) {
+            const auto key = start ? "start" : "end";
+            for (bool reset : { false, true }) {
+                auto marks = original;
+                double first = value(inputs->oldFirst), after = value(inputs->oldAfter);
+                if (reset) {
+                    if (!marks.contains(key))
+                        continue;
+                    marks.remove(key);
+                    (start ? first : after) =
+                            value(start ? inputs->defaultFirst : inputs->defaultAfter);
+                } else {
+                    if (!inputs->entryFirst.ready()
+                        || (!start
+                            && (!entryAfter.ready()
+                                || inputs->entryFirst.value() >= entryAfter.value())))
+                        continue;
+                    const auto &link = guard->frame.chapters[index];
+                    // Blaze reconstructs its anchor from this supported index/title fallback.
+                    marks[key] = qt::object({ { "index", index },
+                                              { "title", link.title },
+                                              { "position", link.position } });
+                    if (start) {
+                        first = inputs->entryFirst.value();
+                        const bool later =
+                                markedWebKitChapter(guard->frame.chapters, original, true) >= 0
+                                && inputs->oldFirst.ready() && first > inputs->oldFirst.value();
+                        if (marks.contains("end") && (later || (after >= 0 && first >= after))) {
+                            marks.remove("end");
+                            after = value(inputs->defaultAfter);
+                        }
+                    } else
+                        after = entryAfter.value();
+                }
+                if (first < 0 || after < 0 || first >= after)
+                    continue;
+                actions.append({ start, reset, [guard, current, marks] {
+                                    if (!current())
+                                        return false;
+                                    guard->applyChapterMarks(marks);
+                                    return true;
+                                } });
+            }
+        }
+        finished(actions);
+    };
+    const auto gotEntry = [guard, current, inputs, afterTarget, create](Query<double> first) {
+        if (!current())
+            return;
+        inputs->entryFirst = first;
+        if (afterTarget.isEmpty())
+            create(Query<double>::estimated(1, QueryBasis::Bytes,
+                                            { guard->lease_->generation(), 0 }));
+        else
+            guard->webKitClient_->sourceBoundary(afterTarget, false, create);
+    };
+    const auto gotOriginal = [guard, current, inputs, firstTarget, gotEntry](auto first,
+                                                                             auto after) {
+        if (!current())
+            return;
+        inputs->oldFirst = first;
+        inputs->oldAfter = after;
+        guard->webKitClient_->sourceBoundary(firstTarget, false, gotEntry);
+    };
+    webKitClient_->defaultMainBounds(
+            false, [guard, current, inputs, original, gotOriginal](auto first, auto after) {
+                if (!current())
                     return;
-                guard->webKitClient_->sourceBoundary(
-                        firstTarget, false,
-                        [guard, job, index, original, oldFirst, oldAfter, afterTarget,
-                         finished](auto entryFirst) {
-                            if (!guard || guard->revision != job
-                                || guard->mainTextMarks() != original)
-                                return;
-                            const auto create = [guard, job, index, original, oldFirst, oldAfter,
-                                                 entryFirst, finished](Query<double> entryAfter) {
-                                if (!guard || guard->revision != job
-                                    || guard->mainTextMarks() != original)
-                                    return;
-                                QVector<ChapterBoundaryAction> actions;
-                                for (bool start : { true, false }) {
-                                    const auto key = start ? "start" : "end";
-                                    for (bool reset : { false, true }) {
-                                        auto marks = original;
-                                        double first = oldFirst.ready() ? oldFirst.value() : -1;
-                                        double after = oldAfter.ready() ? oldAfter.value() : -1;
-                                        if (reset) {
-                                            if (!marks.contains(key))
-                                                continue;
-                                            marks.remove(key);
-                                            (start ? first : after) = start ? 0 : 1;
-                                        } else {
-                                            if (!entryFirst.ready()
-                                                || (!start
-                                                    && (!entryAfter.ready()
-                                                        || entryFirst.value()
-                                                                >= entryAfter.value())))
-                                                continue;
-                                            const auto &link = guard->frame.chapters[index];
-                                            // Omitting a Blaze-specific anchor keeps the existing
-                                            // index/title fallback usable when switching engines.
-                                            marks[key] =
-                                                    qt::object({ { "index", index },
-                                                                 { "title", link.title },
-                                                                 { "position", link.position } });
-                                            if (start) {
-                                                first = entryFirst.value();
-                                                if ((markedWebKitChapter(guard->frame.chapters,
-                                                                         original, true)
-                                                             >= 0
-                                                     && oldFirst.ready()
-                                                     && first > oldFirst.value())
-                                                    || (after >= 0 && first >= after)) {
-                                                    marks.remove("end");
-                                                    after = 1;
-                                                }
-                                            } else
-                                                after = entryAfter.value();
-                                        }
-                                        if ((!reset && (first < 0 || after < 0))
-                                            || (first >= 0 && after >= 0 && first >= after))
-                                            continue;
-                                        actions.append(
-                                                { start, reset, [guard, job, original, marks] {
-                                                     if (!guard || !guard->currentSourceFrame(job)
-                                                         || guard->mainTextMarks() != original)
-                                                         return false;
-                                                     guard->applyChapterMarks(marks);
-                                                     return true;
-                                                 } });
-                                    }
-                                }
-                                finished(actions);
-                            };
-                            if (afterTarget.isEmpty())
-                                create(Query<double>::estimated(
-                                        1, QueryBasis::Bytes, { guard->lease_->generation(), 0 }));
-                            else
-                                guard->webKitClient_->sourceBoundary(afterTarget, false, create);
-                        });
+                inputs->defaultFirst = first;
+                inputs->defaultAfter = after;
+                guard->webKitMainBounds(original, false, gotOriginal);
             });
 }
 

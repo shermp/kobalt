@@ -43,6 +43,7 @@ struct Source
     QByteArray userStyleSheet;
     SpineProgress progress;
     QHash<QString, QVector<PrintedPage>> printedPages;
+    QStringList mainStarts, mainEnds;
     QHash<QByteArray, int> uriIndices;
     QHash<QString, int> hrefIndices;
     QVector<int> printedSpineItems;
@@ -151,6 +152,13 @@ public:
     // DOM or a prior result, independently of pagination.
     void sourceBoundary(const QString &target, bool hideNonlinear,
                         std::function<void(Query<double>)>);
+
+    bool hasDefaultMainBounds() const
+    {
+        return !source_.mainStarts.isEmpty() || !source_.mainEnds.isEmpty();
+    }
+
+    void defaultMainBounds(bool hideNonlinear, std::function<void(Query<double>, Query<double>)>);
     void searchText(const QString &, SearchCursor, SearchScope, bool first,
                     std::shared_ptr<std::atomic_bool>, std::function<void(SearchBatch)>);
     // Close detaches completions immediately. The object deletes itself after
@@ -185,8 +193,8 @@ private:
 
     void startQuery(spike::Type, std::string, std::function<void(QueryReply)>);
     void sourceAnchors(const QVector<Location> &, std::function<void(QVector<SourceMarker>)>);
-    void sourceExtent(const QString &, std::function<void(retained::SourceExtent)>);
-    void rememberSourceExtent(const QString &, retained::SourceExtent);
+    void sourceExtent(const QString &, std::function<void(Query<retained::SourceExtent>)>);
+    void rememberSourceExtent(const QString &, Query<retained::SourceExtent>);
     void printedPageAt(const QString &href, retained::SourceExtent, std::function<void(QString)>);
     QString previousPrintedPage(const QString &href) const;
     void finishQuery(QueryReply = {});
@@ -203,8 +211,10 @@ private:
                             retained::SourceExtent, std::function<void(QString)>);
     QHash<QString, std::shared_ptr<PrintedDocument>> printedDocuments_;
     QStringList printedDocumentOrder_;
-    QHash<QString, retained::SourceExtent> sourceBoundaries_;
+    QHash<QString, Query<retained::SourceExtent>> sourceBoundaries_;
     QStringList sourceBoundaryOrder_;
+    bool defaultMainReady_ = false;
+    double defaultMainFirst_ = 0, defaultMainAfter_ = 1;
 
     std::unique_ptr<Transport> transport_;
     QString executable_;
