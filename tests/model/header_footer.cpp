@@ -258,6 +258,24 @@ int main()
     // Before the estimate there are no page numbers. The page fields say so
     // and show no percentage in their place; the percentage fields keep theirs.
     auto noPages = values;
+    auto sourceChapter = values;
+    sourceChapter.useSourceChapterPercent = true;
+    require(content(Field::ChapterPercent, sourceChapter, false).empty()
+                    && content(Field::ChapterPage, sourceChapter, false).text
+                            == content(Field::ChapterPage, values, false).text,
+            "An unknown source chapter fell back to spine pages or hid their separate field");
+    sourceChapter.sourceChapterPercentTenths = 309;
+    sourceChapter.sourceChapterPercentEstimated = true;
+    sourceChapter.chapterPagesPending = true;
+    require(content(Field::ChapterPercent, sourceChapter, false).text == "~30%",
+            "Source chapter progress depended on pending page layout or lost confidence");
+    sourceChapter.decimalPercentages = true;
+    require(content(Field::ChapterPercent, sourceChapter, false).text == "~30.9%",
+            "Source chapter progress ignored decimal percentage formatting");
+    sourceChapter.sourceChapterPercentEstimated = false;
+    sourceChapter.chapterPagesEstimated = true;
+    require(content(Field::ChapterPercent, sourceChapter, false).text == "30.9%",
+            "A separate spine estimate changed source chapter confidence");
     noPages.page = noPages.pages = noPages.chapterPage = noPages.chapterPages = 0;
     noPages.percentTenths = 427;
     noPages.chapterPercentTenths = 309;

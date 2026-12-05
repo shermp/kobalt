@@ -1217,6 +1217,38 @@ and ARM checks on phone and six-inch layouts. Direct before/after comparisons
 retain the surrounding typography, alignment and spacing. Review round 13
 preserves the originals and earlier contexts; its verdict remains with the user.
 
+### F5 — source chapter percentages
+
+The Chapter Percent header/footer field now uses the selected ToC entry's source
+range rather than the measured spine item's page fraction. Its start and next
+entry reuse the retained native proofs. An unresolved next target leaves the
+field blank; a proved final entry ends after the final listed spine item,
+excluding an unlisted trailing file. The selected non-linear flow projects
+the current passage and both boundaries together. Main-text choices do not
+redefine the chapter's ToC range.
+
+The shared session carries a separate byte-based estimated query, preserving
+its confidence and the confirmed passage during appearance previews. The field
+uses the existing whole/decimal formatting and `~` marker. Pending source scope
+does not fall back to spine-page percentage, and its confidence is independent
+of the separate page fields. No additional native query, WebView or saved field
+is required.
+
+The focused session checks cover nested scope, deferred endpoints, trailing
+content, non-linear projection and preview ownership. Public header/footer
+checks cover pending and estimated source values alongside separate page fields.
+The existing progress-window fixture selects Chapter Percent in a custom header
+and checks its value before and after percentage navigation. Before/after
+captures and evidence are in `build/pag4/f5/source-chapter-progress/`.
+Native, control, packaged FW4 ARM and ASan/UBSan source-session checks pass.
+Formatting checks pass normally and under sanitizers; the full-session contracts,
+quick native suite, Qt 5.2 syntax and source guards also pass. Progress-window
+interaction checks cover the declared variants and paired control/ARM layouts.
+The before-capture keeps the existing field configuration and surrounding page;
+round 14 records that behavior and round 15 shows the source percentage. The
+original feature baseline and earlier contexts remain intact. Physical acceptance
+and the user's review remain pending.
+
 ### F5 — current publisher labels
 
 The existing publisher-numbering preference now applies to WebKit and appears

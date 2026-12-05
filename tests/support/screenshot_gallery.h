@@ -179,6 +179,7 @@ inline QMap<QString, QString> makeScreenshotTitles()
         { "button-controls-none", "Button controls: Do nothing" },
         { "swipe-controls", "Controls: page navigation entry" },
         { "navigate", "Navigate: reading position and chapter jumps" },
+        { "native-chapter-progress", "Native chapter percentage" },
         { "page-navigation", "Page navigation and swipe direction" },
         { "swipe-direction-taps-only", "Swipe direction saved with Taps only" },
         { "settings-chapter-navigation", "Controls: navigation and links" },

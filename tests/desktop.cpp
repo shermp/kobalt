@@ -21964,6 +21964,10 @@ private slots:
         auto preferences = storage::readJson(fixture.paths.preferences());
         preferences["rendering_engine"] = "webkit";
         preferences["default_menu_view"] = "none";
+        auto chrome = headerfooter::presetLayout(headerfooter::Preset::Default);
+        chrome.slotFields[0] = headerfooter::Field::ChapterPercent;
+        preferences[headerfooter::presetKey] = "custom";
+        preferences[headerfooter::customKey] = headerfooter::toJson(chrome);
         QVERIFY(storage::writeJson(fixture.paths.preferences(), preferences));
         auto files = test::lookupBook();
         const QByteArray prose =
@@ -21984,11 +21988,14 @@ private slots:
         auto *page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
         QVERIFY(page);
         const auto first = page->image.copy();
+        const auto name = screenshotVariant(preset, dark);
+        QTRY_COMPARE(page->slotContents[0].text,
+                     strings::get("common.estimated_total").arg(strings::percentage(0)));
+        QVERIFY(capture(fixture, name + "-native-chapter-progress"));
         QVERIFY(fixture.press("readingPage"));
         QTRY_VERIFY(fixture.visible("readingMenuProgress"));
         QVERIFY(fixture.widget("readingMenuProgress")->accessibleName().contains('~'));
         QTRY_COMPARE(page->progressTicks, QVector<double>({ 0.5 }));
-        const auto name = screenshotVariant(preset, dark);
         QVERIFY(capture(fixture, name + "-menu"));
         QVERIFY(fixture.press("navigationSeek"));
         QTRY_VERIFY(fixture.visible("bookPositionIndicator"));
@@ -22015,6 +22022,10 @@ private slots:
         QVERIFY(page->progressFraction < 0.85);
         QVERIFY(page->image != first);
         QCOMPARE(page->progressTicks, QVector<double>({ 0.5 }));
+        QTRY_COMPARE(page->slotContents[0].text,
+                     strings::get("common.estimated_total")
+                             .arg(strings::percentage(
+                                     int((page->progressFraction - 0.5) / 0.5 * 1000) / 10)));
         QVERIFY(fixture.visible("bookPositionIndicator"));
         QTRY_VERIFY_WITH_TIMEOUT(navigator->previewReady(), 10000);
         QVERIFY(static_cast<QLabel *>(fixture.widget("scrubberRange"))->text().contains('~'));

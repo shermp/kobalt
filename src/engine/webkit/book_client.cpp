@@ -703,6 +703,51 @@ void BookClient::chapterSelection(std::function<void(ChapterSelection)> finished
     next(next, 0);
 }
 
+Query<double> BookClient::chapterProgress(ChapterSelection selection, bool hideNonlinear) const
+{
+    if (closing_ || failed_ || !source_.lease)
+        return {};
+    const LayoutGeneration generation{ source_.lease->generation(), 0 };
+    const auto pending = Query<double>::pending(generation);
+    if (source_.lease->revoked() || !displayed_.source.valid() || selection.current < 0
+        || selection.current >= chapterStarts_.size() || !chapterStarts_[selection.current].ready())
+        return pending;
+    const auto first = chapterStarts_[selection.current];
+    Query<double> after;
+    if (selection.next >= 0) {
+        if (selection.next >= chapterStarts_.size() || !chapterStarts_[selection.next].ready())
+            return pending;
+        after = chapterStarts_[selection.next];
+    } else {
+        int last = source_.chapterTargets[selection.current].item;
+        for (int i = 0; i < chapterStarts_.size(); ++i) {
+            if (chapterStarts_[i].ready())
+                last = qMax(last, source_.chapterTargets[i].item);
+            else if (chapterStarts_[i].state() != QueryState::Unsupported
+                     && source_.chapterTargets[i].item >= displayed_.spineIndex)
+                return pending;
+        }
+        // Match the final listed chapter's exclusive boundary, leaving an
+        // unlisted trailing spine item outside its source range.
+        after = source_.progress.boundary(last + 1, 0, false);
+    }
+    const auto project = [this, hideNonlinear](const Query<double> &value) {
+        const auto raw =
+                value.ready() ? source_.progress.at(value.value(), false) : SpineProgress::Target{};
+        return raw.valid()
+                ? source_.progress.boundary(raw.spineIndex, raw.fraction, hideNonlinear)
+                : Query<double>::unsupported(QStringLiteral("Chapter progress is unavailable"));
+    };
+    const auto start = project(first), end = project(after);
+    const auto current = source_.progress.progress(displayed_.spineIndex,
+                                                   displayed_.source.fraction(), hideNonlinear);
+    if (!start.ready() || !end.ready() || !current.ready() || start.value() >= end.value())
+        return Query<double>::unsupported(QStringLiteral("Chapter progress is unavailable"));
+    return Query<double>::estimated(
+            qBound(0.0, (current.value() - start.value()) / (end.value() - start.value()), 1.0),
+            QueryBasis::Bytes, generation);
+}
+
 QVector<double> BookClient::chapterTicks(double first, double after, bool hideNonlinear,
                                          int maximum) const
 {

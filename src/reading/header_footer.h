@@ -202,6 +202,10 @@ struct Values
     // confirmed chapter/page fields or change their units.
     int sourcePercentTenths = -1;
     bool sourcePercentEstimated = false;
+    // An active source chapter field stays blank while its scope is unknown,
+    // rather than falling back to the measured spine item's page percentage.
+    bool useSourceChapterPercent = false, sourceChapterPercentEstimated = false;
+    int sourceChapterPercentTenths = -1;
     bool chapterPagesPending = false;
     int battery = -1;
     bool charging = false;

@@ -94,6 +94,14 @@ kobalt::headerfooter::Values Reader::chromeValues(ChromeFields fields)
     values.chapterPagesEstimated = session->chapterPagesEstimated();
     values.page = session->usesWebKit() ? session->bookPage() + 1 : session->page() + 1;
     values.pages = session->usesWebKit() ? session->bookPages() : session->pages();
+    if (session->usesWebKit()) {
+        values.useSourceChapterPercent = true;
+        const auto &chapter = session->chapterSourceProgress();
+        if (chapter.ready()) {
+            values.sourceChapterPercentTenths = int(chapter.value() * 1000);
+            values.sourceChapterPercentEstimated = !chapter.exact();
+        }
+    }
     if (session->usesWebKit() && session->sourceProgress().ready()) {
         values.sourcePercentTenths = int(session->mainProgress() * 1000);
         values.sourcePercentEstimated = session->sourceProgressEstimated();

@@ -290,6 +290,11 @@ int main(int argc, char **argv)
             "Chapter lookup delayed or changed a foreground render");
     require((chapterSelection() == ChapterSelection{ 0, 1, 0, 0 }),
             "Source chapter selection lost the first entry, next entry or count confidence");
+    const auto firstChapterProgress = client->chapterProgress(chapterSelection(), false);
+    require(firstChapterProgress.ready() && !firstChapterProgress.exact()
+                    && firstChapterProgress.basis() == QueryBasis::Bytes
+                    && firstChapterProgress.value() == 0,
+            "Source chapter progress used page counts at the chapter start");
     require(printedPage() == "iv", "Current publisher label did not resolve across marker batches");
     const QStringList fragments = { "",       "p0",     "p90", "tail", QString::fromUtf8("尾"),
                                     "absent", "outside" };
@@ -408,6 +413,8 @@ int main(int argc, char **argv)
     other.href = client->resources()->spine()[1];
     otherPage = render(QSize(480, 640), 24, other);
     require(printedPage() == "13", "Print label did not continue into the next spine document");
+    require(!client->chapterProgress(chapterSelection(), false).ready(),
+            "An unknown next fragment supplied a guessed final chapter percentage");
     const auto learnedDefaults = defaultBounds();
     require(learnedDefaults.first.ready() && learnedDefaults.second.ready()
                     && std::abs(learnedDefaults.first.value() - defaultFirst) < 1e-9
@@ -431,6 +438,9 @@ int main(int argc, char **argv)
             "A resolved missing marker prevented continuation through the spine");
     require(chapterSelection().current == 3,
             "An unlisted trailing file lost its preceding source chapter");
+    const auto finalChapterProgress = client->chapterProgress(chapterSelection(), false);
+    require(finalChapterProgress.ready() && finalChapterProgress.value() == 1,
+            "Unlisted trailing content enlarged the final chapter's source range");
     const auto sourceTicks = client->chapterTicks(0, 1, false, 20);
     require(sourceTicks
                             == QVector<double>({ rounded(elementBoundary.value()), rounded(mainEnd),
@@ -458,6 +468,8 @@ int main(int argc, char **argv)
                                 == QVector<double>({ rounded(1.0 / 3), rounded(2.0 / 3) }),
                 "Unneeded nested fragments delayed body ticks or non-linear flow changed their scale");
         tickModel->close();
+        require(!tickModel->chapterProgress({}, false).ready(),
+                "A closing source client retained usable chapter progress");
     }
     otherPage.image = {};
     auto chapterPoint = before[2].anchor;
@@ -465,6 +477,14 @@ int main(int argc, char **argv)
     otherPage = render(QSize(480, 640), 24, chapterPoint);
     require((chapterSelection() == ChapterSelection{ 4, 2, 0, 0 }),
             "Source chapter selection ignored nested entries or equal-source row order");
+    const auto nestedProgress = client->chapterProgress(chapterSelection(), false);
+    require(nestedProgress.ready()
+                    && std::abs(nestedProgress.value()
+                                - (firstSpineEnd * otherPage.source.fraction()
+                                   - elementBoundary.value())
+                                        / (mainEnd - elementBoundary.value()))
+                            < 1e-9,
+            "Nested chapter percentage used the whole spine instead of its own source range");
     otherPage.image = {};
     chapterPoint.path = { 140 };
     otherPage = render(QSize(480, 640), 32, chapterPoint);
@@ -548,6 +568,14 @@ int main(int argc, char **argv)
                     && session->contentsSelection().page == 0
                     && session->chapterPageCount().paging == ChapterProgress::Paging::SpineItem,
             "Session selected the first spine ToC entry or invented chapter pagination");
+    const auto nestedSessionProgress = session->chapterSourceProgress();
+    require(nestedSessionProgress.ready() && !nestedSessionProgress.exact()
+                    && nestedSessionProgress.basis() == QueryBasis::Bytes
+                    && std::abs(nestedSessionProgress.value()
+                                - (session->progressFraction() - elementBoundary.value())
+                                        / (mainEnd - elementBoundary.value()))
+                            < 1e-9,
+            "Shared chapter percentage did not preserve native source scope or confidence");
     {
         const auto selected = session->contentsSelection();
         const auto image = session->image().copy();
@@ -559,7 +587,9 @@ int main(int argc, char **argv)
         });
         rendered.exec();
         require(preview.contentsSelection() == selected && preview.chapterTitle() == "Inner"
-                        && session->contentsSelection() == selected && session->image() == image,
+                        && session->contentsSelection() == selected && session->image() == image
+                        && preview.chapterSourceProgress().ready()
+                        && preview.chapterSourceProgress().value() == nestedSessionProgress.value(),
                 "Appearance preview lost or replaced the confirmed source chapter");
     }
     session->updated = ready;
@@ -701,7 +731,8 @@ int main(int argc, char **argv)
         input.backend = renderingEngine::Backend::WebKit;
         input.webKitRenderer = QString::fromLocal8Bit(argv[1]);
         session->updated = [&] {
-            if (!session->busy() && session->mainSourceProgress().ready())
+            if (!session->busy() && session->mainSourceProgress().ready()
+                && session->chapterSourceProgress().ready())
                 reading.quit();
         };
         session->open(std::move(input), [&](OpeningResult result) {
@@ -735,6 +766,7 @@ int main(int argc, char **argv)
     const auto defaultLayout = session->layoutRevision();
     const auto defaultProgress = session->mainProgress();
     const auto defaultTicks = session->chapterTicks();
+    const auto defaultChapterProgress = session->chapterSourceProgress().value();
     require(mark(1, true) && session->mainTextMarks().contains("start") && mark(1, true, true)
                     && session->mainTextMarks().isEmpty()
                     && std::abs(session->mainProgress() - defaultProgress) < 1e-9,
@@ -759,7 +791,10 @@ int main(int argc, char **argv)
     reading.exec();
     require(session->state().value("hide_nonlinear_fragments").toBool()
                     && std::abs(session->mainProgress() - defaultProgress) < 1e-9
-                    && session->chapterTicks() == defaultTicks,
+                    && session->chapterTicks() == defaultTicks
+                    && session->chapterSourceProgress().ready()
+                    && std::abs(session->chapterSourceProgress().value() - defaultChapterProgress)
+                            < 1e-9,
             "Filtering a non-linear section changed the cached default source range");
     closeDefaults();
     openDefaults("guide-ranges.epub");

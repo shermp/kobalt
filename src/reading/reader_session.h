@@ -78,7 +78,7 @@ struct ReaderFrame
 {
     quint64 renderId = 0;
     PageInfo pageInfo;
-    Query<double> mainSourceProgress;
+    Query<double> mainSourceProgress, chapterSourceProgress;
     Location sourceLocation;
     int turnDirection = 0;
     bool formattingWarning = false;
@@ -509,6 +509,8 @@ public:
     const Query<double> &sourceProgress() const { return frame.pageInfo.sourceProgress; }
 
     const Query<double> &mainSourceProgress() const { return frame.mainSourceProgress; }
+
+    const Query<double> &chapterSourceProgress() const { return frame.chapterSourceProgress; }
 
     bool sourceProgressEstimated() const
     {

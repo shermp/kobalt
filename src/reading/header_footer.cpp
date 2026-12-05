@@ -558,12 +558,16 @@ Content content(Field field, const Values &values, bool uppercase)
                 timeLeft(values.bookMilliseconds, values.learningPace, values.approximateTime);
         break;
     case Field::ChapterPercent:
-        if (!values.chapterPagesPending)
+        if (values.useSourceChapterPercent)
+            result.text = percent(values.sourceChapterPercentTenths, values.decimalPercentages);
+        else if (!values.chapterPagesPending)
             result.text = values.percentTenths >= 0
                     ? percent(values.chapterPercentTenths, values.decimalPercentages)
                     : percentDone(values.chapterPage, values.chapterPages,
                                   values.decimalPercentages);
-        if (values.chapterPagesEstimated && !result.text.isEmpty())
+        if (!result.text.isEmpty()
+            && (values.useSourceChapterPercent ? values.sourceChapterPercentEstimated
+                                               : values.chapterPagesEstimated))
             result.text = strings::get("common.estimated_total").arg(result.text);
         break;
     case Field::BookPercent:
