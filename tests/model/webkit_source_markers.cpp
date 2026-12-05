@@ -142,6 +142,9 @@ int main(int argc, char **argv)
                         { "Outside", QString::fromUtf8(source.uris[0]) + "#outside" });
                 source.chapters.append(
                         ChapterLink{ "Foreign", "kobalt-epub://other/one.xhtml#p0" });
+                source.chapters.append(
+                        { "Deferred",
+                          QString::fromUtf8(source.uris[2]) + "#missing-late-chapter" });
                 source.indexSpine();
                 require(source.printedSpineItems == QVector<int>({ 0, 1 }),
                         "Publication marker documents were not indexed in spine order");
@@ -275,6 +278,13 @@ int main(int argc, char **argv)
     const auto later = markers({ "p120" });
     require(later.size() == 1 && later[0].source.valid(), "Later chapter marker is unavailable");
     const double mainEnd = firstSpineEnd * later[0].source.fraction();
+    const auto rounded = [](double value) { return std::round(value * 1000000) / 1000000; };
+    require(client->chapterTicks(0, 1, false, 20).isEmpty(),
+            "Unvisited fragment targets produced a partial set of whole-book ticks");
+    require(client->chapterTicks(0, firstSpineEnd, false, 20)
+                    == QVector<double>({ rounded(before[2].source.fraction()),
+                                         rounded(later[0].source.fraction()) }),
+            "An irrelevant unvisited document delayed scoped source ticks");
     require(before.size() == fragments.size() && before[0].source.valid()
                     && before[0].source.before == 0 && before[1].source.before == 0
                     && before[2].source.before > 0
@@ -389,6 +399,34 @@ int main(int argc, char **argv)
             "A resolved missing marker prevented continuation through the spine");
     require(chapterSelection().current == 3,
             "An unlisted trailing file lost its preceding source chapter");
+    const auto sourceTicks = client->chapterTicks(0, 1, false, 20);
+    require(sourceTicks
+                            == QVector<double>({ rounded(elementBoundary.value()), rounded(mainEnd),
+                                                 rounded(firstSpineEnd) })
+                    && client->chapterTicks(0, 1, false, 2).isEmpty(),
+            "Source ticks lost ordering, scale or the bar's density limit");
+    {
+        webkit::Source tickSource;
+        tickSource.resources = client->resources();
+        tickSource.lease = std::make_shared<SourceLease>();
+        tickSource.spine = { "a", "b", "c", "d" };
+        tickSource.linearSpine = { true, false, true, true };
+        tickSource.progress = SpineProgress({ 100, 100, 100, 100 }, tickSource.linearSpine);
+        for (const auto &href : tickSource.spine) {
+            const auto uri = QByteArray("kobalt-epub://book-tick-model/") + href.toUtf8();
+            tickSource.uris.append(uri);
+            tickSource.chapters.append({ href, QString::fromUtf8(uri) });
+        }
+        tickSource.chapters.append(
+                { "Unvisited nested", QString::fromUtf8(tickSource.uris[1]) + "#unknown", -1, 1 });
+        tickSource.indexSpine();
+        auto *tickModel = new webkit::BookClient({}, std::move(tickSource), QSize(64, 64));
+        require(tickModel->chapterTicks(0, 1, false, 20) == QVector<double>({ 0.25, 0.5, 0.75 })
+                        && tickModel->chapterTicks(0, 1, true, 20)
+                                == QVector<double>({ rounded(1.0 / 3), rounded(2.0 / 3) }),
+                "Unneeded nested fragments delayed body ticks or non-linear flow changed their scale");
+        tickModel->close();
+    }
     otherPage.image = {};
     auto chapterPoint = before[2].anchor;
     chapterPoint.path = { 105 };
@@ -400,6 +438,8 @@ int main(int argc, char **argv)
     otherPage = render(QSize(480, 640), 32, chapterPoint);
     require((chapterSelection() == ChapterSelection{ 2, 3, 0, 0 }),
             "Source chapter selection depended on NAV order, layout or the general cache");
+    require(client->chapterTicks(0, 1, false, 20) == sourceTicks,
+            "Reflow or cache eviction moved learned source ticks");
     otherPage.image = {};
     client->close();
     QEventLoop drained;
@@ -428,6 +468,9 @@ int main(int argc, char **argv)
     reading.exec();
     const auto firstSessionImage = session->image().copy();
     const auto firstSessionLayout = session->layoutRevision();
+    const auto sessionTicks = QVector<double>({ rounded(mainEnd), rounded(firstSpineEnd) });
+    require(session->chapterTicks() == sessionTicks,
+            "Shared progress did not publish source ticks after chapter resolution");
     require(session->currentPrintedPosition() == "iv", "Current passage lost its publisher label");
     const auto historicalPositions =
             QStringList{ sourcePositionToken(before[1].anchor, fingerprint),
@@ -461,6 +504,7 @@ int main(int argc, char **argv)
     session->editAppearance(appearance::Patch(qt::object({ { "font_pixels", 32 } })));
     reading.exec();
     require(session->currentPrintedPage() == "iv", "Session reflow lost its publisher label");
+    require(session->chapterTicks() == sessionTicks, "Session reflow moved source progress ticks");
     session->updated = [&] {
         if (!session->busy() && session->contentsSelection().current == 1)
             reading.quit();
@@ -526,6 +570,9 @@ int main(int argc, char **argv)
             "Native main-text marks invented page counts or lost source confidence");
     require(session->image() == unmarked && session->layoutRevision() == unmarkedLayout,
             "Marking a source range rendered the page");
+    require(session->chapterTicks()
+                    == QVector<double>({ rounded(elementBoundary.value() / mainEnd) }),
+            "Main-text ticks did not use the same source scale as main progress");
     require(mark(1, true) && session->mainTextMarks().contains("end"),
             "Setting the first manual start discarded a compatible end");
     require(mark(1, true, true) && mark(0, true) && session->mainTextMarks().contains("end")
@@ -655,6 +702,7 @@ int main(int argc, char **argv)
     const auto defaultImage = session->image().copy();
     const auto defaultLayout = session->layoutRevision();
     const auto defaultProgress = session->mainProgress();
+    const auto defaultTicks = session->chapterTicks();
     require(mark(1, true) && session->mainTextMarks().contains("start") && mark(1, true, true)
                     && session->mainTextMarks().isEmpty()
                     && std::abs(session->mainProgress() - defaultProgress) < 1e-9,
@@ -678,7 +726,8 @@ int main(int argc, char **argv)
             appearance::Patch(qt::object({ { "hide_nonlinear_fragments", true } })));
     reading.exec();
     require(session->state().value("hide_nonlinear_fragments").toBool()
-                    && std::abs(session->mainProgress() - defaultProgress) < 1e-9,
+                    && std::abs(session->mainProgress() - defaultProgress) < 1e-9
+                    && session->chapterTicks() == defaultTicks,
             "Filtering a non-linear section changed the cached default source range");
     closeDefaults();
     openDefaults("guide-ranges.epub");

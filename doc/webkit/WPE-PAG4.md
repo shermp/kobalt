@@ -1170,7 +1170,8 @@ Reflow does not change learned source positions. Foreground renders cancel
 pending marker batches, and appearance previews retain the confirmed passage's
 selection. The shared session publishes the selected title and row separately
 from its existing estimated spine page counts; this does not establish ToC
-chapter pagination, progress ticks or graph measurements.
+chapter pagination or graph measurements. Source progress ticks are described
+below.
 
 Native, control, packaged FW4 ARM and ASan/UBSan source-session checks cover
 nested entries, equal destinations, missing/foreign targets, cache eviction,
@@ -1181,6 +1182,32 @@ and source guards pass. Native, control and packaged ARM publisher-navigation
 interaction checks pass on phone and six-inch layouts. Their native captures
 match the prior review checksums, so round 12 remains applicable. Physical
 acceptance remains pending.
+
+### F5 — source progress ticks
+
+The shared progress bar now uses the retained ToC source proofs on the same
+byte-weighted scale as its source progress. Main-text boundaries and the selected
+non-linear flow project both the bar and its ticks together. Starts at either
+end are omitted; equal ticks are deduplicated and sorted. The existing depth
+selection and width-based density limit remain in force.
+
+Body targets can supply ticks before layout. Fragment targets require their
+native source proof. A depth whose unresolved targets could change the chosen
+set remains deferred, while a fully proved useful shallow depth does not wait
+for unnecessary nested fragments. Targets outside the main-text range cannot
+delay it. No partial level is displayed, no page total is inferred and no extra
+query, WebView, persistent cache or saved field is introduced for ticks.
+
+The source-session checks cover pending targets, scoped ranges, depth selection,
+non-linear projection, density, reflow and general-query eviction. The shared
+window check verifies the chapter break before and after percentage navigation.
+Evidence and before/after captures are in `build/pag4/f5/source-ticks/`.
+Native, control, packaged FW4 ARM and ASan/UBSan source checks pass, as do the
+full-session contracts, quick native suite, Qt 5.2 syntax and source guards.
+Progress-window checks pass across the declared variants, with paired control
+and ARM checks on phone and six-inch layouts. Direct before/after comparisons
+retain the surrounding typography, alignment and spacing. Review round 13
+preserves the originals and earlier contexts; its verdict remains with the user.
 
 ### F5 — current publisher labels
 

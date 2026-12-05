@@ -21987,6 +21987,7 @@ private slots:
         QVERIFY(fixture.press("readingPage"));
         QTRY_VERIFY(fixture.visible("readingMenuProgress"));
         QVERIFY(fixture.widget("readingMenuProgress")->accessibleName().contains('~'));
+        QTRY_COMPARE(page->progressTicks, QVector<double>({ 0.5 }));
         const auto name = screenshotVariant(preset, dark);
         QVERIFY(capture(fixture, name + "-menu"));
         QVERIFY(fixture.press("navigationSeek"));
@@ -22013,6 +22014,7 @@ private slots:
                 !fixture.state().value("busy").toBool() && page->progressFraction > 0.6, 10000);
         QVERIFY(page->progressFraction < 0.85);
         QVERIFY(page->image != first);
+        QCOMPARE(page->progressTicks, QVector<double>({ 0.5 }));
         QVERIFY(fixture.visible("bookPositionIndicator"));
         QTRY_VERIFY_WITH_TIMEOUT(navigator->previewReady(), 10000);
         QVERIFY(static_cast<QLabel *>(fixture.widget("scrubberRange"))->text().contains('~'));

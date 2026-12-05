@@ -16,9 +16,11 @@
 #  include <QLocalSocket>
 #  include <QPointer>
 #  include <QProcessEnvironment>
+#  include <QMap>
 #  include <QTimer>
 #  include <algorithm>
 #  include <cerrno>
+#  include <cmath>
 #  include <limits>
 #  include <signal.h>
 #  include <sys/socket.h>
@@ -672,6 +674,67 @@ void BookClient::chapterSelection(std::function<void(ChapterSelection)> finished
         finished(result);
     };
     next(next, 0);
+}
+
+QVector<double> BookClient::chapterTicks(double first, double after, bool hideNonlinear,
+                                         int maximum) const
+{
+    if (!(first >= 0 && first < after && after <= 1) || maximum <= 0)
+        return {};
+
+    struct Level
+    {
+        QVector<double> ticks;
+        bool pending = false;
+    };
+
+    QMap<int, Level> levels;
+    for (int i = 0; i < source_.chapterTargets.size(); ++i) {
+        const auto &target = source_.chapterTargets[i];
+        if (target.item < 0 || (hideNonlinear && !source_.linearSpine.value(target.item, true)))
+            continue;
+        const auto start = target.fragment.isEmpty()
+                ? source_.progress.boundary(target.item, 0, false)
+                : chapterStarts_.value(i);
+        if (!start.ready()) {
+            if (start.state() == QueryState::Unsupported)
+                continue;
+            const auto low = source_.progress.boundary(target.item, 0, hideNonlinear);
+            const auto high = source_.progress.boundary(target.item + 1, 0, hideNonlinear);
+            // Never draw a partial set that moves as another document is visited.
+            if (!low.ready() || !high.ready() || (low.value() < after && high.value() > first))
+                levels[source_.chapters[i].depth].pending = true;
+            continue;
+        }
+        const auto raw = source_.progress.at(start.value(), false);
+        const auto projected = raw.valid()
+                ? source_.progress.boundary(raw.spineIndex, raw.fraction, hideNonlinear)
+                : Query<double>{};
+        if (!projected.ready()) {
+            levels[source_.chapters[i].depth].pending = true;
+            continue;
+        }
+        const auto fraction =
+                std::round((projected.value() - first) / (after - first) * 1000000) / 1000000;
+        if (fraction > 0 && fraction < 1)
+            levels[source_.chapters[i].depth].ticks.append(fraction);
+    }
+    QVector<double> ticks;
+    for (auto level : levels) {
+        if (level.pending)
+            return {};
+        auto &starts = level.ticks;
+        std::sort(starts.begin(), starts.end());
+        starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+        // Use the shared bar's shallowest useful depth and density limit.
+        if (starts.size() > maximum)
+            break;
+        if (starts.size() > ticks.size())
+            ticks = starts;
+        if (ticks.size() >= 3)
+            break;
+    }
+    return ticks;
 }
 
 void BookClient::rememberSourceExtent(const QString &target, Query<retained::SourceExtent> source)

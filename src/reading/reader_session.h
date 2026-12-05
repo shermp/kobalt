@@ -104,8 +104,8 @@ struct ReaderFrame
     QStringList fonts;
     QVector<ReadingFont> fontCatalog;
     QVector<ChapterLink> chapters, chapterGraph, printedPages, landmarks;
-    // Where chapters start on the progress bar, from a layout of
-    // the whole book only, so they never move. See captureChapters().
+    // Chapter starts on mainProgress()'s scale: whole-book layout for Blaze,
+    // proved source estimates for WebKit. Partial sets remain deferred.
     QVector<double> chapterTicks;
     QVector<PageLink> links;
     ChapterSelection contentsSelection, graphSelection;

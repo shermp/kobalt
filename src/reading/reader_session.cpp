@@ -1631,16 +1631,31 @@ void ReaderSession::refreshWebKitMainRange()
             || webKitClient_->hasDefaultMainBounds();
     frame.state["main_text_bounded"] = bounded;
     frame.mainSourceProgress = sourceProgress();
-    if (!bounded)
+    if (!bounded) {
+        const auto ticks = webKitClient_->chapterTicks(
+                0, 1, frame.state.value("hide_nonlinear_fragments").toBool(),
+                frame.imageBodySize.width() / qMax(1, readingPixels(12)));
+        if (ticks != frame.chapterTicks) {
+            frame.chapterTicks = ticks;
+            if (updated)
+                updated();
+        }
         return;
+    }
     frame.mainSourceProgress = Query<double>::pending({ lease_->generation(), 0 });
     const auto request = ++webKitMainRequest_;
     QPointer<ReaderSession> guard(this);
     webKitMainBounds(marks, false, [guard, request, marks](auto first, auto after) {
         if (!guard || guard->webKitMainRequest_ != request || guard->mainTextMarks() != marks)
             return;
-        if (!first.ready() || !after.ready())
+        if (!first.ready() || !after.ready()) {
+            if (!guard->frame.chapterTicks.isEmpty()) {
+                guard->frame.chapterTicks.clear();
+                if (guard->updated)
+                    guard->updated();
+            }
             return;
+        }
         // Repair crossed saved choices against the full publication, never
         // against a projection that can exclude a valid non-linear range.
         if (first.value() >= after.value()) {
@@ -1653,19 +1668,33 @@ void ReaderSession::refreshWebKitMainRange()
             return;
         }
         const bool filtered = guard->frame.state.value("hide_nonlinear_fragments").toBool();
-        guard->webKitMainBounds(marks, filtered, [guard, request, marks](auto start, auto end) {
-            if (!guard || guard->webKitMainRequest_ != request || guard->mainTextMarks() != marks
-                || !start.ready() || !end.ready() || start.value() >= end.value()
-                || !guard->sourceProgress().ready())
-                return;
-            const auto current = guard->sourceProgress();
-            guard->frame.mainSourceProgress = Query<double>::estimated(
-                    qBound(0.0, (current.value() - start.value()) / (end.value() - start.value()),
-                           1.0),
-                    QueryBasis::Bytes, current.generation());
-            if (guard->updated)
-                guard->updated();
-        });
+        guard->webKitMainBounds(
+                marks, filtered, [guard, request, marks, filtered](auto start, auto end) {
+                    if (!guard || guard->webKitMainRequest_ != request
+                        || guard->mainTextMarks() != marks)
+                        return;
+                    if (!start.ready() || !end.ready() || start.value() >= end.value()
+                        || !guard->sourceProgress().ready()) {
+                        if (!guard->frame.chapterTicks.isEmpty()) {
+                            guard->frame.chapterTicks.clear();
+                            if (guard->updated)
+                                guard->updated();
+                        }
+                        return;
+                    }
+                    const auto current = guard->sourceProgress();
+                    guard->frame.mainSourceProgress =
+                            Query<double>::estimated(qBound(0.0,
+                                                            (current.value() - start.value())
+                                                                    / (end.value() - start.value()),
+                                                            1.0),
+                                                     QueryBasis::Bytes, current.generation());
+                    guard->frame.chapterTicks = guard->webKitClient_->chapterTicks(
+                            start.value(), end.value(), filtered,
+                            guard->frame.imageBodySize.width() / qMax(1, readingPixels(12)));
+                    if (guard->updated)
+                        guard->updated();
+                });
     });
 }
 
@@ -1784,15 +1813,16 @@ void ReaderSession::refreshWebKitChapters()
     QPointer<ReaderSession> guard(this);
     webKitClient_->chapterSelection([guard, job, lease, position](auto selection) {
         if (!guard || guard->revision != job || guard->lease_ != lease || lease->revoked()
-            || guard->busy() || guard->frame.pageStart != position
-            || guard->frame.contentsSelection == selection)
+            || guard->busy() || guard->frame.pageStart != position)
             return;
+        const bool changed = guard->frame.contentsSelection != selection;
         guard->frame.contentsSelection = selection;
         const auto title =
                 selection.current < 0 ? QString() : guard->frame.chapters[selection.current].title;
         guard->frame.state["chapter_title"] = title;
         guard->frame.chapterPageCount.title = title;
-        if (guard->updated)
+        guard->refreshWebKitMainRange();
+        if (guard && changed && guard->updated)
             guard->updated();
     });
 }
