@@ -1,6 +1,7 @@
 #include "nickel.h"
 #include "platforms/kobo/common/native_progress.h"
 #include "reading/reading_bridge.h"
+#include "platforms/kobo/common/reading_estimates.h"
 #include "storage/record_writer.h"
 #include "support/main_thread.h"
 #include <QCoreApplication>
@@ -34,6 +35,36 @@ const QString openedAt = QStringLiteral("2026-01-02T03:04:05Z");
 const QString position = QStringLiteral("OEBPS/chapter2.xhtml#kobo.3.1:12");
 const QString storedPosition =
         firmware4 ? QStringLiteral("OEBPS/chapter2.xhtml#kobo.3.1") : position;
+
+void sourcePageActivity()
+{
+    kobalt::nickel::PageReadingActivity counter;
+    ReadingActivity before;
+    before.position = "mapped source start";
+    before.sourceFlow = true;
+    before.sourceWordsBefore = 25;
+    before.sourceGeneration = { 1, 2 };
+    counter.start(before);
+    auto after = before;
+    after.position = "mapped source next";
+    after.sourceWordsBefore = 52;
+    after.turnDirection = 1;
+    int words = -1;
+    require(counter.observe(after, &words) && words == 27,
+            "Source activity did not report the confirmed forward words");
+    require(!counter.observe(after, &words), "Repeated source metadata added a page event");
+    before = after;
+    after.position = "mapped source reflow";
+    ++after.sourceGeneration.layout;
+    after.sourceWordsBefore = 80;
+    require(counter.observe(after, &words) && words == 0,
+            "Reflow metadata trained native activity as a page turn");
+    after.position = "mapped source return";
+    after.turnDirection = -1;
+    after.sourceWordsBefore = 10;
+    require(counter.observe(after, &words) && words == 0,
+            "Reverse source navigation added forward words");
+}
 
 void addBook()
 {
@@ -465,6 +496,7 @@ int main(int argc, char **argv)
     QTemporaryDir directory;
     require(directory.isValid(), "a scratch directory for KoboReader.sqlite");
     pewter::start(directory.path());
+    sourcePageActivity();
     addBook();
     require(NativeProgress::available(), "the adapter resolves every Nickel function it requires");
     const auto syncing = NativeProgress::syncQuery();
@@ -498,9 +530,9 @@ int main(int argc, char **argv)
         QSemaphore entered, release;
         kobalt::storage::RecordWriter blocker;
         require(blocker.tryPost([&] {
-                    entered.release();
-                    return release.tryAcquire(1, 5000);
-                }),
+            entered.release();
+            return release.tryAcquire(1, 5000);
+        }),
                 "hold the progress worker");
         require(entered.tryAcquire(1, 5000), "progress worker is held");
         require(!progress.poll(true, result), "a queued progress query returns pending");

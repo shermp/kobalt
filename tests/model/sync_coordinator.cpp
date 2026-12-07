@@ -352,8 +352,8 @@ void finalDuringRead(const QString &path)
     auto current = context();
     const auto radio = std::make_shared<RadioState>();
     Coordinator owner(
-            client, [radio] { return std::make_unique<Radio>(radio); }, [&] { return current; },
-            {}, true);
+            client, [radio] { return std::make_unique<Radio>(radio); }, [&] { return current; }, {},
+            true);
     owner.start(Coordinator::Connection::Background, true);
     radio->connected = true;
     radio->answer(true);
@@ -374,6 +374,44 @@ void finalDuringRead(const QString &path)
     require(done == 1 && !owner.busy() && !owner.finalPending() && radio->released == 1,
             "Final sync did not finish and release its connection");
 }
+
+void unresolvedSourcePosition(const QString &path)
+{
+    Http http;
+    kosync::Client client(path, nullptr, &http);
+    auto current = context();
+    current.positionReady = false;
+    current.readiness = Coordinator::Readiness::Waiting;
+    const auto radio = std::make_shared<RadioState>();
+    QString failure;
+    Coordinator owner(
+            client, [radio] { return std::make_unique<Radio>(radio); }, [&] { return current; },
+            [&](const Coordinator::Event &event) {
+                if (event.kind == Coordinator::EventKind::Completed)
+                    failure = event.message;
+            },
+            true);
+    owner.start(Coordinator::Connection::Background, true);
+    radio->connected = true;
+    radio->answer(true);
+    require(owner.busy() && http.replies.isEmpty(),
+            "Sync sent a source token while its compatible position was pending");
+    current.positionReady = true;
+    current.readiness = Coordinator::Readiness::Ready;
+    current.positionError = "unresolved fixture position";
+    owner.resume();
+    require(!owner.busy() && http.replies.isEmpty() && failure == current.positionError,
+            "A failed position conversion sent a request or lost its outcome");
+    current.positionReady = false;
+    current.positionError.clear();
+    current.readiness = Coordinator::Readiness::Hidden;
+    require(owner.start(Coordinator::Connection::Existing, false),
+            "Could not prepare a final sync while source mapping was pending");
+    int completed = 0;
+    owner.flush(true, [&] { ++completed; });
+    require(completed == 1 && http.uploads.isEmpty() && failure == strings::get("kosync.pending"),
+            "Final sync uploaded an unprepared source position");
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -389,6 +427,7 @@ int main(int argc, char **argv)
                                { "automatic", true } };
     kosync::overrideAccount(account);
     const auto path = directory.filePath("account.json");
+    unresolvedSourcePosition(path);
     lateConnection(path);
     waitingRead(path, Coordinator::Readiness::Hidden);
     waitingRead(path, Coordinator::Readiness::Waiting);

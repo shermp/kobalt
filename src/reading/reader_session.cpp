@@ -5,6 +5,7 @@
 #include "reader_session.h"
 #include "render/page_refresh_regions.h"
 #include "opening_job.h"
+#include "source_interop.h"
 #include "publication/source_position.h"
 #include "publication/web_resources.h"
 #include "sync/kosync.h"
@@ -364,6 +365,28 @@ void capturePageCoordinates(QJsonObject &state, Engine &engine)
         state["slice_start"] = engine.pageStart(0);
 }
 
+QString blazeAnchor(Engine &engine, const QString &position, const QByteArray &fingerprint)
+{
+    if (!position.startsWith('{'))
+        return position;
+    const auto location = sourcePositionFromToken(position, fingerprint);
+    Restoration quality = Restoration::Unresolved;
+    auto anchor = location.valid() ? engine.positionOf(location, &quality) : QString();
+    if (quality == Restoration::Exact)
+        return anchor;
+    if (!location.valid())
+        return {};
+    // A source endpoint may be in an unloaded chapter. Resolve it through
+    // the existing window loader, then restore the displayed source anchor
+    // before any geometry or checkpoint query can observe this worker.
+    const auto original = engine.position();
+    if (engine.goToLocation(location, &quality))
+        anchor = engine.positionOf(location, &quality);
+    const bool restored = engine.position() == original || engine.goTo(original);
+    engine.releaseRetired();
+    return restored && quality == Restoration::Exact ? anchor : QString();
+}
+
 ReaderMarkupFrame captureFrameMarkup(Engine &engine, const ReaderMarkupRequest &request,
                                      quint64 generation, qint64 imageKey)
 {
@@ -377,19 +400,21 @@ ReaderMarkupFrame captureFrameMarkup(Engine &engine, const ReaderMarkupRequest &
     QVector<QPair<QString, QString>> ranges;
     ranges.reserve(request.saved.size());
     for (const auto &range : request.saved) {
-        ranges.append(qMakePair(range.start, range.end));
+        ranges.append(qMakePair(blazeAnchor(engine, range.start, request.sourceFingerprint),
+                                blazeAnchor(engine, range.end, request.sourceFingerprint)));
     }
+    const auto draftStart = blazeAnchor(engine, request.draftStart, request.sourceFingerprint);
+    const auto draftEnd = blazeAnchor(engine, request.draftEnd, request.sourceFingerprint);
     // Only intersecting source ranges reach segment or caret geometry. A book
     // with marks elsewhere keeps the unmarked destination's geometry fast path.
     const auto visible = engine.visibleRanges(ranges);
     int remaining = 65536;
     // A moving draft does not change the saved-range index. Give its geometry
     // the budget first so overlapping saved marks cannot hide the selection.
-    if (!request.draftStart.isEmpty()
-        && engine.rangeVisible(request.draftStart, request.draftEnd)) {
+    if (!draftStart.isEmpty() && !draftEnd.isEmpty() && engine.rangeVisible(draftStart, draftEnd)) {
         engineActivity().checkpoint();
         ++result.resolvedRanges;
-        result.draft = engine.annotationGeometry(request.draftStart, request.draftEnd);
+        result.draft = engine.annotationGeometry(draftStart, draftEnd);
         if (result.draft.rectangles.size() > remaining) {
             result.draft.rectangles.resize(remaining);
         }
@@ -402,7 +427,7 @@ ReaderMarkupFrame captureFrameMarkup(Engine &engine, const ReaderMarkupRequest &
         }
         ++result.resolvedRanges;
         const auto &range = request.saved[index];
-        auto rectangles = engine.rangeRects(range.start, range.end);
+        auto rectangles = engine.rangeRects(ranges[index].first, ranges[index].second);
         if (rectangles.size() > remaining) {
             rectangles.resize(remaining);
         }
@@ -937,6 +962,9 @@ void ReaderSession::evictDocumentCache(bool allBooks, const QString &documentCac
 
 void ReaderSession::cancelSource()
 {
+    interop_.reset();
+    if (usesWebKit())
+        engine_ = sessionEngine(fonts_);
     layoutReady_ = false;
     newestLayout->fetch_add(1);
     cancelSearch();
@@ -952,6 +980,9 @@ void ReaderSession::cancelSource()
 
 void ReaderSession::revokeSource()
 {
+    interop_.reset();
+    if (usesWebKit())
+        engine_ = sessionEngine(fonts_);
     layoutReady_ = false;
     newestLayout->fetch_add(1);
     cancelSearch();
@@ -1001,6 +1032,13 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
     background_->count.store(false);
     fullDocumentPending_ = false;
     deferredOpeningSource_ = {};
+    interop_.reset();
+    syncedPosition_.clear();
+    syncedPositionError_.clear();
+    syncedRender_ = 0;
+    syncMappingPending_ = false;
+    sourceImportFinished_ = {};
+    restoringSourceImport_ = false;
     syncDigest_.clear();
     syncFilename_ = QFileInfo(request.syncFilename.isNull() ? request.path : request.syncFilename)
                             .fileName();
@@ -1179,6 +1217,7 @@ void ReaderSession::open(OpenRequest request, std::function<void(OpeningResult)>
 #ifdef KOBALT_WITH_WEBKIT
                             if (output.webSource.resources && guard && lease && !lease->revoked()
                                 && guard->revision == job && guard->lease_ == lease) {
+                                guard->interop_ = output.interop;
                                 guard->openWebKit(renderer, std::move(output), identity, finished,
                                                   progress);
                                 return;
@@ -1211,6 +1250,8 @@ void ReaderSession::completeOpening(OpeningOutput output, const QString &identit
                                     const std::shared_ptr<SourceLease> &lease, quint64 job)
 {
     QPointer<ReaderSession> guard(this);
+    if (revision == job && lease_ == lease && lease && !lease->revoked() && output.outcome.ready())
+        markupRequest_.sourceFingerprint = output.digest;
     completeFrameMarkup(
             std::move(output.frame), job, lease,
             [guard, outcome = output.outcome, digest = output.digest,
@@ -1419,6 +1460,10 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
     frame.imageOrigin = page.viewport.content.topLeft();
     frame.imagePaper = page.appearance.darkMode ? Qt::black : Qt::white;
     frame.resources["renderer_pid"] = double(page.rendererPid);
+    frame.resources["source_restoration"] = page.restoration == Restoration::Exact
+            ? QStringLiteral("exact")
+            : page.restoration == Restoration::Approximate ? QStringLiteral("approximate")
+                                                           : QStringLiteral("unresolved");
     frame.state["columns"] = int(page.appearance.columns);
     frame.state["column_spacing"] = int(page.appearance.gap);
     frame.state["margin_pixels"] = page.viewport.content.left();
@@ -1433,6 +1478,8 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
         frame.pageInfo.bookProgress = Query<double>::exact(
                 pageProgressFraction(page.pages.bookPage.value(), page.pages.bookPages.value()),
                 page.pages.bookPages.generation());
+    frame.nativePosition.clear();
+    frame.nativePositionError.clear();
     frame.sourceLocation = page.anchor;
     frame.links = page.links;
     frame.pageStart = sourcePositionToken(page.anchor, fingerprint);
@@ -1967,8 +2014,15 @@ void ReaderSession::dispatchWebKit()
     turning = delta != 0;
     QString fragment;
     const auto target = std::exchange(destination, {});
-    const auto anchor = webKitClient_->destination(target, fingerprint, &fragment);
     const auto fraction = std::exchange(fractionTarget, -1);
+    // Canonical resume points can lie inside the visible page. Keep that
+    // exact point through reflow, separately from the frame's visible edges.
+    const auto canonical = target.isEmpty() && delta == 0 && fraction < 0
+            ? frame.sourceLocation
+            : sourcePositionFromToken(target, fingerprint);
+    const auto anchor = target.isEmpty() && delta == 0 && fraction < 0 && canonical.valid()
+            ? canonical
+            : webKitClient_->destination(target, fingerprint, &fragment);
     SpineProgress::Target sourceTarget;
     if (fraction >= 0)
         sourceTarget = webKitClient_->sourceTarget(
@@ -1981,7 +2035,7 @@ void ReaderSession::dispatchWebKit()
     webKitClient_->render(
             desiredSize, webKitAppearance(desired, desiredSize, frame.fontCatalog), delta,
             newestLayout->load(),
-            [guard, lease, job, delta, target, fraction, applied](webkit::Page result) {
+            [guard, lease, job, delta, target, fraction, applied, canonical](webkit::Page result) {
                 if (!guard || guard->lease_ != lease)
                     return;
                 guard->running = false;
@@ -1997,10 +2051,27 @@ void ReaderSession::dispatchWebKit()
                         guard->fractionTarget = fraction;
                     return guard->dispatchWebKit();
                 }
-                if (!result.image.isNull()) {
+                const bool rollback = guard->restoringSourceImport_;
+                const bool rejectedImport = !rollback && guard->sourceImportFinished_
+                        && (result.restoration != Restoration::Exact || result.image.isNull());
+                if (rejectedImport && !result.image.isNull()) {
+                    // A successful approximate render changed the renderer's
+                    // committed DOM. Restore the confirmed source view before
+                    // reporting failure or accepting further geometry queries.
+                    auto completed = std::exchange(guard->sourceImportFinished_, {});
+                    guard->sourceImportFinished_ = [completed](QString) {
+                        completed(strings::get("kosync.position_error"));
+                    };
+                    guard->restoringSourceImport_ = true;
+                    guard->destination = guard->frame.state.value("position").toString();
+                    guard->pageDelta = 0;
+                    guard->fractionTarget = -1;
+                    return guard->dispatchWebKit();
+                }
+                if (!result.image.isNull() && !rejectedImport) {
                     guard->webKitClient_->accept(result);
                     guard->webKitPositionChanged_ |=
-                            delta != 0 || !target.isEmpty() || fraction >= 0;
+                            !rollback && (delta != 0 || !target.isEmpty() || fraction >= 0);
                     guard->webKitFontChanged_ |= guard->frame.state.value("font_pixels").toInt()
                             != int(result.appearance.fontPixels);
                     guard->webKitLineSpacingChanged_ |=
@@ -2019,7 +2090,12 @@ void ReaderSession::dispatchWebKit()
                             != applied.fields().value("hyphenation");
                     applied.replaceIn(guard->frame.state);
                     applyWebKitPage(guard->frame, result, job, delta, guard->fingerprint);
-                } else if (!result.boundary) {
+                    if (canonical.valid() && result.restoration == Restoration::Exact) {
+                        guard->frame.sourceLocation = canonical;
+                        guard->frame.state["position"] =
+                                sourcePositionToken(canonical, guard->fingerprint);
+                    }
+                } else if (!result.boundary && !rejectedImport) {
                     guard->frame.error = result.error;
                     guard->cancelPendingTurn();
                 }
@@ -2030,6 +2106,11 @@ void ReaderSession::dispatchWebKit()
                     return;
                 if (result.boundary && guard->turnBoundary)
                     guard->turnBoundary(delta);
+                guard->restoringSourceImport_ = false;
+                if (auto completed = std::exchange(guard->sourceImportFinished_, {}))
+                    completed(rejectedImport || result.image.isNull()
+                                      ? strings::get("kosync.position_error")
+                                      : QString());
                 if (guard && guard->updated)
                     guard->updated();
                 if (guard && guard->revision == job)
@@ -2876,6 +2957,30 @@ bool ReaderSession::canNavigateSourcePosition(const QString &position) const
 
 bool ReaderSession::goTo(const QString &anchor, bool keepLayout)
 {
+    if (usesWebKit() && !busy() && anchor.startsWith('/')) {
+        running = true;
+        QPointer<ReaderSession> guard(this);
+        const auto job = revision;
+        translatePositions({ anchor }, [guard, job](QStringList mapped) {
+            if (!guard)
+                return;
+            guard->running = false;
+            if (guard->revision != job) {
+                if (guard->lease_ && !guard->lease_->revoked())
+                    guard->dispatch(false);
+                return;
+            }
+            if (mapped.size() == 1 && !mapped.first().isEmpty())
+                guard->goTo(mapped.first());
+            else {
+                if (guard->navigationFailed)
+                    guard->navigationFailed(strings::get("error.could_not_find_that_passage"));
+                if (guard && guard->updated)
+                    guard->updated();
+            }
+        });
+        return true;
+    }
     if (usesWebKit() && (busy() || !canNavigateSourcePosition(anchor)))
         return false;
     if (anchor.isEmpty())
@@ -2921,8 +3026,50 @@ bool ReaderSession::goToSyncedPosition(const QString &position,
 bool ReaderSession::importPosition(const QString &location, bool native,
                                    std::function<void(QString)> finished)
 {
-    if (usesWebKit())
-        return false;
+    if (usesWebKit()) {
+        if (busy() || !interop_ || !lease_ || lease_->revoked())
+            return false;
+        const auto interop = interop_;
+        const auto lease = lease_;
+        const auto job = revision;
+        QPointer<ReaderSession> guard(this);
+        running = true;
+        qt::invoke(
+                engineWorker(),
+                [guard, interop, lease, job, location, native, finished] {
+                    EngineJob activity;
+                    Restoration quality;
+                    const auto source = interop->source(location, native, &quality);
+                    const auto token = quality == Restoration::Exact
+                            ? sourcePositionToken(source, interop->fingerprint())
+                            : QString();
+                    qt::invoke(
+                            qApp,
+                            [guard, lease, job, token, finished] {
+                                if (!guard || guard->lease_ != lease)
+                                    return;
+                                guard->running = false;
+                                if (guard->revision != job) {
+                                    if (lease && !lease->revoked())
+                                        guard->dispatch(false);
+                                    finished(strings::get("kosync.position_error"));
+                                    return;
+                                }
+                                if (!guard->currentSourceFrame(job) || token.isEmpty()) {
+                                    finished(strings::get("kosync.position_error"));
+                                    return;
+                                }
+                                guard->sourceImportFinished_ = finished;
+                                if (!guard->goTo(token)) {
+                                    guard->sourceImportFinished_ = {};
+                                    finished(strings::get("kosync.position_error"));
+                                }
+                            },
+                            Qt::QueuedConnection);
+                },
+                Qt::QueuedConnection);
+        return true;
+    }
     if (running || retiring || !lease_ || lease_->revoked() || !layoutReady_)
         return false;
     cancelPendingTurn();
@@ -3000,13 +3147,58 @@ bool ReaderSession::importPosition(const QString &location, bool native,
     return true;
 }
 
+void ReaderSession::describeSourcePosition(const QString &position, bool native,
+                                           std::function<void(SyncedPositionDescription)> finished)
+{
+    const auto interop = interop_;
+    const auto resources = webResources();
+    const auto current = frame.sourceLocation;
+    const auto lease = lease_;
+    const auto job = revision;
+    QPointer<ReaderSession> guard(this);
+    qt::invoke(
+            engineWorker(),
+            [guard, interop, resources, current, lease, job, position, native, finished] {
+                EngineJob activity;
+                SyncedPositionDescription result;
+                Restoration quality = Restoration::Unresolved;
+                const auto incoming = interop && lease && !lease->revoked()
+                        ? interop->source(position, native, &quality)
+                        : Location{};
+                bool valid = false;
+                if (quality == Restoration::Exact && resources)
+                    result.comparison.direction =
+                            resources->compareLocations(incoming, current, &valid);
+                if (valid) {
+                    result.comparison.status = PositionComparison::Status::Compared;
+                    if (!native)
+                        result.chapter = interop->chapter(incoming);
+                } else
+                    result.comparison.error =
+                            strings::get(native ? "error.no_supported_native_reading_position"
+                                                : "kosync.position_error");
+                qt::invoke(
+                        qApp,
+                        [guard, lease, job, result, finished]() mutable {
+                            if (!guard)
+                                return;
+                            if (guard->lease_ != lease || !guard->currentSourceFrame(job)
+                                || guard->busy()) {
+                                result = {};
+                                result.comparison.status = PositionComparison::Status::Stale;
+                            }
+                            finished(result);
+                        },
+                        Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
+}
+
 void ReaderSession::describeSyncedPosition(const QString &position,
                                            std::function<void(SyncedPositionDescription)> finished)
 {
     if (usesWebKit()) {
-        SyncedPositionDescription result;
-        result.comparison.error = strings::get("error.cannot_compare_the_reading_positions");
-        finished(result);
+        describeSourcePosition(position, false, std::move(finished));
         return;
     }
     const auto engine = engine_;
@@ -3051,9 +3243,9 @@ void ReaderSession::compareNativePosition(const QString &location,
                                           std::function<void(PositionComparison)> finished)
 {
     if (usesWebKit()) {
-        PositionComparison result;
-        result.error = strings::get("error.no_supported_native_reading_position");
-        finished(result);
+        describeSourcePosition(location, true, [finished](SyncedPositionDescription result) {
+            finished(result.comparison);
+        });
         return;
     }
     auto engine = engine_;
@@ -3260,6 +3452,22 @@ void ReaderSession::bookmarkLocations(QStringList positions,
                                       std::shared_ptr<std::atomic_bool> cancelled, bool wantPrinted)
 {
     if (usesWebKit()) {
+        if (std::any_of(positions.cbegin(), positions.cend(),
+                        [](const QString &p) { return p.startsWith('/'); })) {
+            QPointer<ReaderSession> guard(this);
+            translatePositions(positions,
+                               [guard, finished, rangeEndpoints, sourceOrder, cancelled,
+                                wantPrinted](QStringList mapped) {
+                                   if (guard && !mapped.isEmpty())
+                                       guard->bookmarkLocations(mapped, finished, rangeEndpoints,
+                                                                sourceOrder, cancelled,
+                                                                wantPrinted);
+                                   else
+                                       finished({});
+                               });
+            return;
+        }
+
         const auto anchor = sourcePositionToken(frame.sourceLocation, fingerprint);
         const auto href = frame.sourceLocation.href;
         const auto chapter = chapterTitle();
@@ -3307,9 +3515,7 @@ void ReaderSession::bookmarkLocations(QStringList positions,
                 if (current()) {
                     auto anchors = positions;
                     for (QString &position : anchors) {
-                        const auto location = sourcePositionFromToken(position, digest);
-                        if (location.valid())
-                            position = engine->positionOf(location);
+                        position = blazeAnchor(*engine, position, digest);
                     }
                     locations = captureBookmarkLocations(*engine, anchors, rangeEndpoints,
                                                          sourceOrder, current, printed);
@@ -3332,6 +3538,12 @@ void ReaderSession::bookmarkLocations(QStringList positions,
 
 void ReaderSession::displayedText(int page, std::function<void(QString)> finished)
 {
+    if (usesWebKit()) {
+        // The conversion document is not a source of displayed text. Retain
+        // WebKit's plain-line placeholder until it has its own page excerpt.
+        qt::invoke(this, [finished] { finished({}); }, Qt::QueuedConnection);
+        return;
+    }
     auto engine = engine_;
     QPointer<ReaderSession> guard(this);
     const auto lease = lease_;
@@ -3765,10 +3977,119 @@ void ReaderSession::appearancePage(PreviewPage kind, int cropTop, int inset,
             Qt::QueuedConnection);
 }
 
+void ReaderSession::translatePositions(QStringList positions,
+                                       std::function<void(QStringList)> finished)
+{
+    const auto interop = interop_;
+    const auto lease = lease_;
+    const auto job = revision;
+    QPointer<ReaderSession> guard(this);
+    qt::invoke(
+            engineWorker(),
+            [guard, interop, lease, job, positions, finished]() mutable {
+                EngineJob activity;
+                for (auto &position : positions)
+                    position = interop && lease && !lease->revoked() ? interop->token(position)
+                                                                     : QString();
+                qt::invoke(
+                        qApp,
+                        [guard, lease, job, positions, finished] {
+                            if (guard)
+                                finished(guard->lease_ == lease && guard->currentSourceFrame(job)
+                                                 ? positions
+                                                 : QStringList{});
+                        },
+                        Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
+}
+
+bool ReaderSession::prepareSyncedPosition()
+{
+    if (!usesWebKit())
+        return true;
+    if (syncedRender_ == renderId())
+        return true;
+    if (syncMappingPending_ || busy() || !interop_ || !lease_ || lease_->revoked())
+        return false;
+    syncMappingPending_ = true;
+    const auto interop = interop_;
+    const auto lease = lease_;
+    const auto job = revision;
+    const auto render = renderId();
+    const auto location = frame.sourceLocation;
+    const bool native = bool(positions_);
+    QPointer<ReaderSession> guard(this);
+    qt::invoke(
+            engineWorker(),
+            [guard, interop, lease, job, render, location, native] {
+                EngineJob activity;
+                Restoration quality;
+                auto position = interop->blaze(location, &quality);
+                const auto error = quality == Restoration::Exact && !position.isEmpty()
+                        ? QString()
+                        : strings::get("kosync.position_error");
+                QString nativeError, nativePosition;
+                if (native && error.isEmpty())
+                    nativePosition = interop->native(location, &nativeError);
+                qt::invoke(
+                        qApp,
+                        [guard, lease, job, render, position, error, nativePosition, nativeError] {
+                            if (!guard || guard->lease_ != lease)
+                                return;
+                            guard->syncMappingPending_ = false;
+                            if (!guard->currentSourceFrame(job) || guard->renderId() != render)
+                                return;
+                            guard->syncedRender_ = render;
+                            guard->syncedPosition_ = error.isEmpty() ? position : QString();
+                            guard->syncedPositionError_ = error;
+                            guard->frame.nativePosition = nativePosition;
+                            guard->frame.nativePositionError = nativeError;
+                            if (guard->updated)
+                                guard->updated();
+                        },
+                        Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
+    return false;
+}
+
 void ReaderSession::nativePosition(std::function<void(QString, QString)> finished)
 {
     if (usesWebKit()) {
-        finished({}, {});
+        const auto interop = interop_;
+        const auto location = frame.sourceLocation;
+        const auto lease = lease_;
+        const auto job = revision;
+        const auto render = renderId();
+        QPointer<ReaderSession> guard(this);
+        qt::invoke(
+                engineWorker(),
+                [guard, interop, location, lease, job, render, finished] {
+                    EngineJob activity;
+                    QString error;
+                    const auto position = interop && lease && !lease->revoked()
+                            ? interop->native(location, &error)
+                            : QString();
+                    if (position.isEmpty() && error.isEmpty())
+                        error = strings::get("error.no_supported_native_reading_position");
+                    qt::invoke(
+                            qApp,
+                            [guard, lease, job, render, position, error, finished] {
+                                if (!guard || guard->lease_ != lease)
+                                    return;
+                                if (!guard->currentSourceFrame(job)
+                                    || guard->renderId() != render) {
+                                    finished({}, strings::get("error.could_not_find_that_passage"));
+                                    return;
+                                }
+                                guard->frame.nativePosition = position;
+                                guard->frame.nativePositionError = error;
+                                finished(position, error);
+                            },
+                            Qt::QueuedConnection);
+                },
+                Qt::QueuedConnection);
         return;
     }
     auto engine = engine_;
@@ -3819,11 +4140,18 @@ void ReaderSession::intersectingRanges(const QString &start, const QString &end,
     kobalt::qt::invoke(
             engineWorker(),
             [engine, web, guard, job, latest, lease, ready, start, end, ranges = std::move(ranges),
-             finished] {
+             finished, digest = fingerprint]() mutable {
                 EngineJob activity;
+                if (!web)
+                    for (auto &range : ranges) {
+                        range.first = blazeAnchor(*engine, range.first, digest);
+                        range.second = blazeAnchor(*engine, range.second, digest);
+                    }
                 const auto result = ready && latest->load() == job && lease && !lease->revoked()
                         ? (web ? web->intersectingRanges(start, end, ranges)
-                               : engine->intersectingRanges(start, end, ranges))
+                               : engine->intersectingRanges(blazeAnchor(*engine, start, digest),
+                                                            blazeAnchor(*engine, end, digest),
+                                                            ranges))
                         : QVector<int>();
                 kobalt::qt::invoke(
                         qApp,
@@ -3900,11 +4228,12 @@ void ReaderSession::annotationTokenAt(QPoint point, std::function<void(Annotatio
     const auto job = revision;
     kobalt::qt::invoke(
             engineWorker(),
-            [engine, guard, job, point, finished, boundary, start] {
+            [engine, guard, job, point, finished, boundary, start, digest = fingerprint] {
                 EngineJob activity;
-                const auto result = boundary.isEmpty()
-                        ? engine->annotationTokenAt(point)
-                        : engine->annotationDragTokenAt(point, boundary, start);
+                const auto anchor = blazeAnchor(*engine, boundary, digest);
+                const auto result = boundary.isEmpty() ? engine->annotationTokenAt(point)
+                        : anchor.isEmpty()             ? AnnotationToken{}
+                                           : engine->annotationDragTokenAt(point, anchor, start);
                 kobalt::qt::invoke(
                         qApp,
                         [guard, job, result, finished] {
@@ -3932,15 +4261,18 @@ void ReaderSession::annotationRange(const QString &startTokenStart, const QStrin
     kobalt::qt::invoke(
             engineWorker(),
             [engine, web, guard, job, startTokenStart, startTokenEnd, endTokenStart, endTokenEnd,
-             finished, endTokenPolicy, startTokenPolicy, latest] {
+             finished, endTokenPolicy, startTokenPolicy, latest, digest = fingerprint] {
                 EngineJob activity;
                 const auto result = web
                         ? (latest->load() == job
                                    ? web->selectionRange({ startTokenStart, startTokenEnd,
                                                            endTokenStart, endTokenEnd })
                                    : TextRange{})
-                        : engine->annotationRange(startTokenStart, startTokenEnd, endTokenStart,
-                                                  endTokenEnd, endTokenPolicy, startTokenPolicy,
+                        : engine->annotationRange(blazeAnchor(*engine, startTokenStart, digest),
+                                                  blazeAnchor(*engine, startTokenEnd, digest),
+                                                  blazeAnchor(*engine, endTokenStart, digest),
+                                                  blazeAnchor(*engine, endTokenEnd, digest),
+                                                  endTokenPolicy, startTokenPolicy,
                                                   [latest, job] { return latest->load() == job; });
                 kobalt::qt::invoke(
                         qApp,
@@ -3966,9 +4298,10 @@ void ReaderSession::annotationRange(const QString &start, const QString &end,
     const auto job = revision;
     kobalt::qt::invoke(
             engineWorker(),
-            [engine, guard, job, start, end, finished] {
+            [engine, guard, job, start, end, finished, digest = fingerprint] {
                 EngineJob activity;
-                const auto result = engine->annotationRange(start, end);
+                const auto result = engine->annotationRange(blazeAnchor(*engine, start, digest),
+                                                            blazeAnchor(*engine, end, digest));
                 kobalt::qt::invoke(
                         qApp,
                         [guard, job, result, finished] {
@@ -3993,11 +4326,13 @@ void ReaderSession::textRange(const QString &start, const QString &end,
     const auto web = webResources();
     kobalt::qt::invoke(
             engineWorker(),
-            [engine, web, guard, job, latest, lease, ready, start, end, finished, withContext] {
+            [engine, web, guard, job, latest, lease, ready, start, end, finished, withContext,
+             digest = fingerprint] {
                 EngineJob activity;
                 const auto result = ready && latest->load() == job && lease && !lease->revoked()
                         ? (web ? web->textRange(start, end, withContext)
-                               : engine->textRange(start, end, withContext))
+                               : engine->textRange(blazeAnchor(*engine, start, digest),
+                                                   blazeAnchor(*engine, end, digest), withContext))
                         : TextRange();
                 kobalt::qt::invoke(
                         qApp,
@@ -4437,8 +4772,10 @@ void ReaderSession::completeFrameMarkup(ReaderFrame result, quint64 job,
             Qt::QueuedConnection);
 }
 
-quint64 ReaderSession::setMarkup(const ReaderMarkupRequest &request)
+quint64 ReaderSession::setMarkup(const ReaderMarkupRequest &input)
 {
+    auto request = input;
+    request.sourceFingerprint = fingerprint;
     if (request.saved.size() > 2000) {
         return markupGeneration_;
     }
@@ -4457,7 +4794,8 @@ quint64 ReaderSession::setMarkup(const ReaderMarkupRequest &request)
         && (!valid(request.draftStart) || !valid(request.draftEnd))) {
         return markupGeneration_;
     }
-    if (savedChanged || request.draftStart != markupRequest_.draftStart
+    if (savedChanged || request.sourceFingerprint != markupRequest_.sourceFingerprint
+        || request.draftStart != markupRequest_.draftStart
         || request.draftEnd != markupRequest_.draftEnd) {
         markupRequest_ = request;
         ++markupGeneration_;
@@ -4565,6 +4903,16 @@ void ReaderSession::annotationGeometry(const QString &start, const QString &end,
 {
 #ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
+        if (start.startsWith('/') || end.startsWith('/')) {
+            QPointer<ReaderSession> guard(this);
+            translatePositions({ start, end }, [guard, finished](QStringList mapped) {
+                if (guard && mapped.size() == 2 && !mapped[0].isEmpty() && !mapped[1].isEmpty())
+                    guard->annotationGeometry(mapped[0], mapped[1], finished);
+                else
+                    finished({});
+            });
+            return;
+        }
         if (busy() || !webKitClient_) {
             finished({});
             return;
@@ -4588,9 +4936,10 @@ void ReaderSession::annotationGeometry(const QString &start, const QString &end,
     const auto job = revision;
     kobalt::qt::invoke(
             engineWorker(),
-            [engine, guard, job, start, end, finished] {
+            [engine, guard, job, start, end, finished, digest = fingerprint] {
                 EngineJob activity;
-                const auto geometry = engine->annotationGeometry(start, end);
+                const auto geometry = engine->annotationGeometry(
+                        blazeAnchor(*engine, start, digest), blazeAnchor(*engine, end, digest));
                 kobalt::qt::invoke(
                         qApp,
                         [guard, job, geometry, finished] {
@@ -4608,6 +4957,16 @@ void ReaderSession::rangeRects(const QString &start, const QString &end,
 {
 #ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
+        if (start.startsWith('/') || end.startsWith('/')) {
+            QPointer<ReaderSession> guard(this);
+            translatePositions({ start, end }, [guard, finished](QStringList mapped) {
+                if (guard && mapped.size() == 2 && !mapped[0].isEmpty() && !mapped[1].isEmpty())
+                    guard->rangeRects(mapped[0], mapped[1], finished);
+                else
+                    finished({});
+            });
+            return;
+        }
         if (busy() || !webKitClient_) {
             finished({});
             return;
@@ -4630,9 +4989,10 @@ void ReaderSession::rangeRects(const QString &start, const QString &end,
     const auto job = revision;
     kobalt::qt::invoke(
             engineWorker(),
-            [engine, guard, job, start, end, finished] {
+            [engine, guard, job, start, end, finished, digest = fingerprint] {
                 EngineJob activity;
-                const auto result = engine->rangeRects(start, end);
+                const auto result = engine->rangeRects(blazeAnchor(*engine, start, digest),
+                                                       blazeAnchor(*engine, end, digest));
                 kobalt::qt::invoke(
                         qApp,
                         [guard, job, result, finished] {
@@ -4655,11 +5015,12 @@ void ReaderSession::rangeRects(QVector<QPair<QString, QString>> ranges,
     const auto job = revision;
     kobalt::qt::invoke(
             engineWorker(),
-            [engine, guard, job, ranges = std::move(ranges), finished] {
+            [engine, guard, job, ranges = std::move(ranges), finished, digest = fingerprint] {
                 EngineJob activity;
                 QVector<QRect> rectangles;
                 for (const auto &range : ranges) {
-                    rectangles += engine->rangeRects(range.first, range.second);
+                    rectangles += engine->rangeRects(blazeAnchor(*engine, range.first, digest),
+                                                     blazeAnchor(*engine, range.second, digest));
                 }
                 kobalt::qt::invoke(
                         qApp,
@@ -4725,14 +5086,16 @@ void ReaderSession::rangeRectGroups(QVector<QPair<QString, QString>> ranges,
     const auto job = revision;
     kobalt::qt::invoke(
             engineWorker(),
-            [engine, guard, job, ranges = std::move(ranges), finished] {
+            [engine, guard, job, ranges = std::move(ranges), finished, digest = fingerprint] {
                 EngineJob activity;
                 QVector<QVector<QRect>> groups;
                 groups.reserve(ranges.size());
                 int remaining = 65536;
                 for (const auto &range : ranges) {
-                    auto rectangles = remaining > 0 ? engine->rangeRects(range.first, range.second)
-                                                    : QVector<QRect>();
+                    auto rectangles = remaining > 0
+                            ? engine->rangeRects(blazeAnchor(*engine, range.first, digest),
+                                                 blazeAnchor(*engine, range.second, digest))
+                            : QVector<QRect>();
                     if (rectangles.size() > remaining) {
                         rectangles.resize(remaining);
                     }

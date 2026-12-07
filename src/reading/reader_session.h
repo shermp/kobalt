@@ -15,6 +15,7 @@
 #include <memory>
 
 namespace kobalt {
+class SourceInterop;
 struct OpeningOutput;
 
 class WebResources;
@@ -56,6 +57,7 @@ struct ReaderMarkupRequest
 {
     QVector<ReaderMarkupRange> saved;
     QString draftStart, draftEnd;
+    QByteArray sourceFingerprint = {};
 
     bool operator==(const ReaderMarkupRequest &other) const
     {
@@ -222,6 +224,7 @@ public:
                            int chapterMode = -1);
     void editAppearance(const appearance::Patch &patch, QSize size = {});
     std::function<void()> updated;
+    std::function<void(QString)> navigationFailed;
     RenderProgress renderProgress() const;
     // Appearance and viewport work reports progress separately from frames.
     // Each revision starts a new elapsed time, including its wait for the worker.
@@ -293,6 +296,17 @@ public:
     void describeSyncedPosition(const QString &position,
                                 std::function<void(SyncedPositionDescription)> finished);
     void nativePosition(std::function<void(QString, QString)> finished);
+    // Lazy worker preparation for KOReader-compatible export and native activity.
+    bool prepareSyncedPosition();
+
+    QString syncedPosition() const
+    {
+        return usesWebKit() ? (syncedRender_ == renderId() ? syncedPosition_ : QString())
+                            : state().value("position").toString();
+    }
+
+    QString syncedPositionError() const { return syncedPositionError_; }
+
     void compareNativePosition(const QString &location,
                                std::function<void(PositionComparison)> finished);
 
@@ -837,6 +851,15 @@ private:
     EngineFontInputs fonts_;
     QString placeholderFamily_;
     std::shared_ptr<Engine> engine_;
+    std::shared_ptr<SourceInterop> interop_;
+    void translatePositions(QStringList, std::function<void(QStringList)>);
+    void describeSourcePosition(const QString &, bool native,
+                                std::function<void(SyncedPositionDescription)>);
+    QString syncedPosition_, syncedPositionError_;
+    quint64 syncedRender_ = 0;
+    bool syncMappingPending_ = false;
+    std::function<void(QString)> sourceImportFinished_;
+    bool restoringSourceImport_ = false;
     ReaderFrame frame;
     void completeFrameMarkup(ReaderFrame result, quint64 job,
                              const std::shared_ptr<SourceLease> &lease,

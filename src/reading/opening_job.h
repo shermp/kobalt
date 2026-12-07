@@ -60,6 +60,7 @@ struct OpeningOutput
     storage::CustomPins customPins;
     ReaderFrame frame;
     Location deferredSource;
+    std::shared_ptr<SourceInterop> interop;
     OpeningResult outcome;
     QByteArray digest, syncDigest;
     bool savedMatches = false;
@@ -108,6 +109,8 @@ void logOpeningPhases(const OpeningJob &job, const OpeningState &state);
 
 // Runs on the engine worker, inside an EngineJob.
 OpeningOutput runOpening(OpeningJob &job);
+// Opens only the matching document for position codecs; no frames, counts or saves.
+bool openPositionMapping(OpeningJob &job, const QByteArray &fingerprint);
 #ifdef KOBALT_WITH_WEBKIT
 OpeningOutput runWebKitOpening(OpeningJob &job);
 #endif

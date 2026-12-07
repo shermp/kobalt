@@ -523,18 +523,30 @@ private:
 class ChoiceProgressHttp final : public QNetworkAccessManager
 {
 public:
-    explicit ChoiceProgressHttp(std::shared_ptr<QByteArray> body) : body(std::move(body)) { }
+    explicit ChoiceProgressHttp(std::shared_ptr<QByteArray> body,
+                                std::shared_ptr<QStringList> uploads = {})
+        : body(std::move(body)), uploads(std::move(uploads))
+    {
+    }
 
 protected:
     QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request,
-                                 QIODevice *) override
+                                 QIODevice *data) override
     {
+        if (uploads && operation == PutOperation) {
+            const auto sent = QJsonDocument::fromJson(data->readAll()).object();
+            uploads->append(sent.value("progress").toString());
+            const auto reply = QJsonDocument(QJsonObject{ { "document", sent.value("document") } })
+                                       .toJson(QJsonDocument::Compact);
+            return new test::KosyncReply(request, reply, 200, QNetworkReply::NoError, this);
+        }
         return new test::KosyncReply(request, *body, operation == GetOperation ? 200 : 500,
                                      QNetworkReply::NoError, this);
     }
 
 private:
     std::shared_ptr<QByteArray> body;
+    std::shared_ptr<QStringList> uploads;
 };
 
 // Activity's today in every fixture. Captures and checks use this date.
@@ -9082,6 +9094,90 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QTRY_VERIFY_WITH_TIMEOUT(result->x() != -2, 15000);
         QVERIFY2(result->x() >= 0,
                  "The scenario player could not locate a word in a later chapter");
+    }
+
+    void webKitKosyncRoundTrip()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the paired WebKit renderer");
+        const auto body = std::make_shared<QByteArray>("{}");
+        const auto uploads = std::make_shared<QStringList>();
+        Fixture fixture(false, false, false, true, false, false,
+                        [body, uploads](ReaderHostServices &services) {
+                            services.kosyncHttp = [body, uploads] {
+                                return std::make_unique<ChoiceProgressHttp>(body, uploads);
+                            };
+                        });
+        QVERIFY(fixture.prepared);
+        QVERIFY(storage::writeJson(fixture.paths.syncAccount(),
+                                   { { "schema", 1 },
+                                     { "server", "https://fixture.invalid" },
+                                     { "username", "reader" },
+                                     { "key", QString(32, 'a') },
+                                     { "device_id", "local" },
+                                     { "automatic", false },
+                                     { "manual_explanation", false } }));
+        selectPreview(fixture, 1);
+        QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
+        fixture.window.openBook(book);
+        QTRY_COMPARE(opened.count(), 1);
+        QTRY_VERIFY(!fixture.state().value("busy").toBool());
+        openPrologueBody(fixture);
+        QVERIFY(fixture.buildKosyncPage());
+        const auto local = fixture.state().value("position");
+        QVERIFY(fixture.press("readingPage"));
+        QTRY_VERIFY(fixture.visible("readingMenuKosyncManual"));
+        QVERIFY(fixture.press("readingMenuKosyncManual"));
+        const auto *status = qobject_cast<QLabel *>(fixture.widget("kosyncStatus"));
+        QTRY_VERIFY2(uploads->size() == 1,
+                     status ? qPrintable(status->text()) : "No sync status control");
+        QVERIFY(uploads->first().startsWith('/'));
+        QVERIFY(!uploads->first().startsWith('{'));
+        QCOMPARE(fixture.state().value("position"), local);
+        QTRY_VERIFY(fixture.widget("readingMenuKosyncManual")->isEnabled());
+        QTRY_VERIFY(!fixture.visible("kosyncOpening"));
+        if (fixture.visible("readingMenuControlsTop"))
+            QVERIFY(fixture.press("readingPage"));
+        QTRY_VERIFY(!fixture.visible("readingMenuControlsTop"));
+        QVERIFY(fixture.turnPage(1));
+        QVERIFY(fixture.turnPage(1));
+        const auto remoteSource = fixture.state().value("position").toString();
+        QVERIFY(remoteSource != local.toString());
+        QVERIFY(fixture.press("readingPage"));
+        QTRY_VERIFY(fixture.visible("readingMenuKosyncManual"));
+        QVERIFY(fixture.press("readingMenuKosyncManual"));
+        QTRY_COMPARE(uploads->size(), 2);
+        const auto remote = uploads->last();
+        QVERIFY(remote.startsWith('/'));
+        QTRY_VERIFY(fixture.widget("readingMenuKosyncManual")->isEnabled());
+        QTRY_VERIFY(!fixture.visible("kosyncOpening"));
+        if (fixture.visible("readingMenuControlsTop"))
+            QVERIFY(fixture.press("readingPage"));
+        QTRY_VERIFY(!fixture.visible("readingMenuControlsTop"));
+        QVERIFY(fixture.turnPage(-1));
+        QVERIFY(fixture.turnPage(-1));
+        *body = QJsonDocument(QJsonObject{ { "progress", remote },
+                                           { "percentage", .7 },
+                                           { "device", "Other reader" },
+                                           { "device_id", "remote" },
+                                           { "timestamp", 1760000000 } })
+                        .toJson(QJsonDocument::Compact);
+        QVERIFY(fixture.press("readingPage"));
+        QTRY_VERIFY(fixture.visible("readingMenuKosyncManual"));
+        QVERIFY(fixture.press("readingMenuKosyncManual"));
+        QPointer<ui::ChoiceModal> dialog;
+        QTRY_VERIFY((dialog = dynamic_cast<ui::ChoiceModal *>(fixture.widget("kosyncChoice")))
+                    && dialog->primaryButton()->isEnabled());
+        const auto *view =
+                dynamic_cast<reader::SyncChoiceView *>(fixture.widget("kosyncChoiceView"));
+        QVERIFY(view);
+        QVERIFY(view->jump().pages == 0 && view->jump().here == -1);
+        QVERIFY(!view->jump().toChapter.isEmpty());
+        QVERIFY(!view->jump().drawable());
+        QCOMPARE(dialog->titleLabel()->text(), strings::get("kosync.ahead_title"));
+        QVERIFY(fixture.press("kosyncResume"));
+        QTRY_VERIFY(!fixture.visible("kosyncChoice") && !fixture.state().value("busy").toBool());
+        QTRY_COMPARE(fixture.state().value("position").toString(), remoteSource);
     }
 
     void fastKosyncChoice()

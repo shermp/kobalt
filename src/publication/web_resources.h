@@ -78,11 +78,20 @@ public:
     QVector<int> intersectingRanges(const QString &start, const QString &end,
                                     const QVector<QPair<QString, QString>> &ranges);
 
+    // Worker-only optional legacy resolver. Source tokens stay fingerprint-bound.
+    void setPositionResolver(std::function<Location(const QString &)> resolver)
+    {
+        positionResolver_ = std::move(resolver);
+    }
+
+    Location positionLocation(const QString &token) const;
+    int compareLocations(const Location &, const Location &, bool *valid);
     QByteArray url(const QString &member) const;
     Resource read(const QByteArray &encodedUrl);
 
 private:
     WebResources() = default;
+    std::function<Location(const QString &)> positionResolver_;
 
     struct Member
     {

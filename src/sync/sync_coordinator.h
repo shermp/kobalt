@@ -15,6 +15,8 @@ public:
     {
         QByteArray document;
         Progress local;
+        QString positionError;
+        bool positionReady = true;
         // Sent only when the account has Send document metadata on.
         Metadata metadata;
         Readiness readiness = Readiness::Ready;

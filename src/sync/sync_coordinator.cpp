@@ -341,6 +341,17 @@ void SyncCoordinator::whenReady(Done ready)
 void SyncCoordinator::exchange(bool finalUpload, bool interactive)
 {
     const auto initial = context();
+    if (!initial.positionReady) {
+        if (finalUpload)
+            complete(strings::get("kosync.pending"));
+        else
+            whenReady([this, finalUpload, interactive] { exchange(finalUpload, interactive); });
+        return;
+    }
+    if (!initial.positionError.isEmpty()) {
+        complete(initial.positionError);
+        return;
+    }
     const auto document = initial.document;
     if (document.isEmpty()) {
         complete(strings::get(client_.filenameMatching() ? "kosync.filename_unavailable"
@@ -369,7 +380,14 @@ void SyncCoordinator::exchange(bool finalUpload, bool interactive)
                               metadata, remote] {
                     if (!guard || epoch != epoch_)
                         return;
-                    const auto local = finalUpload ? snapshot : context().local;
+                    const auto current = context();
+                    if (!finalUpload
+                        && (!current.positionReady || !current.positionError.isEmpty())) {
+                        complete(current.positionError.isEmpty() ? strings::get("kosync.pending")
+                                                                 : current.positionError);
+                        return;
+                    }
+                    const auto local = finalUpload ? snapshot : current.local;
                     const auto action =
                             progress_.observe(remote, local.position, client_.deviceId());
                     if (action == Reconciler::Action::Choose) {

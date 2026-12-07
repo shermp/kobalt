@@ -1051,8 +1051,8 @@ QString WebResources::sourceExcerpt(int begin, int end) const
 
 TextRange WebResources::textRange(const QString &start, const QString &end, bool withContext)
 {
-    const auto first = sourcePositionFromToken(start, fingerprint_);
-    const auto last = sourcePositionFromToken(end, fingerprint_);
+    const auto first = positionLocation(start);
+    const auto last = positionLocation(end);
     const int from = spine_.indexOf(first.href), to = spine_.indexOf(last.href);
     if (!first.valid() || !last.valid() || from < 0 || to < 0 || qAbs(to - from) > 16)
         return {};
@@ -1108,8 +1108,8 @@ TextRange WebResources::selectionRange(const QStringList &tokens)
 {
     if (tokens.size() != 4)
         return {};
-    const auto first = sourcePositionFromToken(tokens[0], fingerprint_);
-    const auto last = sourcePositionFromToken(tokens[2], fingerprint_);
+    const auto first = positionLocation(tokens[0]);
+    const auto last = positionLocation(tokens[2]);
     const int from = spine_.indexOf(first.href), to = spine_.indexOf(last.href);
     if (!first.valid() || !last.valid() || from < 0 || to < 0)
         return {};
@@ -1131,8 +1131,8 @@ TextRange WebResources::selectionRange(const QStringList &tokens)
 QPair<WordSelection, WordSelection> WebResources::pageWords(const QString &start,
                                                             const QString &end)
 {
-    const auto first = sourcePositionFromToken(start, fingerprint_);
-    const auto last = sourcePositionFromToken(end, fingerprint_);
+    const auto first = positionLocation(start);
+    const auto last = positionLocation(end);
     const int item = spine_.indexOf(first.href);
     if (item < 0 || first.href != last.href
         || !indexSearchItem(item, [this] { return !lease_->revoked(); }))
@@ -1199,8 +1199,8 @@ QPair<WordSelection, WordSelection> WebResources::pageWords(const QString &start
 QVector<int> WebResources::intersectingRanges(const QString &start, const QString &end,
                                               const QVector<QPair<QString, QString>> &ranges)
 {
-    const auto first = sourcePositionFromToken(start, fingerprint_);
-    const auto last = sourcePositionFromToken(end, fingerprint_);
+    const auto first = positionLocation(start);
+    const auto last = positionLocation(end);
     const int from = spine_.indexOf(first.href), to = spine_.indexOf(last.href);
     if (!first.valid() || !last.valid() || from < 0 || to < from || to - from > 16)
         return { -1 };
@@ -1208,7 +1208,7 @@ QVector<int> WebResources::intersectingRanges(const QString &start, const QStrin
     QSet<int> items{ from, to };
     for (const auto &range : ranges)
         for (const auto &token : { range.first, range.second }) {
-            const int item = spine_.indexOf(sourcePositionFromToken(token, fingerprint_).href);
+            const int item = spine_.indexOf(positionLocation(token).href);
             if (item >= from && item <= to)
                 items.insert(item);
         }
@@ -1217,7 +1217,7 @@ QVector<int> WebResources::intersectingRanges(const QString &start, const QStrin
         if (!indexSearchItem(item, [this] { return !lease_->revoked(); }))
             return { -1 };
         const auto remember = [&](const QString &token) {
-            const auto location = sourcePositionFromToken(token, fingerprint_);
+            const auto location = positionLocation(token);
             if (location.href == spine_[item])
                 offsets.insert(token, countedPosition(location));
         };
@@ -1233,8 +1233,8 @@ QVector<int> WebResources::intersectingRanges(const QString &start, const QStrin
         return { -1 };
     QVector<int> hits;
     for (int i = 0; i < ranges.size(); ++i) {
-        const auto left = sourcePositionFromToken(ranges[i].first, fingerprint_);
-        const auto right = sourcePositionFromToken(ranges[i].second, fingerprint_);
+        const auto left = positionLocation(ranges[i].first);
+        const auto right = positionLocation(ranges[i].second);
         const int a = spine_.indexOf(left.href), b = spine_.indexOf(right.href);
         // Untranslated legacy entries remain saved and are never overlap edits.
         if (!left.valid() || !right.valid() || a < 0 || b < a || b < from || a > to)
@@ -1324,6 +1324,39 @@ QByteArray WebResources::url(const QString &member) const
 {
     const auto encoded = memberUrl(origin_, member);
     return members_.contains(encoded) ? encoded : QByteArray();
+}
+
+int WebResources::compareLocations(const Location &first, const Location &second, bool *valid)
+{
+    *valid = false;
+    const int a = spine_.indexOf(first.href), b = spine_.indexOf(second.href);
+    if (a < 0 || b < 0)
+        return 0;
+    if (a != b) {
+        *valid = true;
+        return a < b ? -1 : 1;
+    }
+    if (!indexSearchItem(a, [] { return true; }))
+        return 0;
+    const auto coordinate = [this](const Location &location) {
+        const auto element = indexedElements_.constFind(elementKey(location.path));
+        return element == indexedElements_.cend() ? -1
+                : location.offset < 0             ? element->first
+                                                  : countedPosition(location);
+    };
+    const int left = coordinate(first), right = coordinate(second);
+    if (left < 0 || right < 0)
+        return 0;
+    *valid = true;
+    return left < right ? -1 : left > right ? 1 : 0;
+}
+
+Location WebResources::positionLocation(const QString &token) const
+{
+    const auto location = sourcePositionFromToken(token, fingerprint_);
+    if (location.valid() || !token.startsWith('/') || !positionResolver_)
+        return location;
+    return positionResolver_(token);
 }
 
 WebResources::~WebResources() = default;

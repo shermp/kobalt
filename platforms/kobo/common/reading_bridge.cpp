@@ -93,7 +93,8 @@ public:
     void stopReading(const ReadingActivity &activity) override
     {
         useRecord();
-        if (!activity.position.isEmpty() && activity.pages > 0 && activity.page >= 0)
+        if (!activity.position.isEmpty()
+            && (activity.sourceFlow || (activity.pages > 0 && activity.page >= 0)))
             reading_.page(activity);
         reading_.stop();
     }

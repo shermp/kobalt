@@ -406,6 +406,13 @@ Reader::Reader(std::unique_ptr<kobalt::ReadingBook> openedBook,
     // Keep the displayed page untouched while a turn renders. Refreshing
     // at request time sends the old page to the panel a second time.
     this->session->updated = [this] { refresh(); };
+    this->session->navigationFailed = [guard = QPointer<Reader>(this)](const QString &message) {
+        if (!guard || guard->closing || guard->lifecycleHidden || guard->services.suspended())
+            return;
+        guard->pendingPassage = {};
+        guard->page->notice = message;
+        guard->page->update();
+    };
     this->session->renderProgressChanged = [this] {
         if (session->renderProgress().active) {
             book->pauseLocalPace();

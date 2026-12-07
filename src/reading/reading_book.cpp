@@ -190,7 +190,7 @@ bool ReadingBook::deviceTransition() const
 
 bool ReadingBook::canWriteNative() const
 {
-    return !session_->usesWebKit() && bridge && bridge->writable();
+    return bridge && bridge->writable();
 }
 
 void ReadingBook::releaseNative(bool save)
@@ -216,10 +216,6 @@ void ReadingBook::finishReading(std::function<void(NativeActivityResult)> done)
 
 void ReadingBook::drainReadingSave(std::function<void(NativeActivityResult)> done)
 {
-    if (session_->usesWebKit()) {
-        done(NativeActivityResult::NotRequired);
-        return;
-    }
     if (!bridge) {
         done(NativeActivityResult::NotRequired);
         return;
@@ -307,15 +303,16 @@ void ReadingBook::observeReading(bool learnPace)
             speed->observe(readingActivity(), readingMilliseconds());
         }
     }
-    if (bridge && !session_->usesWebKit())
-        bridge->observeReading(readingActivity());
+    if (bridge) {
+        if (!session_->usesWebKit() || session_->prepareSyncedPosition())
+            bridge->observeReading(nativeReadingActivity());
+    }
 }
 
 ReadingActivity ReadingBook::readingActivity() const
 {
     QString error;
-    const auto nativePosition =
-            session_->usesWebKit() ? QString() : session_->savedNativePosition(&error);
+    const auto nativePosition = session_->savedNativePosition(&error);
     ReadingActivity result{ session_->state().value("position").toString(),
                             // Session events use whole-volume progress capped at 99%.
                             qMin(99.0, double(session_->progressPercent())), session_->bookPage(),
@@ -331,6 +328,14 @@ ReadingActivity ReadingBook::readingActivity() const
         result.sourceGeneration = session_->readingGeneration();
     }
     return result;
+}
+
+ReadingActivity ReadingBook::nativeReadingActivity() const
+{
+    auto activity = readingActivity();
+    if (session_->usesWebKit())
+        activity.position = session_->syncedPosition();
+    return activity;
 }
 
 ReadingEstimates ReadingBook::estimates(bool wholeVolume) const
@@ -396,8 +401,8 @@ void ReadingBook::stopReading(bool background, bool nativeAllowed)
     }
     // Pause the host's interval. Kobo ends it at the boundary, inside the
     // transaction that saves the host's progress, as Nickel's reader does.
-    if (bridge && nativeAllowed && !session_->usesWebKit())
-        bridge->stopReading(readingActivity());
+    if (bridge && nativeAllowed)
+        bridge->stopReading(nativeReadingActivity());
     if (!background)
         checkpointReadingHistory();
     if (speed) {
@@ -895,16 +900,12 @@ ReadingProgress ReadingBook::readProgress() const
 
 void ReadingBook::observeProgress()
 {
-    if (session_->usesWebKit())
-        return;
     if (bridge)
         reconciliation.observe(bridge->read());
 }
 
 void ReadingBook::pollProgress()
 {
-    if (session_->usesWebKit())
-        return;
     if (!bridge)
         return;
     // Nickel's saved position changes after sync, account updates and USB, and
@@ -943,8 +944,6 @@ void ReadingBook::acknowledge(const ReadingProgress &shown, bool moved)
 
 void ReadingBook::markNativeReading()
 {
-    if (session_->usesWebKit())
-        return;
     if (std::exchange(openingStatusAttempted, true))
         return;
     if (!bridge || !canWriteNative() || reconciliation.pending())
@@ -966,7 +965,7 @@ void ReadingBook::markNativeReading()
 NativeSaveResult ReadingBook::writeNative(const QString &location, const QString &mappingError,
                                           bool wholeVolume)
 {
-    if (session_->usesWebKit() || !bridge) {
+    if (!bridge) {
         nativeWriteback = NativeSaveResult::localOnly();
         return nativeSaveResult();
     }
@@ -988,7 +987,8 @@ NativeSaveResult ReadingBook::writeNative(const QString &location, const QString
             const double percent = session_->statsPercent(wholeVolume);
             const bool preserveFinished = finishedHere();
             diagnostic("native-save-start");
-            const auto activity = readingActivity();
+            const auto activity = nativeReadingActivity();
+            const auto canonicalPosition = session_->state().value("position").toString();
             const auto epoch = positionSaveEpoch;
             nativeWriteback = bridge->write(current, timeOnly ? QString() : location, percent,
                                             preserveFinished, activity);
@@ -998,7 +998,7 @@ NativeSaveResult ReadingBook::writeNative(const QString &location, const QString
                 reconciliation.reset(baseline);
                 if (!timeOnly && nativeWriteback.status() == NativeSaveResult::Status::Saved
                     && positionSaved)
-                    positionSaved(activity.position, epoch);
+                    positionSaved(canonicalPosition, epoch);
             } else {
                 // A commit can lose a race after the earlier read. Ask about
                 // that update before letting the window finish its exit.
@@ -1425,6 +1425,10 @@ void ReadingBook::checkpointWebKit(std::function<void(bool)> done, bool durable)
     const bool savePosition = session_->webKitPositionChanged() && location.valid();
     const bool saveMarks = session_->webKitMainMarksChanged();
     const auto marks = session_->mainTextMarks();
+    const bool nativeAcknowledged = bridge && !reconciliation.pending();
+    const auto legacyHash = session_->savedStateMatched() && !preservedState.contains("fingerprint")
+            ? preservedState.value("sha256").toString()
+            : QString();
     if (fingerprint.isEmpty()) {
         if (done)
             done(!appearanceDirty);
@@ -1451,7 +1455,8 @@ void ReadingBook::checkpointWebKit(std::function<void(bool)> done, bool durable)
         progress["stats_volume_percent"] = session_->statsPercent(true);
     save->mergeBook = [paths = paths_, identity = identity_, legacy = statePath, location,
                        fingerprint, observed = baseline, savePosition, saveMarks, marks,
-                       historySnapshot, finishedPosition, suppressFinish, progress, speedState] {
+                       historySnapshot, finishedPosition, suppressFinish, progress, speedState,
+                       nativeAcknowledged, legacyHash] {
         const auto read = storage::readBookState(paths, identity, legacy);
         if (read.status != storage::ReadStatus::Ok && read.status != storage::ReadStatus::Missing)
             return false;
@@ -1463,13 +1468,15 @@ void ReadingBook::checkpointWebKit(std::function<void(bool)> done, bool durable)
         }
         const auto sourceFingerprint = QString::fromLatin1(fingerprint);
         const bool changedSource = record.value("fingerprint").toString() != sourceFingerprint;
+        const bool matchingLegacy = !legacyHash.isEmpty() && !record.contains("fingerprint")
+                && record.value("sha256").toString() == legacyHash;
         bool positionSaved = false;
-        if (savePosition || (saveMarks && changedSource))
+        if (savePosition || (saveMarks && changedSource && !matchingLegacy))
             positionSaved =
                     rememberSourcePosition(record, location, fingerprint, QStringLiteral("wpe"));
         // Do not bind new marks to a replacement publication while an
         // unsupported source companion prevents a safe position update.
-        if (saveMarks && changedSource && !positionSaved)
+        if (saveMarks && changedSource && !positionSaved && !matchingLegacy)
             return false;
         if (saveMarks) {
             record["main_text_marks"] = marks;
@@ -1477,7 +1484,7 @@ void ReadingBook::checkpointWebKit(std::function<void(bool)> done, bool durable)
         }
         const auto savedNative =
                 ReadingProgress::fromJson(record.value("nickel_progress").toObject());
-        if (positionSaved && observed.valid && observed.book == identity
+        if ((positionSaved || nativeAcknowledged) && observed.valid && observed.book == identity
             && (!savedNative.valid || observed.modified >= savedNative.modified))
             record["nickel_progress"] = observed.json();
         record["finished_position"] = finishedPosition;

@@ -1,5 +1,6 @@
 #include "opening_job.h"
 #include "publication/source_position.h"
+#include "source_interop.h"
 #include "publication/zip_resource.h"
 #include "dictionaries/stardict.h"
 #include "appearance_settings.h"
@@ -212,6 +213,7 @@ static void inspectSource(OpeningJob &job, OpeningState &state, QFile &file,
 
 void mergeSavedState(OpeningJob &job, OpeningState &state)
 {
+    job.markup.sourceFingerprint = state.digest;
     auto &saved = job.saved;
     const auto bionic = saved.value("bold_reading");
     const auto dark = saved.value("dark_mode");
@@ -359,6 +361,28 @@ void logOpeningPhases(const OpeningJob &job, const OpeningState &state)
                                      : QString() } });
 }
 
+bool openPositionMapping(OpeningJob &job, const QByteArray &fingerprint)
+{
+    OpeningState state;
+    state.timer.start();
+    QFile file;
+    inspectSource(job, state, file);
+    if (!state.outcome.ready() || state.digest != fingerprint || job.cancelled())
+        return false;
+    mergeSavedState(job, state);
+    bindResources(job, state);
+    if (!state.outcome.ready() || job.cancelled())
+        return false;
+    // Mapping never needs a whole-book layout or background pagination. Use
+    // the existing bounded chapter window; source jumps load their own item.
+    job.saved["koblaze_first_spine_item"] = 0;
+    job.saved["koblaze_last_spine_item"] = 0;
+    OpeningResult result;
+    return job.engine->openResources(state.resources, state.publication.sizes(), job.size,
+                                     job.saved, nullptr, {}, &result)
+            && result.ready() && !job.cancelled();
+}
+
 OpeningOutput runOpening(OpeningJob &job)
 {
     OpeningState state;
@@ -438,7 +462,20 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
     inspectSource(job, state, pinned->file, &pinned->index);
     OpeningOutput output;
     if (state.outcome.ready()) {
-        const auto sourceStart = savedSourcePosition(job.saved, state.digest);
+        auto sourceStart = savedSourcePosition(job.saved, state.digest);
+        output.interop = std::make_shared<SourceInterop>(job, state.digest);
+        const bool restart =
+                job.restartAtStart || !job.saved.value("finished_position").toString().isEmpty();
+        if (!restart && !sourceStart.valid() && state.savedMatches) {
+            Restoration quality;
+            const auto savedPosition = job.saved.value("position").toString();
+            sourceStart = output.interop->source(savedPosition, false, &quality);
+            if (sourceStart.valid())
+                diagnostic("source-position-restored",
+                           { { "exact", quality == Restoration::Exact } });
+        }
+        if (!restart && !sourceStart.valid() && !job.nativeLocation.isEmpty())
+            sourceStart = output.interop->source(job.nativeLocation, true);
         mergeSavedState(job, state);
         // Resource-only admission also runs without an engine or host fonts.
         // A real session supplies its shared font inputs explicitly.
@@ -461,6 +498,11 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
         QString error;
         auto scope = WebResources::open(state.publication, std::move(cache), job.lease, &error);
         if (scope) {
+            scope->setPositionResolver([interop = output.interop](const QString &position) {
+                Restoration quality;
+                const auto location = interop->source(position, false, &quality);
+                return quality == Restoration::Exact ? location : Location{};
+            });
             auto &source = output.webSource;
             source.fonts = fonts;
             if (fonts) {
@@ -585,6 +627,7 @@ OpeningOutput runWebKitOpening(OpeningJob &job)
         output.webSource = {};
     output.outcome = state.outcome;
     output.digest = state.digest;
+    output.syncDigest = state.syncDigest;
     return output;
 }
 #endif

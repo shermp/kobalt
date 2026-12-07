@@ -1876,6 +1876,7 @@ void Reader::closeEvent(QCloseEvent *event)
     book->releaseNative(!closeWithoutSaving && exitProgress != ExitProgress::LocalOnly);
     closingTimes.add("session", step);
     session->updated = {};
+    session->navigationFailed = {};
     session->printedLabelsChanged = {};
     session->renderProgressChanged = {};
     session->turnBoundary = {};
@@ -3526,21 +3527,6 @@ void Reader::saveExit(quint64 request)
     }
     if (bookmarks->hasFailedSave() || highlights->hasFailedSave()) {
         failExit(request, strings::get("annotations.change_not_saved"));
-        return;
-    }
-    if (session->usesWebKit()) {
-        QPointer<Reader> guard(this);
-        book->checkpointForClose([guard, request](bool saved) {
-            if (guard)
-                QTimer::singleShot(0, guard, [guard, request, saved] {
-                    if (!guard || request != guard->closeRequest)
-                        return;
-                    if (saved)
-                        guard->finishExitSaved(request);
-                    else
-                        guard->failExit(request);
-                });
-        });
         return;
     }
     diagnostic("exit-checkpoint-start", { { "pending_wait_ms", double(closeStage.elapsed()) } });

@@ -30,6 +30,13 @@ System > Hidden features > KOSync hides the Sync page and manual button and stop
   - The Sync tab names the service that syncs the open book and explains how to add a separate DRM-free copy. Learn More explains the two sync systems and what KOSync transfers.
   - Account fields, sync controls and KOSync status are hidden for these books. Sideloaded EPUB and KEPUB files remain eligible for KOSync, including when opened from Kobo's library. Their local Nickel progress continues to be saved. Standalone desktop and Android books use KOSync.
 
+WebKit uses these same sync controls. Its publication worker translates between
+fingerprint-bound source locations and the existing Blaze/KOReader and Kobo
+position codecs. A remote comparison can show chapter and direction before exact
+whole-book page numbers are available. Unresolved or approximate mappings are
+not uploaded or applied as exact remote positions. Failed conversions leave the
+confirmed passage and saved reading data intact.
+
 ## Automatic and manual sync
 
 - Automatic sync is enabled after a successful sign-in.

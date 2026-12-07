@@ -50,14 +50,17 @@ void Reader::buildKosync()
             [this] {
                 Coordinator::Context state;
                 state.document = kosyncDocument();
-                state.local.position = session->state().value("position").toString();
+                const bool mapped = session->prepareSyncedPosition();
+                state.local.position = session->syncedPosition();
+                state.positionError = session->syncedPositionError();
+                state.positionReady = mapped;
                 state.local.percentage = kosyncPercentage();
                 state.metadata = { session->syncFilename(), session->title().trimmed(),
                                    session->author().trimmed() };
                 const bool hidden =
                         lifecycleHidden || services.suspended() || (!isVisible() && !kosyncOpening);
-                const bool waiting = book->pendingProgress() || book->deviceTransition() || closing
-                        || lifecycleHidden || services.suspended() || session->busy()
+                const bool waiting = !mapped || book->pendingProgress() || book->deviceTransition()
+                        || closing || lifecycleHidden || services.suspended() || session->busy()
                         || session->temporaryTypography() || exportRunning
                         || (!isVisible() && !kosyncOpening);
                 state.readiness = hidden ? Coordinator::Readiness::Hidden
@@ -270,8 +273,6 @@ void Reader::buildKosyncPage()
 // or, if those syncs are on, at sleep or close.
 void Reader::syncKosyncWhileReading()
 {
-    if (session->usesWebKit())
-        return;
     if (!features::enabled(preferences, features::Kosync))
         return;
     if (!kosyncStarted)
@@ -337,8 +338,7 @@ void Reader::updateKosyncToolbar()
 {
     if (!toolbarComposition.sync || !kosyncClient)
         return;
-    toolbarComposition.sync->setVisible(!session->usesWebKit()
-                                        && features::enabled(preferences, features::Kosync)
+    toolbarComposition.sync->setVisible(features::enabled(preferences, features::Kosync)
                                         && kosyncClient->signedIn() && !kosyncClient->automatic()
                                         && !book->usesNativeCloudSync() && !zenMode());
     toolbarComposition.sync->setEnabled(!syncCoordinator->busy());
@@ -352,6 +352,7 @@ void Reader::requestManualKosync()
         || kosyncDialog)
         return;
     if (!kosyncClient->manualExplanation()) {
+        dismissControls();
         synchronizeKosync(true);
         return;
     }
@@ -381,6 +382,7 @@ void Reader::requestManualKosync()
             page->update();
             return;
         }
+        dismissControls();
         synchronizeKosync(true);
     });
     dialog->show();
@@ -475,8 +477,6 @@ void Reader::finishKosyncPresentation()
 
 void Reader::synchronizeKosync(bool interactive)
 {
-    if (session->usesWebKit())
-        return;
     if (!features::enabled(preferences, features::Kosync)) {
         kosyncStarted = true;
         return;
@@ -519,8 +519,9 @@ void Reader::synchronizeKosync(bool interactive)
         kosyncSubmitted = kosyncClock();
         return;
     }
-    if (!interactive && !opening
-        && !syncCoordinator->needsSync(session->state().value("position").toString()))
+    if (!interactive && !opening && session->prepareSyncedPosition()
+        && session->syncedPositionError().isEmpty()
+        && !syncCoordinator->needsSync(session->syncedPosition()))
         return;
     kosyncStarted = true;
     kosyncSubmitted = kosyncClock();
@@ -745,9 +746,10 @@ void Reader::openKosyncChoice(const kosync::Progress &remote,
         const int direction = compared ? info.comparison.direction : 0;
         const auto links = session->chapters();
         SyncJump jump;
-        jump.pages = session->bookPages();
-        jump.here = session->bookPage();
-        jump.synced = compared && info.page < jump.pages ? info.page : -1;
+        const bool exactPages = !session->usesWebKit() || session->hasExactBookPage();
+        jump.pages = exactPages ? session->bookPages() : 0;
+        jump.here = exactPages ? session->bookPage() : -1;
+        jump.synced = compared && info.page >= 0 && info.page < jump.pages ? info.page : -1;
         jump.useScreens = publisherPagesEnabled();
         jump.hereLabel = currentPrintedPage();
         if (compared && publisherPagesEnabled())
@@ -818,12 +820,13 @@ void Reader::openKosyncChoice(const kosync::Progress &remote,
 bool Reader::applyKosyncPosition(const QString &position)
 {
     return session->goToSyncedPosition(
-            position, [this, guard = QPointer<Reader>(this)](const QString &error) {
+            position, [this, guard = QPointer<Reader>(this), position](const QString &error) {
                 if (!guard)
                     return;
                 QString notice = error;
                 if (error.isEmpty()) {
-                    syncCoordinator->acceptRemote(session->state().value("position").toString());
+                    syncCoordinator->acceptRemote(
+                            session->usesWebKit() ? position : session->syncedPosition());
                     // Both writes are queued on the profile writer thread, which
                     // runs them in queue order, so the position lands before the
                     // sync time. Only an earlier sync time still waiting in the

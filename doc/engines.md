@@ -40,8 +40,12 @@ asynchronously. A resolved source chapter map supplies estimated chapter lengths
 and percentages in Stats and source navigation in the book map. Local reading
 time/history and source-based completion use the shared activity owner. Source
 text measurements supply estimated word totals, local pace and remaining time
-without whole-book layout. Unavailable measurements remain blank. KOSync and
-native Kobo activity synchronization remain deferred.
+without whole-book layout. Unavailable measurements remain blank. Native Kobo
+progress/activity and KOSync use the shared reconciliation and lifecycle controls.
+A worker opens a matching Blaze chapter document only when a legacy or platform
+position needs conversion. Exact mappings can be synchronized; failed conversions
+keep saved positions and annotations. The helper produces no displayed frames
+or persistent cache, and the renderer never receives platform position formats.
 
 Hide non-linear fragments filters ordinary WebKit traversal using OPF spine
 linearity. The complete admitted spine and source paths remain unchanged, so
@@ -53,7 +57,7 @@ WebKit uses the shared dictionary, saved-word and annotation workflows. Dictiona
 context comes from bounded source sentences; words split by ordinary inline
 formatting retain their source endpoints. Selection handles continue across pages
 and adjacent spine sections when the source excerpt is available. Unknown legacy
-anchors stay saved for a separate translation path.
+anchors stay saved when the worker cannot translate them exactly.
 
 Footnote previews retain basic paragraph, list and emphasis formatting in the
 shared popup. Admitted PNG, JPEG, GIF and WebP resources open through the shared

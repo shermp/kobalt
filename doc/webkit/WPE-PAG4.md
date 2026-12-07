@@ -1734,7 +1734,8 @@ Legacy Blaze anchor translation was investigated separately. The existing
 `EngineDocument::locationOf` needs a matching Blaze document to interpret its
 XPointer and remove generated wrappers. A legacy endpoint string alone is not a
 WebKit child-index path. F7 retains unresolved entries and does not reinterpret
-or rewrite them; a fingerprint-bound bridge remains F8 work.
+or rewrite them. The F8 worker bridge below adds matching-document conversion
+while retaining unresolved entries.
 
 The host and renderer now pair at wire version 15 for image regions and the
 explicit writing-axis flag on range geometry. No WebKit library patch, parsed
@@ -1742,7 +1743,7 @@ content change, persistent cache or saved-data version change is required.
 Checkpoint reports were also corrected to describe the current WebKit frame;
 durable book/activity writes still merge source deltas on the worker.
 Validation evidence is retained under `build/pag4/f7/`. The quick native suite
-passes all 136 checks. Targeted checks cover dictionary context and nested
+passes. Targeted checks cover dictionary context and nested
 history, saved source positions, choice persistence and failed-write recovery,
 same-section and adjacent-section handle continuation, source geometry after
 reflow, and shared image viewing on reader and phone layouts. The reader-session
@@ -1758,6 +1759,54 @@ and earlier review history. Its new image screens await human review. Physical
 F7 UI and performance acceptance have not run: the Forma retains the installed
 F6 package requested for manual testing.
 
+### F8 — engine interoperability and synchronization
+
+The shared position bridge now restores legacy-only Blaze checkpoints in WebKit,
+using the publication fingerprint and the checkpoint's DOM version. Existing
+source companions remain the preferred switching position. Supported bookmarks
+and annotation endpoints resolve in either engine without changing their stored
+strings. Unresolved records stay saved and are excluded from overlap edits.
+Blaze can resolve an unloaded source endpoint through its existing chapter
+window, restoring the displayed anchor before geometry or checkpoint work.
+
+Conversions run on the publication worker. The matching Blaze document opens
+lazily in a bounded chapter window; it supplies the existing location and Kobo
+codecs, not display frames, word counts or a persistent cache. Its result cache
+is bounded by entry count and stored character/path units. Closing or revoking
+the source releases the document through the worker and drops its caches. No
+additional WebView or renderer protocol change is needed. Source-restoration
+confidence remains separate from page-count confidence.
+
+WebKit uses the shared native writable-state checks, progress reconciliation,
+reading intervals, opening status, completion and recent-book handoff. Native
+page activity uses confirmed forward source-word deltas when page counts are
+unavailable; reflows, filter changes and reverse navigation do not train it.
+Local reading pace continues to use canonical source positions independently
+of native mapping readiness. Finished writes and later native unread changes
+follow the existing bridge and conflict controls.
+
+KOSync prepares an existing Blaze/KOReader position on the worker, compares
+remote passages by source order and uses the shared manual/automatic controls.
+A pending or failed conversion cannot issue an upload, including during final
+handoff. Exact imports complete only after the renderer confirms the destination.
+An unresolved or approximate renderer result keeps the confirmed passage and
+reports failure through the existing sync controls. Legacy navigation failures
+use the existing reading notice, leaving the reader usable. Approximate opening
+restoration remains distinguishable in diagnostics and does not replace saved
+positions before an explicit reading move.
+
+Validation evidence and paired package receipts are under `build/pag4/f8/`.
+Native and instrumented session checks cover actual Kobo-codec conversion,
+exact-point reflow, renderer fallback/rollback, shared annotation geometry and
+editing, legacy-only restoration and boundary-only saves, and native reading,
+finished and later unread transitions. The native quick suite and shared Blaze
+regressions pass. The source reader's manual KOSync upload, comparison and resume
+pass through the real UI with a controlled HTTP fixture. Dictionary, selection
+continuation and image-viewer UI checks also pass with instrumentation. Shared
+Sync controls have reader/phone captures for comparison with Blaze; human review
+remains pending. Physical F8 UI, storage timing and performance acceptance remain
+part of F9.
+
 ## Limits and next milestone
 
 These results integrate the supported appearance, source navigation and local
@@ -1766,8 +1815,9 @@ exact page navigation remains conditional on authoritative counts. F6 local
 activity, source statistics and completion have functional host and
 firmware-4 coverage. F7 dictionary, annotation and image interactions have
 functional host coverage, with source geometry checked against the paired ARM
-renderer and the host compiled and packaged for Qt 5 firmware. F8 saved-position
-interoperability is next; everyday-reader acceptance is unfinished.
+renderer and the host compiled and packaged for Qt 5 firmware. F8 adds source
+position interoperability and shared native/KOSync workflows. F9 everyday-reader
+acceptance is next and remains unfinished.
 The matching frames do not resolve PAG3's nested-source, table, orphan,
 `vertical-lr` or authoritative-count limitations. Full firmware UI, physical
 performance and panel-refresh acceptance cohorts remain pending.
@@ -1777,7 +1827,7 @@ memory gate. PAG3's measured spread penalty remains the comparison baseline.
 Cache compatibility was reviewed. The fragment-invalidation layout change
 already has the PAG3 rendering-policy update. This milestone adds a guarded
 paint change and promotes patch selection; it changes neither parsed content
-nor saved-data formats. The subsequent F5–F7 host changes retain the existing
+nor saved-data formats. The subsequent F5–F8 host changes retain the existing
 book, history and pace formats. Source word measurements and frame image
 metadata remain in memory.
 The new dependency identity separates binaries. No user data

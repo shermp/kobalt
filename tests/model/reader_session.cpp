@@ -1,4 +1,5 @@
 #include "reader_inputs.h"
+#include "platforms/kobo/common/engine_positions.h"
 #include "book_fixtures.h"
 #include "reading/reading_book.h"
 #include "storage/activity_records.h"
@@ -26,6 +27,7 @@
 #include <lvdocview.h>
 #include "check.h"
 #include <QGuiApplication>
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QEventLoop>
 #include <QFileInfo>
@@ -2809,6 +2811,8 @@ static int webKitReader(int argc, char **argv)
         finished.exec();
         require(outcome.ready(), qPrintable(openingMessage(outcome)));
         require(readyProgress == QVector<int>({ 0, 100 }), "Missing WebKit first-frame progress");
+        require(reader->syncDigest().size() == 32 && reader->syncFilenameDigest().size() == 32,
+                "WebKit opening did not retain both KOReader document matching digests");
         require(reader->usesWebKit() && reader->image().size() == firstSize && reader->pages() > 0
                         && reader->bookPages() == 0 && !reader->bookPagesEstimated()
                         && (reader->chapterPages() == 0 || reader->chapterPagesEstimated())
@@ -2976,6 +2980,121 @@ static int webKitReader(int argc, char **argv)
         wait();
         require(reader->sourceLocation().href == target && reader->fontSize() == reflowPixels,
                 "A WPE reflow dropped the in-flight chapter jump or font request");
+        {
+            const auto source = reader->sourceLocation();
+            const auto pixels = reader->image();
+            while (!reader->prepareSyncedPosition())
+                finished.exec();
+            const auto legacy = reader->syncedPosition();
+            require(!legacy.isEmpty() && legacy.startsWith('/')
+                            && reader->syncedPositionError().isEmpty()
+                            && reader->sourceLocation() == source && reader->image() == pixels,
+                    "Source export did not produce a Blaze anchor without changing the reader");
+            QEventLoop syncDone;
+            QString placeholder;
+            reader->displayedText(reader->page(), [&](QString text) {
+                placeholder = text;
+                syncDone.quit();
+            });
+            syncDone.exec();
+            require(placeholder.isEmpty(),
+                    "A position-conversion document supplied displayed text");
+            SyncedPositionDescription description;
+            reader->describeSyncedPosition(legacy, [&](SyncedPositionDescription value) {
+                description = value;
+                syncDone.quit();
+            });
+            syncDone.exec();
+            require(description.comparison.status == PositionComparison::Status::Compared
+                            && description.comparison.direction == 0,
+                    "Equivalent Blaze/source positions did not compare equally");
+            bool imported = false;
+            require(reader->goToSyncedPosition(legacy,
+                                               [&](QString error) {
+                                                   require(error.isEmpty(), qPrintable(error));
+                                                   imported = true;
+                                                   syncDone.quit();
+                                               }),
+                    "WebKit refused a mapped KOReader position");
+            syncDone.exec();
+            require(imported && !reader->busy() && reader->sourceLocation().href == source.href,
+                    "Mapped import completed before its confirmed destination frame");
+            const auto beforeFailure = reader->state().value("position");
+            require(reader->goToSyncedPosition(
+                            "/invalid/no-such-node.0",
+                            [&](QString error) {
+                                require(!error.isEmpty(),
+                                        "Unresolved mapping was reported as successful");
+                                syncDone.quit();
+                            }),
+                    "WebKit refused to validate an unresolved sync position");
+            syncDone.exec();
+            require(reader->state().value("position") == beforeFailure && !reader->busy(),
+                    "Unresolved sync import changed the reading position");
+            auto missing = source;
+            missing.path.append(65535);
+            const auto retainedPixels = reader->image();
+            require(reader->goToSyncedPosition(
+                            sourcePositionToken(missing, reader->sourceHash()),
+                            [&](QString error) {
+                                require(!error.isEmpty(),
+                                        "An unresolved renderer target was accepted");
+                                syncDone.quit();
+                            }),
+                    "Could not validate an unresolved source import");
+            syncDone.exec();
+            require(reader->state().value("position") == beforeFailure
+                            && reader->image() == retainedPixels && reader->error().isEmpty(),
+                    "A renderer fallback replaced a valid passage or made the reader unusable");
+            auto approximate = source;
+            approximate.offset = 2 * 1024 * 1024;
+            require(reader->goToSyncedPosition(
+                            sourcePositionToken(approximate, reader->sourceHash()),
+                            [&](QString error) {
+                                require(!error.isEmpty(),
+                                        "An approximate import was reported as exact");
+                                syncDone.quit();
+                            }),
+                    "Could not validate an approximate source import");
+            syncDone.exec();
+            require(reader->state().value("position") == beforeFailure
+                            && reader->image() == retainedPixels && reader->error().isEmpty(),
+                    "Approximate import did not restore the confirmed source frame");
+            AnnotationPageEdges restoredEdges;
+            reader->annotationPageEdges([&](AnnotationPageEdges edges) {
+                restoredEdges = edges;
+                syncDone.quit();
+            });
+            syncDone.exec();
+            require(!restoredEdges.first.text.isEmpty()
+                            && !restoredEdges.first.rectangles.isEmpty(),
+                    "A failed approximate import left geometry queries on a different renderer view");
+            auto interior = source;
+            interior.offset = qMax(0, source.offset) + 1;
+            const auto exactToken = sourcePositionToken(interior, reader->sourceHash());
+            require(reader->goToSyncedPosition(exactToken,
+                                               [&](QString error) {
+                                                   require(error.isEmpty(), qPrintable(error));
+                                                   syncDone.quit();
+                                               }),
+                    "Could not import an exact interior source point");
+            syncDone.exec();
+            require(reader->sourceLocation() == interior
+                            && reader->state().value("position") == exactToken,
+                    "Exact import was replaced by the first visible word of its page");
+            for (const int size : { reflowPixels + 1, reflowPixels }) {
+                reader->editAppearance(appearance::Patch({ { "font_pixels", size } }));
+                while (reader->busy())
+                    finished.exec();
+                require(reader->sourceLocation() == interior
+                                && reader->state().value("position") == exactToken,
+                        "Reflow replaced the canonical imported source point");
+            }
+            require(reader->goTo(sourcePositionToken(source, reader->sourceHash())),
+                    "Could not restore the original source point");
+            while (reader->busy())
+                finished.exec();
+        }
         const auto beforeReflow = reader->image().copy();
         require(reader->adjustWebKitFont(+3), "WPE rejected font size");
         require(reader->adjustWebKitFont(+2), "WPE rejected newer font size");
@@ -3042,6 +3161,280 @@ static int webKitReader(int argc, char **argv)
             reopened->updated = [&finished] { finished.quit(); };
             return reopened;
         };
+        {
+            qputenv("KOBALT_WPE_RENDERER", launcher);
+            auto nativeSession =
+                    std::make_unique<ReaderSession>(test::readerFonts(), test::readerPlaceholder());
+            auto &native = *nativeSession;
+            const auto access = std::make_shared<SourceLease>();
+            const auto codec = nickel::positionCodec();
+            native.open({ identity,
+                          path,
+                          firstSize,
+                          {},
+                          {},
+                          access,
+                          localResourceFactory(path, access),
+                          codec },
+                        [&](OpeningResult result) {
+                            outcome = result;
+                            finished.quit();
+                        });
+            finished.exec();
+            require(outcome.ready(), "Could not open the source/native conversion fixture");
+            native.updated = [&finished] { finished.quit(); };
+            while (native.chapters().size() < 3 || native.busy())
+                finished.exec();
+            require(native.goToChapter(2), "Could not select a native conversion passage");
+            while (native.busy())
+                finished.exec();
+            QEventLoop nativeDone;
+            QString position, error;
+            native.nativePosition([&](QString value, QString failure) {
+                position = value;
+                error = failure;
+                nativeDone.quit();
+            });
+            nativeDone.exec();
+            require(!position.isEmpty() && error.isEmpty(), "Source/native export failed");
+            PositionComparison comparison;
+            native.compareNativePosition(position, [&](PositionComparison value) {
+                comparison = value;
+                nativeDone.quit();
+            });
+            nativeDone.exec();
+            require(comparison.status == PositionComparison::Status::Compared
+                            && comparison.direction == 0,
+                    qPrintable(
+                            QString("Native comparison failed: status %1, direction %2, error %3, native %4, source %5")
+                                    .arg(int(comparison.status))
+                                    .arg(comparison.direction)
+                                    .arg(comparison.error)
+                                    .arg(position)
+                                    .arg(sourcePositionToken(native.sourceLocation(),
+                                                             native.sourceHash()))));
+            require(native.goToNative(position,
+                                      [&](QString failure) {
+                                          error = failure;
+                                          nativeDone.quit();
+                                      }),
+                    "Native import was not accepted");
+            nativeDone.exec();
+            require(error.isEmpty() && !native.busy(),
+                    "Native import failed or completed before its destination frame");
+            bool superseded = false;
+            const auto larger = native.fontSize() + 1;
+            require(native.goToNative(position,
+                                      [&](QString failure) {
+                                          superseded = !failure.isEmpty();
+                                          finished.quit();
+                                      }),
+                    "Could not prepare a native import before reflow");
+            native.editAppearance(appearance::Patch({ { "font_pixels", larger } }));
+            while (native.busy() || !superseded)
+                finished.exec();
+            require(native.error().isEmpty() && native.fontSize() == larger,
+                    "An obsolete native import blocked the requested reflow");
+            struct NativeBridge final : ReadingBridge
+            {
+                ReadingProgress progress;
+                ReadingActivity observed;
+                int starts = 0, writes = 0, stops = 0, finishes = 0;
+                bool changed = false, finished = false;
+                bool deviceTransition() const override { return false; }
+                bool writable() const override { return true; }
+                ReadingProgress read(QString *) const override { return progress; }
+                bool takeChange() override { return std::exchange(changed, false); }
+                bool signalsChanges() const override { return true; }
+                NativeActivityResult markReading() override
+                {
+                    ++starts;
+                    return NativeActivityResult::Completed;
+                }
+                void observeReading(const ReadingActivity &value) override { observed = value; }
+                void stopReading() override { ++stops; }
+                void finishReading(std::function<void(NativeActivityResult)> done) override
+                {
+                    ++finishes;
+                    done(NativeActivityResult::Completed);
+                }
+                NativeSaveResult write(const ReadingProgress &expected, const QString &location,
+                                       double, bool complete, const ReadingActivity &) override
+                {
+                    require(expected == progress, "Source native save used a stale baseline");
+                    ++writes;
+                    finished = complete;
+                    progress.location = location;
+                    ++progress.modified;
+                    progress.status = complete ? 2 : 1;
+                    return NativeSaveResult::verified(progress, false);
+                }
+            };
+            auto bridge = std::make_unique<NativeBridge>();
+            auto *calls = bridge.get();
+            calls->progress = { identity, position, 1000, 1, true };
+            const auto baseline = calls->progress;
+            QTemporaryDir nativeProfile;
+            require(nativeProfile.isValid(), "Could not prepare the source native profile");
+            const storage::Paths nativePaths{ nativeProfile.path() };
+            auto nativeBook = std::make_unique<ReadingBook>(
+                    std::move(nativeSession), nativePaths.bookState(identity), nativePaths,
+                    identity, native.sourceHash(), std::move(bridge), baseline, baseline);
+            require(nativeBook->canWriteNative(), "Source reader still disabled its native bridge");
+            nativeBook->markNativeReading();
+            while (!native.prepareSyncedPosition())
+                finished.exec();
+            nativeBook->observeReading();
+            require(calls->starts == 1 && calls->observed.sourceFlow
+                            && !calls->observed.nativePosition.isEmpty()
+                            && calls->observed.position.startsWith('/'),
+                    "Source reading did not reach native activity with mapped positions");
+            QString savedCanonical;
+            nativeBook->onPositionSaved(
+                    [&](const QString &saved, quint64) { savedCanonical = saved; });
+            require(nativeBook->writeNative(position, {}).saved() && calls->writes == 1,
+                    "Source native progress write was not accepted");
+            require(savedCanonical == native.state().value("position").toString(),
+                    "Native acknowledgement used a platform position as the canonical source position");
+            require(native.goToFraction(1), "Could not prepare source native completion");
+            while (native.busy() || !native.mainSourceProgress().ready())
+                finished.exec();
+            require(nativeBook->offerFinish(), "Source native completion was not offered");
+            nativeBook->markFinished();
+            native.nativePosition([&](QString value, QString failure) {
+                position = value;
+                error = failure;
+                nativeDone.quit();
+            });
+            nativeDone.exec();
+            require(error.isEmpty() && nativeBook->writeNative(position, {}).saved()
+                            && calls->finished && calls->progress.status == 2,
+                    "Source completion did not reach the native finished state");
+            calls->progress.status = 0;
+            calls->progress.location.clear();
+            ++calls->progress.modified;
+            calls->changed = true;
+            nativeBook->pollProgress();
+            require(nativeBook->pendingProgress(),
+                    "A later native unread change was not reconciled by WebKit");
+            bool ended = false;
+            nativeBook->finishReading([&](NativeActivityResult result) {
+                ended = result == NativeActivityResult::Completed;
+            });
+            require(ended && calls->finishes == 1 && calls->stops > 0,
+                    "Source reading skipped native activity completion");
+            const auto nativeFingerprint = native.sourceHash();
+            native.cancelSource();
+            nativeBook.reset();
+            auto unreadRecord = storage::readBookState(nativePaths, identity).object;
+            auto unread = baseline;
+            unread.status = 0;
+            unreadRecord["schema"] = 1;
+            unreadRecord["book"] = identity;
+            unreadRecord["fingerprint"] = QString::fromLatin1(nativeFingerprint);
+            unreadRecord["nickel_progress"] = unread.json();
+            require(storage::writeBookState(nativePaths, identity, unreadRecord),
+                    "Could not prepare an unchanged native unread baseline");
+            auto unmoved = openAgain(path, unreadRecord, firstSize);
+            require(!unmoved->webKitPositionChanged(),
+                    "A new opening reported an explicit reading move");
+            auto openingBridge = std::make_unique<NativeBridge>();
+            openingBridge->progress = unread;
+            const auto unmovedHash = unmoved->sourceHash();
+            auto openingBook = std::make_unique<ReadingBook>(
+                    std::move(unmoved), nativePaths.bookState(identity), nativePaths, identity,
+                    unmovedHash, std::move(openingBridge), unread, unread);
+            openingBook->markNativeReading();
+            bool checkpointed = false;
+            openingBook->checkpointForClose([&](bool saved) {
+                checkpointed = saved;
+                nativeDone.quit();
+            });
+            nativeDone.exec();
+            require(checkpointed
+                            && ReadingProgress::fromJson(
+                                       storage::readBookState(nativePaths, identity)
+                                               .object.value("nickel_progress")
+                                               .toObject())
+                                            .status
+                                    == 1,
+                    "An unmoved opening did not retain the acknowledged native reading status");
+            openingBook.reset();
+            qunsetenv("KOBALT_WPE_RENDERER");
+        }
+        {
+            auto original = openAgain(path, {}, firstSize);
+            require(original->goToChapter(2), "Could not prepare a legacy-only saved passage");
+            while (original->busy())
+                finished.exec();
+            const auto originalSnapshot = original->state();
+            auto legacyOnly = originalSnapshot;
+            legacyOnly["book"] = identity;
+            legacyOnly["schema"] = 1;
+            legacyOnly["fingerprint"] = QString::fromLatin1(original->sourceHash());
+            const auto originalSource = original->sourceLocation();
+            qputenv("KOBALT_WPE_RENDERER", launcher);
+            auto restored = openAgain(path, legacyOnly, firstSize);
+            require(restored->usesWebKit()
+                            && restored->sourceLocation().href == originalSource.href,
+                    "WebKit did not restore a legacy-only Blaze checkpoint");
+            require(original->state().value("position") == originalSnapshot.value("position")
+                            && original->state().value("dom_version")
+                                    == originalSnapshot.value("dom_version"),
+                    "Legacy conversion changed the other engine's reading position");
+            restored.reset();
+            QFile archive(path);
+            require(archive.open(QIODevice::ReadOnly), "Could not prepare a legacy archive hash");
+            auto oldRecord = legacyOnly;
+            oldRecord.remove("fingerprint");
+            oldRecord.remove(sourcePositionKey);
+            oldRecord["sha256"] = QString::fromLatin1(
+                    QCryptographicHash::hash(archive.readAll(), QCryptographicHash::Sha256)
+                            .toHex());
+            QTemporaryDir oldProfile;
+            require(oldProfile.isValid(), "Could not prepare the legacy-boundary profile");
+            const storage::Paths oldPaths{ oldProfile.path() };
+            require(storage::writeBookState(oldPaths, identity, oldRecord),
+                    "Could not seed a legacy hash checkpoint");
+            auto oldSession = openAgain(path, oldRecord, firstSize);
+            const auto oldHash = oldSession->sourceHash();
+            auto oldBook = std::make_unique<ReadingBook>(
+                    std::move(oldSession), oldPaths.bookState(identity), oldPaths, identity,
+                    oldHash, nullptr, ReadingProgress{}, ReadingProgress{});
+            auto *unchanged = oldBook->session();
+            require(unchanged->savedStateMatched() && !unchanged->webKitPositionChanged(),
+                    "The legacy hash opening was not recognized as an unchanged source");
+            while (unchanged->chapters().size() < 2)
+                finished.exec();
+            QEventLoop boundaryDone;
+            bool marked = false;
+            unchanged->chapterBoundaryActions(
+                    1, [&](QVector<ReaderSession::ChapterBoundaryAction> actions) {
+                        for (const auto &action : actions)
+                            if (action.start && !action.reset) {
+                                marked = action.apply();
+                                break;
+                            }
+                        boundaryDone.quit();
+                    });
+            boundaryDone.exec();
+            require(marked && !unchanged->webKitPositionChanged(),
+                    "Could not mark a boundary without moving the legacy reading position");
+            bool saved = false;
+            oldBook->checkpointForClose([&](bool ok) {
+                saved = ok;
+                boundaryDone.quit();
+            });
+            boundaryDone.exec();
+            const auto afterMark = storage::readBookState(oldPaths, identity).object;
+            require(saved && afterMark.value("position") == oldRecord.value("position")
+                            && !afterMark.contains(sourcePositionKey)
+                            && afterMark.value("main_text_marks").toObject().contains("start"),
+                    "A boundary-only save invented a resume point for a matching legacy checkpoint");
+            oldBook.reset();
+            original.reset();
+            qunsetenv("KOBALT_WPE_RENDERER");
+        }
         auto blaze = openAgain(path, {}, firstSize);
         const auto legacy = blaze->state().value("position");
         const auto domVersion = blaze->state().value("dom_version");
@@ -3551,6 +3944,111 @@ static int webKitReader(int argc, char **argv)
             require(drawn && links->markup().imageKey == links->image().cacheKey()
                             && !links->markup().saved.first().rectangles.isEmpty(),
                     "WPE did not redraw the reopened highlight on its current frame");
+            // The same stored source annotation must resolve in Blaze without
+            // rewriting the saved endpoints or requiring a WebKit renderer.
+            qunsetenv("KOBALT_WPE_RENDERER");
+            auto other = openAgain(fixture.filePath("links.epub"), {}, QSize(800, 1200));
+            qputenv("KOBALT_WPE_RENDERER", launcher);
+            require(!other->usesWebKit() && other->goTo(selection.start),
+                    "Blaze rejected the stored source annotation");
+            finished.exec();
+            TextRange translated;
+            other->textRange(
+                    selection.start, selection.end,
+                    [&](TextRange range) {
+                        translated = std::move(range);
+                        queried.quit();
+                    },
+                    false);
+            queried.exec();
+            require(translated.text == selection.text,
+                    "Blaze resolved a different excerpt for the shared source annotation");
+            TextRange editableRange;
+            other->annotationRange(selection.start, selection.end, [&](TextRange range) {
+                editableRange = range;
+                queried.quit();
+            });
+            queried.exec();
+            require(editableRange.text == selection.text,
+                    "Blaze could not prepare shared source endpoints for annotation editing");
+            TextRange legacyExcerpt;
+            links->textRange(
+                    translated.start, translated.end,
+                    [&](TextRange range) {
+                        legacyExcerpt = range;
+                        queried.quit();
+                    },
+                    false);
+            queried.exec();
+            require(legacyExcerpt.text == selection.text,
+                    "WebKit did not resolve the Blaze annotation excerpt");
+            AnnotationGeometry legacyGeometry;
+            links->annotationGeometry(translated.start, translated.end,
+                                      [&](AnnotationGeometry geometry) {
+                                          legacyGeometry = geometry;
+                                          queried.quit();
+                                      });
+            queried.exec();
+            require(!legacyGeometry.rectangles.isEmpty(),
+                    "WebKit did not draw the Blaze annotation geometry");
+            QVector<int> legacyOverlap;
+            links->intersectingRanges(
+                    selection.start, selection.end,
+                    { { translated.start, translated.end }, { "/invalid.0", "/invalid.9" } },
+                    [&](QVector<int> ranges) {
+                        legacyOverlap = ranges;
+                        queried.quit();
+                    });
+            queried.exec();
+            require(legacyOverlap == QVector<int>{ 0 },
+                    "Shared overlap resolution lost the translated range or included an unresolved one");
+            const auto sourceReturn = links->state().value("position").toString();
+            require(links->goTo(translated.start), "WebKit rejected a legacy bookmark");
+            while (links->busy())
+                finished.exec();
+            require(links->error().isEmpty()
+                            && links->sourceLocation().href
+                                    == sourcePositionFromToken(selection.start, links->sourceHash())
+                                               .href,
+                    "WebKit did not reach the translated legacy bookmark");
+            require(links->goTo(sourceReturn), "Could not return from the legacy bookmark");
+            while (links->busy())
+                finished.exec();
+            bool failedNavigation = false;
+            links->navigationFailed = [&](QString error) {
+                failedNavigation = !error.isEmpty();
+                finished.quit();
+            };
+            require(links->goTo("/invalid.3"), "Could not validate an unresolved legacy bookmark");
+            while (links->busy() || !failedNavigation)
+                finished.exec();
+            require(links->error().isEmpty()
+                            && links->state().value("position").toString() == sourceReturn,
+                    "Unresolved legacy navigation changed the confirmed reading position");
+            links->navigationFailed = {};
+            other->setMarkup(markup);
+            drawn = false;
+            other->captureMarkup([&](bool ready) {
+                drawn = ready;
+                queried.quit();
+            });
+            queried.exec();
+            require(drawn && !other->markup().saved.isEmpty()
+                            && !other->markup().saved.first().rectangles.isEmpty()
+                            && reopened.highlights()[0].start == selection.start,
+                    "Blaze lost the shared highlight geometry or rewrote its stored endpoint");
+            auto foreign = sourcePositionFromToken(selection.start, links->sourceHash());
+            TextRange rejected;
+            other->textRange(
+                    sourcePositionToken(foreign, "other-publication"), selection.end,
+                    [&](TextRange range) {
+                        rejected = range;
+                        queried.quit();
+                    },
+                    false);
+            queried.exec();
+            require(rejected.text.isEmpty(),
+                    "Blaze accepted an annotation from another fingerprint");
             const auto waitForEdit = [&] {
                 if (!reopened.saving())
                     return;
