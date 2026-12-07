@@ -125,7 +125,7 @@ ReadingBook::ReadingBook(std::unique_ptr<ReaderSession> session, QString statePa
         history = std::make_unique<ReadingHistory>(paths_.directory, identity_, this->digest,
                                                    std::move(sourceKey), session_->title(),
                                                    session_->author(), this->utc);
-    if (!this->bridge) {
+    if (!this->bridge || session_->usesWebKit()) {
         speed = std::make_unique<ReadingSpeed>();
         speed->restore(storage::readRecord(paths_.directory, "reading-speed", paths_.readingSpeed())
                                .object);
@@ -179,7 +179,8 @@ bool ReadingBook::savesPending() const
             || !deferredCloses.isEmpty() || (activityWriter && !activityWriter->idle())
             || (appearanceWriter && !appearanceWriter->idle()) || closeCheckpointPending
             || !pendingCheckpoint.isEmpty() || (writer && !writer->idle())
-            || (history && history->saving()) || (speedWriter && !speedWriter->idle());
+            || (history && history->saving()) || (speedWriter && !speedWriter->idle())
+            || (dictionaryWriter && !dictionaryWriter->idle());
 }
 
 bool ReadingBook::deviceTransition() const
@@ -261,8 +262,6 @@ void ReadingBook::retryFailedReadingSave(std::function<void(NativeActivityResult
 
 void ReadingBook::observeReading(bool learnPace)
 {
-    if (session_->usesWebKit())
-        return;
     // Reading continues around these stops, so none of them waits for storage.
     if (released || (bridge && !bridge->writable())) {
         stopReading(true);
@@ -296,30 +295,52 @@ void ReadingBook::observeReading(bool learnPace)
         }
     }
     if (speed) {
-        if (learnPace) {
-            speed->observe(readingActivity(), readingMilliseconds());
-        } else {
+        if (!learnPace) {
             speed->pause();
+        } else if (session_->usesWebKit() && !session_->sourceProgress().ready()
+                   && session_->sourceProgress().state() != QueryState::PendingLayout) {
+            // A deliberately excluded section is outside this pace's flow.
+            speed->pause();
+        } else if (!session_->usesWebKit() || session_->sourceReadingStats().before >= 0) {
+            // Deferred source metadata must not consume the previous page's
+            // sample. The confirmed turn and generation validate it on arrival.
+            speed->observe(readingActivity(), readingMilliseconds());
         }
     }
-    if (bridge)
+    if (bridge && !session_->usesWebKit())
         bridge->observeReading(readingActivity());
 }
 
 ReadingActivity ReadingBook::readingActivity() const
 {
     QString error;
-    const auto nativePosition = session_->savedNativePosition(&error);
-    return { session_->state().value("position").toString(),
-             // Session events use whole-volume progress capped at 99%.
-             qMin(99.0, double(session_->progressPercent())), session_->bookPage(),
-             session_->bookPages(), session_->turnDirection(), session_->totalWords(),
-             session_->chapterGraph(), session_->graphSelection(),
-             error.isEmpty() ? nativePosition : QString() };
+    const auto nativePosition =
+            session_->usesWebKit() ? QString() : session_->savedNativePosition(&error);
+    ReadingActivity result{ session_->state().value("position").toString(),
+                            // Session events use whole-volume progress capped at 99%.
+                            qMin(99.0, double(session_->progressPercent())), session_->bookPage(),
+                            session_->bookPages(), session_->turnDirection(),
+                            session_->totalWords(), session_->chapterGraph(),
+                            session_->graphSelection(),
+                            error.isEmpty() ? nativePosition : QString() };
+    if (session_->usesWebKit()) {
+        const auto &words = session_->sourceReadingStats();
+        result.sourceFlow = true;
+        result.sourceFiltered = words.filtered;
+        result.sourceWordsBefore = words.before;
+        result.sourceGeneration = session_->readingGeneration();
+    }
+    return result;
 }
 
 ReadingEstimates ReadingBook::estimates(bool wholeVolume) const
 {
+    if (session_->usesWebKit()) {
+        const auto &words = session_->sourceReadingStats();
+        return speed ? speed->estimatesWords(words.chapterLeft,
+                                             wholeVolume ? words.volumeLeft : words.mainLeft)
+                     : ReadingEstimates{};
+    }
     const int remaining = wholeVolume
             ? qMax(0, session_->bookPages() - session_->bookPage())
             : qBound(0, session_->mainPages() - session_->mainPage(), session_->mainPages());
@@ -375,7 +396,7 @@ void ReadingBook::stopReading(bool background, bool nativeAllowed)
     }
     // Pause the host's interval. Kobo ends it at the boundary, inside the
     // transaction that saves the host's progress, as Nickel's reader does.
-    if (bridge && nativeAllowed)
+    if (bridge && nativeAllowed && !session_->usesWebKit())
         bridge->stopReading(readingActivity());
     if (!background)
         checkpointReadingHistory();
@@ -399,6 +420,9 @@ struct ReadingBook::ActivitySave
 {
     QJsonObject checkpoint, persisted, speed;
     ReadingHistory::Snapshot history;
+    // WebKit merges its supported fields into the latest record on the worker.
+    std::function<bool()> mergeBook;
+    std::function<void(bool)> done;
     bool durable = false;
     quint64 generation = 0, epoch = 0;
 };
@@ -416,8 +440,11 @@ bool ReadingBook::activitySaveDue(int intervalMilliseconds) const
 
 void ReadingBook::saveReadingActivity(bool durable)
 {
-    if (session_->usesWebKit())
+    if (session_->usesWebKit()) {
+        if (!savesPending() && !activitySaveCoolingDown())
+            checkpointWebKit({}, durable);
         return;
+    }
     if (activityPending || deferredCheckpointEpoch || !deferredCloses.isEmpty()
         || closeCheckpointPending || activitySaveCoolingDown())
         return;
@@ -454,8 +481,10 @@ void ReadingBook::writeActivity(std::shared_ptr<ActivitySave> save, int attempt)
                 bool ok;
                 {
                     storage::RoutineWrites routine;
-                    ok = storage::writeReadingActivity(paths, identity, save->persisted,
-                                                       save->speed, save->history.write, path);
+                    ok = save->mergeBook
+                            ? save->mergeBook()
+                            : storage::writeReadingActivity(paths, identity, save->persisted,
+                                                            save->speed, save->history.write, path);
                 }
                 if (ok && save->durable) {
                     storage::checkpointProfile();
@@ -488,7 +517,8 @@ void ReadingBook::writeActivity(std::shared_ptr<ActivitySave> save, int attempt)
                             if (ok) {
                                 book->activitySaved.restart();
                                 book->activityFailed.invalidate();
-                                book->recordSavedCheckpoint(save->checkpoint, save->epoch);
+                                if (!save->mergeBook)
+                                    book->recordSavedCheckpoint(save->checkpoint, save->epoch);
                                 if (book->speed && book->speed->state() == save->speed)
                                     book->speed->saved();
                             } else {
@@ -498,7 +528,9 @@ void ReadingBook::writeActivity(std::shared_ptr<ActivitySave> save, int attempt)
                                            DiagnosticSeverity::Error);
                             }
                             book->resumeDeferredCheckpoints();
-                            if (!ok && book->checkpointFailed)
+                            if (save->done)
+                                save->done(ok && !book->appearanceDirty);
+                            else if (!ok && book->checkpointFailed)
                                 book->checkpointFailed();
                         },
                         Qt::QueuedConnection);
@@ -823,14 +855,16 @@ bool ReadingBook::offerFinish() const
 
 bool ReadingBook::canFinish() const
 {
-    if (session_->usesWebKit())
-        return false;
     if (released || (bridge && !bridge->writable()) || session_->busy() || session_->pages() <= 0
         || !session_->error().isEmpty())
         return false;
     const auto anchor = session_->state().value("position").toString();
     if (anchor.isEmpty() || anchor == acceptedFinishedAnchor)
         return false;
+    if (session_->usesWebKit())
+        return session_->mainSourceProgress().ready()
+                && (session_->mainSourceProgress().value() >= 0.9
+                    || (!session_->continuesAfter() && session_->nextPage() == session_->page()));
     // Nickel asks on exit at 90%. Include the final page of very short books,
     // and the last page of the text before trailing non-linear sections.
     // With only a part of the book laid out, its pages are not those of the
@@ -1008,12 +1042,50 @@ NativeSaveResult ReadingBook::nativeSaveResult() const
 
 void ReadingBook::saveDictionaryChoice(const QString &id, std::function<void(bool)> done)
 {
-    if (discardSaves || session_->usesWebKit()) {
+    if (discardSaves) {
         done(false);
         return;
     }
-    if (id == dictionaryChoice_) {
+    if (!session_->usesWebKit() && id == dictionaryChoice_) {
         done(true);
+        return;
+    }
+    if (session_->usesWebKit()) {
+        if (!dictionaryWriter)
+            dictionaryWriter =
+                    std::make_unique<storage::RecordWriter>(storage::RecordWriter::Delivery::All);
+        const std::weak_ptr<ReadingBook *> guard = alive;
+        dictionaryWriter->post(
+                [paths = paths_, identity = identity_, legacy = statePath, id,
+                 fingerprint = digest] {
+                    const auto read = storage::readBookState(paths, identity, legacy);
+                    if (read.status != storage::ReadStatus::Ok
+                        && read.status != storage::ReadStatus::Missing)
+                        return false;
+                    auto record = qt::editableObject(read.object);
+                    if (record.isEmpty()) {
+                        record["schema"] = 1;
+                        record["book"] = identity;
+                        record["fingerprint"] = QString::fromLatin1(fingerprint);
+                    }
+                    if (id.isEmpty())
+                        record.remove("dictionary_id");
+                    else
+                        record["dictionary_id"] = id;
+                    return storage::writeBookDictionaryChoice(paths, identity, record, legacy);
+                },
+                [guard, id, done](bool saved) {
+                    qt::invoke(
+                            QCoreApplication::instance(),
+                            [guard, id, done, saved] {
+                                if (const auto owner = guard.lock()) {
+                                    if (saved)
+                                        (*owner)->dictionaryChoice_ = id;
+                                    done(saved);
+                                }
+                            },
+                            Qt::QueuedConnection);
+                });
         return;
     }
     auto checkpoint = persistedCheckpoint(checkpointState());
@@ -1212,8 +1284,13 @@ bool ReadingBook::checkpoint(QJsonObject *snapshot, bool background)
 bool ReadingBook::checkpoint(QJsonObject *snapshot, bool background, quint64 epoch)
 {
     if (session_->usesWebKit()) {
-        *snapshot = preservedState;
-        checkpointWebKit({});
+        // Callers use this snapshot for the current screen and lifecycle report.
+        // Durable saves still merge the immutable source delta on the worker.
+        *snapshot = checkpointState();
+        if (closeCheckpointPending || activityPending)
+            deferredCheckpointEpoch = epoch;
+        else
+            checkpointWebKit({});
         return true;
     }
     if (!background) {
@@ -1340,7 +1417,7 @@ struct ReadingBook::CloseCheckpoint
     quint64 request, epoch;
 };
 
-void ReadingBook::checkpointWebKit(std::function<void(bool)> done)
+void ReadingBook::checkpointWebKit(std::function<void(bool)> done, bool durable)
 {
     rememberAppearance();
     const auto location = session_->sourceLocation();
@@ -1348,64 +1425,75 @@ void ReadingBook::checkpointWebKit(std::function<void(bool)> done)
     const bool savePosition = session_->webKitPositionChanged() && location.valid();
     const bool saveMarks = session_->webKitMainMarksChanged();
     const auto marks = session_->mainTextMarks();
-    if ((!savePosition && !saveMarks) || fingerprint.isEmpty()) {
+    if (fingerprint.isEmpty()) {
         if (done)
             done(!appearanceDirty);
         return;
     }
-    if (!writer)
-        writer = std::make_unique<storage::RecordWriter>();
-    const std::weak_ptr<ReadingBook *> guard = alive;
-    writer->post(
-            [paths = paths_, identity = identity_, legacy = statePath, location, fingerprint,
-             observed = baseline, savePosition, saveMarks, marks] {
-                const auto read = storage::readBookState(paths, identity, legacy);
-                if (read.status != storage::ReadStatus::Ok
-                    && read.status != storage::ReadStatus::Missing)
-                    return false;
-                auto record = read.object;
-                if (record.isEmpty()) {
-                    record["schema"] = 1;
-                    record["book"] = identity;
-                    record["fingerprint"] = QString::fromLatin1(fingerprint);
-                }
-                const auto sourceFingerprint = QString::fromLatin1(fingerprint);
-                const bool changedSource =
-                        record.value("fingerprint").toString() != sourceFingerprint;
-                bool positionSaved = false;
-                if (savePosition || (saveMarks && changedSource))
-                    positionSaved = rememberSourcePosition(record, location, fingerprint,
-                                                           QStringLiteral("wpe"));
-                // Do not bind new marks to a replacement publication while an
-                // unsupported source companion prevents a safe position update.
-                if (saveMarks && changedSource && !positionSaved)
-                    return false;
-                if (saveMarks) {
-                    record["main_text_marks"] = marks;
-                    record["fingerprint"] = sourceFingerprint;
-                }
-                const auto savedNative =
-                        ReadingProgress::fromJson(record.value("nickel_progress").toObject());
-                if (positionSaved && observed.valid && observed.book == identity
-                    && (!savedNative.valid || observed.modified >= savedNative.modified))
-                    record["nickel_progress"] = observed.json();
-                if (record != read.object
-                    && !storage::writeBookState(paths, identity, record, legacy))
-                    return false;
-                if (storage::profileHasUnsyncedWrites())
-                    storage::checkpointProfile();
-                return !storage::profileHasUnsyncedWrites();
-            },
-            [guard, done = std::move(done)](bool saved) {
-                if (done)
-                    qt::invoke(
-                            QCoreApplication::instance(),
-                            [guard, done, saved] {
-                                const auto owner = guard.lock();
-                                done(saved && owner && !(*owner)->appearanceDirty);
-                            },
-                            Qt::QueuedConnection);
-            });
+    if (history && activeReading.isValid())
+        history->update(readingMilliseconds(), session_->state().value("position").toString());
+    const auto historySnapshot = history ? history->snapshot() : ReadingHistory::Snapshot();
+    const auto finishedPosition = finishedHere() ? acceptedFinishedAnchor : QString();
+    const auto suppressFinish = finishPromptSuppressed;
+    auto save = std::make_shared<ActivitySave>();
+    save->durable = durable;
+    save->done = std::move(done);
+    save->history = historySnapshot;
+    if (speed && speed->dirty())
+        save->speed = speed->state();
+    const auto speedState = save->speed;
+    QJsonObject progress;
+    if (session_->mainSourceProgress().ready()) {
+        progress["percent"] = session_->mainPercent();
+        progress["stats_main_percent"] = session_->statsPercent(false);
+    }
+    if (session_->sourceProgress().ready())
+        progress["stats_volume_percent"] = session_->statsPercent(true);
+    save->mergeBook = [paths = paths_, identity = identity_, legacy = statePath, location,
+                       fingerprint, observed = baseline, savePosition, saveMarks, marks,
+                       historySnapshot, finishedPosition, suppressFinish, progress, speedState] {
+        const auto read = storage::readBookState(paths, identity, legacy);
+        if (read.status != storage::ReadStatus::Ok && read.status != storage::ReadStatus::Missing)
+            return false;
+        auto record = read.object;
+        if (record.isEmpty()) {
+            record["schema"] = 1;
+            record["book"] = identity;
+            record["fingerprint"] = QString::fromLatin1(fingerprint);
+        }
+        const auto sourceFingerprint = QString::fromLatin1(fingerprint);
+        const bool changedSource = record.value("fingerprint").toString() != sourceFingerprint;
+        bool positionSaved = false;
+        if (savePosition || (saveMarks && changedSource))
+            positionSaved =
+                    rememberSourcePosition(record, location, fingerprint, QStringLiteral("wpe"));
+        // Do not bind new marks to a replacement publication while an
+        // unsupported source companion prevents a safe position update.
+        if (saveMarks && changedSource && !positionSaved)
+            return false;
+        if (saveMarks) {
+            record["main_text_marks"] = marks;
+            record["fingerprint"] = sourceFingerprint;
+        }
+        const auto savedNative =
+                ReadingProgress::fromJson(record.value("nickel_progress").toObject());
+        if (positionSaved && observed.valid && observed.book == identity
+            && (!savedNative.valid || observed.modified >= savedNative.modified))
+            record["nickel_progress"] = observed.json();
+        record["finished_position"] = finishedPosition;
+        record["suppress_finish_prompt"] = suppressFinish;
+        for (const auto *key : { "percent", "stats_main_percent", "stats_volume_percent" })
+            if (progress.contains(key))
+                record[key] = progress.value(key);
+        return storage::writeReadingActivity(paths, identity, record, speedState,
+                                             historySnapshot.write, legacy);
+    };
+    save->generation = ++activityGeneration;
+    save->epoch = positionSaveEpoch;
+    activityPending = true;
+    if (!activityWriter)
+        activityWriter = std::make_unique<storage::RecordWriter>();
+    writeActivity(std::move(save), 0);
 }
 
 void ReadingBook::checkpointForClose(std::function<void(bool)> done)

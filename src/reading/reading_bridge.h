@@ -3,6 +3,7 @@
 #include "native_activity_result.h"
 #include "native_sync_policy.h"
 #include "chapter.h"
+#include "engine/query.h"
 #include <functional>
 
 namespace kobalt {
@@ -18,6 +19,10 @@ struct ReadingActivity
     ChapterSelection chapter;
     // Native mapping captured with the displayed frame; empty when unsupported.
     QString nativePosition = {};
+    // Estimated cumulative source words; source turns do not use page adjacency.
+    bool sourceFlow = false, sourceFiltered = false;
+    double sourceWordsBefore = -1;
+    LayoutGeneration sourceGeneration = {};
 };
 
 struct ReadingEstimates

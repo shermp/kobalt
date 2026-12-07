@@ -38,6 +38,9 @@ public:
                             int bookPages, const QVector<int> &chapterPages,
                             const QString &printed = {}, bool percentageNavigation = false,
                             bool percentEstimated = false);
+    // Complete native source starts, in ToC row order. Empty while unavailable.
+    // This overview navigates source fractions and never supplies page numbers.
+    void setSourceMap(QVector<double> starts, double after);
     void setBookmarkedPages(const QVector<int> &pages);
     void setCurrentPageBookmarked(bool marked);
     void setPreview(int page, QImage image, bool bookmarked = false);
@@ -89,6 +92,8 @@ private:
     SettingSlider *indicator;
     int bookPercent = 0;
     bool percentageNavigation = false, percentEstimated = false;
+    QVector<double> sourceStarts;
+    double sourceAfter = 0;
     int chapterIndex = -1, chapterCount = 0;
     QString chapterTitle, chapterPrintedPage;
     QPushButton *previous, *next, *zoomOut, *zoomIn, *overviewToggle;

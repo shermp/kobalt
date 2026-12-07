@@ -533,6 +533,14 @@ int main()
                     == strings::get("header_footer.time_left")
                                .arg(strings::get("stats.duration_hours").arg(4).arg(5)),
             "Time left in book is wrong");
+    values.timeEstimated = true;
+    require(content(Field::BookTimeLeft, values, false).text.startsWith(QStringLiteral("≈ ")),
+            "Estimated source counts appeared exact after pace learning");
+    values.chapterMilliseconds = -1;
+    require(content(Field::ChapterTimeLeft, values, false).empty(),
+            "Unavailable source time became a learning message");
+    values.chapterMilliseconds = 18 * 60000;
+    values.timeEstimated = false;
     values.learningPace = true;
     require(content(Field::BookTimeLeft, values, false).text.startsWith(QStringLiteral("≈ ")),
             "A rough estimate was shown as a learned pace");

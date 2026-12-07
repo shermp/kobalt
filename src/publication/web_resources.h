@@ -11,13 +11,25 @@
 namespace kobalt {
 class Publication;
 class SourceLease;
+class PageEstimateMeasurer;
 
 // Worker-owned access to one admitted EPUB. The supplied cache must belong to
 // the same opening and lease. The renderer never receives a filesystem path.
 class WebResources
 {
 public:
+    ~WebResources();
     static constexpr int maximumMainTextHints = 64;
+    // Advisory source counting never fetches an oversized spine item.
+    static constexpr qint64 maximumWordItemBytes = 512 * 1024;
+
+    struct WordStep
+    {
+        bool complete = false;
+        qint64 words = -1;
+    };
+
+    WordStep measureWordsStep(int item);
 
     struct Navigation
     {
@@ -55,11 +67,14 @@ public:
     QVector<ChapterLink> chapters();
     Navigation navigationData();
     QImage coverImage(QSize maximumSize);
+    QImage image(const QByteArray &encodedUrl);
     QString noteText(const QString &spineMember, const QString &fragment);
+    QString noteHtml(const QString &spineMember, const QString &fragment);
     SearchBatch searchText(const QString &query, SearchCursor, int lastItem, SearchScope,
                            const Location &pageEnd, const std::function<bool()> &current);
     TextRange textRange(const QString &start, const QString &end, bool withContext);
     TextRange selectionRange(const QStringList &tokens);
+    QPair<WordSelection, WordSelection> pageWords(const QString &start, const QString &end);
     QVector<int> intersectingRanges(const QString &start, const QString &end,
                                     const QVector<QPair<QString, QString>> &ranges);
 
@@ -92,8 +107,10 @@ private:
 
     bool indexSearchItem(int item, const std::function<bool()> &current);
     int countedPosition(const Location &) const;
+    QString sourceExcerpt(int begin, int end) const;
 
     Resource readMember(const Member &member);
+    QString noteContent(const QString &, const QString &, bool markup);
 
     QByteArray origin_, fingerprint_, cover_;
     QStringList spine_;
@@ -108,9 +125,13 @@ private:
     int requests_ = 0;
     bool hasEmbeddedFonts_ = false;
     bool epub3_ = false;
+    int wordItem_ = -1;
+    qint64 wordOffset_ = 0;
+    std::unique_ptr<PageEstimateMeasurer> wordMeasurer_;
     int searchItem_ = -1;
     QVector<SearchBlock> searchBlocks_;
     QMap<QByteArray, QPair<int, int>> indexedElements_;
     QString indexedText_;
+    QVector<QPair<int, int>> indexedHidden_;
 };
 } // namespace kobalt

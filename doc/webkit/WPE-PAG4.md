@@ -1362,8 +1362,9 @@ versions remain unchanged. The asynchronous checkpoint writer saves changed or
 cleared choices even without a reading move, preserving the latest supported
 record. Close-and-reopen checks exercise both paths in the shared reader window.
 Explicit publication defaults are described below. Inline semantic and narrative
-boundary detection, main-text finish acceptance and the remaining navigation
-features are still outstanding.
+boundary inference remain unavailable; manual and publication-declared ranges
+cover this milestone's boundary controls. Completion and finish-book workflows
+belong to F6 reading activity.
 
 Qt 5 syntax, source guards, quick native checks and the shared book-checkpoint
 tests pass. Native navigation captures cover the supported display variants;
@@ -1502,10 +1503,271 @@ UI sanitizer results remain applicable; this increment changes source-label
 data, with no control or layout edits. Evidence is in
 `build/pag4/f5/continuing-labels/`.
 
+### F5 — Forma first-boundary edit correction
+
+The physical Forma reproduced an abort when choosing **Mark as start** with an
+empty saved boundary object. A focused ARM Qt 5.2 reproducer failed when editing
+the shared empty nested object and passed when an empty edit began with a fresh
+`QJsonObject`. `qt::editableObject` applies that correction to both WebKit and
+Blaze chapter-boundary actions. Populated objects retain ordinary copy-on-write
+behavior. The Pewter regression covers the first edit and reset without changing
+the original object. Saved-data and cache formats are unchanged.
+
+The corrected Qt5 evaluation package was deployed to the existing isolated
+Forma test installation on 6 December 2026. The loaded reader module matched
+SHA-256 `fd6fc00c2b780ce9abfb3e05b764d27e31a2b8e40fdb4540a759f36b1262a387`.
+The original RV0b image fixture accepted Chapter 2 as its start without a crash,
+displayed the start flag, and accepted subsequent page turns in the same process.
+Normal close saved the boundary; inspection used only a copy of the closed
+profile. Following a device restart, a fresh corrected reader process reopened
+the same fixture with its Chapter 2 start flag intact. No new crash report was
+created. This verifies this action and persistence on the Forma, not full F5 or
+PAG4.4 device acceptance.
+
+The normal source-session and instrumented source/full-session regressions pass,
+as does the full Qt5 SDK compile/link and Pewter compatibility suite.
+Prepared Qt and WebKit libraries remain uninstrumented. The original installation,
+Nickel database and configuration hashes match their preflight values after
+restoration; the normal watchdog is running, with no test mounts or renderer
+helpers left active. The isolated corrected package and evidence are retained.
+Evidence is in `build/pag4/f5/forma-fixed-validation/`, including screenshots,
+closed-profile boundary data, module identity and restoration checks.
+
+### F5 — source chapter graph and book map
+
+The shared Stats chart now uses resolved source chapter lengths when WebKit has
+sufficient navigation evidence. The map retains ToC row identity, orders lengths
+by resolved source position and assigns a duplicated boundary's interval to its
+last row. An unsupported destination is omitted; an unresolved relevant fragment
+defers the complete graph. Excluded non-linear sections neither contribute length
+nor delay it. The final listed range keeps its exclusive spine boundary, so an
+unlisted trailing section does not enlarge its last chapter.
+
+Chart weights are relative source estimates, not word totals or page counts.
+Chapter/book percentages retain the existing estimate mark; unavailable figures
+remain blank. The book-map overview reuses the shared rail, brackets, typography
+and disclosure. It shows the current source chapter and chapter boundaries on the
+whole-volume scale. Gesture movement stays local to the overview; release makes
+one source-percentage request, while cancellation retains the reading passage.
+Page-based zoom controls remain hidden for this map.
+
+The source model, shared-reader navigation and publisher-boundary checks pass.
+Representative control and packaged FW4 ARM runs pass the same map and graph
+workflow. Shared Blaze navigation/graph checks pass without a WebKit override.
+The Qt5 syntax check, source guards, quick native suite and instrumented source
+model/UI checks pass. The refreshed Qt5 package was also exercised on the Forma:
+the source chart opened, its estimated percentages were visible, and releasing
+the whole-book map moved from Chapter 2 to Chapter 3 with new previews while
+Nickel retained PID 2821. The loaded module was verified as
+`5dedbcaa19930a6f02809eabbf18edf60ae39644c0d3600d8b78b17bf71ee680`.
+After closing, the original plugin, backend, native database and configuration
+hashes passed restoration checks. A final accessibility-label correction was
+checked on desktop after that package run. The SDK/runtime and wire protocol are unchanged;
+no new renderer, publication parser or saved-data format is introduced.
+
+Before-captures use the unmodified UI executable. The separate baseline-builder
+attempts lacked a recorded dependency mount, then a runtime library, and remain
+excluded evidence. The passing before-captures have verified gallery checksums;
+the complete earlier Original baseline and previous review rounds are preserved.
+A broader test-driver attempt incorrectly supplied the WebKit override to a
+Blaze-only book scenario; the corrected engine-specific checks are recorded
+separately. Evidence is in `build/pag4/f5/source-map-*` and
+`build/pag4/f5/forma-fixed-validation/`.
+
+### F5 — pagination cache and background-count investigation
+
+`BookClient::accept` retains per-spine page observations for the confirmed
+appearance and content viewport. Changing either clears those observations;
+publication resources, font catalog and user stylesheet are immutable for that
+opening. Even after every spine has been observed, the total remains
+`ReadyEstimated`. Visiting every document cannot establish that scroll extent
+contains only readable pages. PAG3's positioned/nested overflow, intentional
+blank-page, alignment-padding, nested restoration and table-reflow cohorts remain
+the relevant correctness evidence. Their known failures are not promoted into
+exact page navigation by this milestone.
+
+Persisting these observations was evaluated by reading the current ownership
+and invalidation paths. A reusable key must include the publication fingerprint,
+the renderer/runtime and applied patches, body and content viewport, spread and
+gap, complete effective appearance, actual font files/axes, hyphenation resources
+and stylesheet bytes. A process-local layout generation is not that identity.
+The current bundle identity is useful provenance but does not identify the
+firmware font resources used by an individual opening. Persisting counts without
+those identities would reuse stale estimates after resource changes. The
+in-memory observations therefore remain the current cache; persistent pagination
+is deferred rather than written to saved book state with an incomplete key.
+
+Background counting was evaluated against the retained-view lifecycle. The
+single view also supplies the displayed DOM, range geometry and previews.
+Navigating it through unvisited spine documents would displace those resources
+and make foreground input wait for restoration. A separate view adds the memory
+and shared-process contention already measured in RV0/RV0b, and still does not
+make counts authoritative. No idle timer, extra WebView or whole-book layout gate
+is added. Immediate source navigation stays independent of that work. A future
+counter needs a measured foreground-priority cancellation protocol and the
+complete cache identity above before production adoption.
+
+This investigation is based on current code and the existing recorded pagination
+and view-memory cohorts; it does not claim new hardware performance measurements.
+
+### F6 — local activity and completion increment
+
+WebKit now uses the shared active reading clock and local history owner. Source
+positions identify interval endpoints. Sleep freezes the clock; resume and the
+existing session timeout retain their normal semantics. Source-based completion
+uses resolved main-text progress and the final linear page, with the shared
+finish choice and prompt suppression saved locally.
+
+Activity checkpoints read the latest supported book record on the profile worker,
+merge only supported WebKit fields and commit the history snapshot in the same
+transaction. The shared activity writer provides bounded retries, failure
+cooldown and asynchronous close ordering. Other-engine positions, unknown source
+companions and unrelated supported fields retain their existing preservation
+rules. No database or book-record version changes. Native Kobo observation,
+estimates, minute work and recent-book updates remain outside this increment.
+
+Native session checks cover active time across sleep, failed-transaction rollback,
+retry and a close during a pending save. The shared Blaze reading-book checks
+also pass. Instrumented and refreshed Qt5 package validation are recorded with
+this increment's evidence. The source-statistics work below extends this activity
+increment.
+
+### F6 — incremental source statistics
+
+Source word counting reuses `PageEstimateMeasurer` and its logical word counter
+on the existing publication worker. Each parser step consumes at most 8 KiB.
+The initial resource-cache fetch can read the admitted member as a whole, so
+advisory counting is limited to 512 KiB per spine item. A larger item keeps its
+counts unavailable without changing normal renderer access. The current spine
+is prioritized; subsequent items advance only when foreground rendering, queries
+and resource work are clear. Counting yields to new worker requests and pauses
+with the session. Closing drains the accepted worker step before releasing the
+publication. No extra WebView or whole-book opening gate is introduced.
+
+Per-spine word measurements are projected through the existing source ranges.
+The projection estimates within-spine word density; it does not replace the
+stable byte-based reading percentage. CSS can hide source text, so word totals,
+chapter lengths and remaining-word figures retain estimated confidence. A missing
+count or unresolved range leaves the affected statistic unavailable. The chart
+can remain deferred while an available whole-book statistic is shown.
+
+The shared local pace accepts a sample only for a confirmed forward source turn
+with the same opening/layout generation and non-linear filter. It uses the
+change in estimated source words over active reading time, without synthetic
+page numbers. Jumps, reflows, backward movement, rapid turns and pauses retain
+the normal sample filtering. Deferred source metadata does not consume the
+previous page's sample. Source samples use the existing bounded word/time pace
+record and are included in the shared activity transaction. Header/footer time
+fields and Stats retain estimate presentation after learning.
+
+The focused source-count and pace models and complete native reader session pass.
+The native UI checks, instrumented source/session models and packaged FW4 ARM
+source checks pass. The quick native suite passes after its Git-based build
+fixtures are rerun in the prepared SDK and the partial-statistics check is
+registered with its owning QtTest class. The earlier runtime image lacked Git;
+those setup failures remain separate from accepted results. Evidence is retained
+with the F6 source-word runs under
+`build/pag4/f5/forma-fixed-validation/`; no package/runtime or wire change is
+required. No source word count cache is persisted and no saved-data version is
+changed.
+
+The final Forma module was verified as
+`78d49793b88c6a560f3fa9b784f7bcf3e8bf8d2193c0f3b6e81b4b670e495847`.
+In Nickel PID 6663, the fixture showed estimated chapter/main-text word totals
+and remaining time, an advancing session clock and a delivered hardware turn.
+Clearing the manual start and choosing **Mark as start** again preserved the
+process and recreated the Chapter 2 flag without a new crash report. Navigation
+to the final spine opened the shared finish choice. Choosing **Mark as finished**
+closed normally. A copy taken after the test process stopped passed SQLite
+integrity and retained a completed 511,522 ms interval, the source finish position
+and the Chapter 2 start. The original plugin, backend, native database and
+configuration hashes passed restoration checks. Normal Nickel and sickel resumed.
+The later housekeeping connection found the device unreachable; restoration was
+already confirmed by the successful hashes and normal process IDs above.
+An earlier hardware attempt expired through the restoration guard while the chat
+was inactive; its interrupted interval is excluded from this completion evidence.
+
+The source Stats screenshots were compared with the existing shared Stats screen:
+caption/value alignment, fonts, word row, dividers and cells retain the same
+metrics. Source word figures have one estimate mark; time uses the existing
+estimated-duration presentation and preserves the time-rounding preference.
+Review round 17 retains the previous Original baseline and review history. The
+new screens are queued for later user review; no user verdict is inferred.
+
+### F7 — reader interactions
+
+The shared dictionary, nested-definition history and My Words remain the owners
+of lookup presentation, preferences and persistence. WebKit source extraction
+now returns bounded surrounding sentences, omitting explicitly hidden source text
+and script/style content. CSS visibility is not inferred by this source index. Inline
+word lookup joins ordinary markup within an 8 KiB, 512-node window and keeps
+individual Han character lookup. Saved book lookups retain fingerprint-bound
+source endpoints; definition-only nested words do not invent book positions.
+Dictionary choices are saved on the shared profile writer without blocking input.
+Each write merges the latest record, preserving reading position and unfamiliar
+fields. Failed writes restore the accepted choice, and queued choices retain
+their order. The choice survives closing and reopening the book.
+
+Page-edge tokens are resolved on the publication worker and combined with the
+existing committed-view geometry queries. Shared handles continue across pages
+and adjacent spine sections; releasing a completed continuation reopens the
+annotation actions. Source excerpt extraction is limited to 8,192 UTF-16 units
+and at most 16 intervening spine boundaries. Cross-section geometry clips to the
+current document, without displaying handles for endpoints outside its viewport.
+Overlap checking indexes each relevant section once and leaves unresolved legacy
+ranges unchanged. Editing, recolouring, notes and deletion use HighlightSession.
+
+Footnote previews keep basic paragraphs, emphasis, lists and blockquotes in the
+existing popup. Only supported markup is copied; resource loading and source
+navigation keep their existing admission rules. Link return history and search
+continue through the shared controls.
+
+Visible admitted image resources are included in the confirmed frame metadata.
+The shared image viewer extracts the resource on the existing publication worker,
+uses the shared decoder and retains zoom and pan under a stable source-image
+identity. No extra WebView is created. The metadata lives alongside the leased
+page image, preserving the read-only buffer and its ownership. The frame carries
+at most 24 image regions. Inline drawings without an extractable admitted raster
+resource remain outside image inspection.
+
+Legacy Blaze anchor translation was investigated separately. The existing
+`EngineDocument::locationOf` needs a matching Blaze document to interpret its
+XPointer and remove generated wrappers. A legacy endpoint string alone is not a
+WebKit child-index path. F7 retains unresolved entries and does not reinterpret
+or rewrite them; a fingerprint-bound bridge remains F8 work.
+
+The host and renderer now pair at wire version 15 for image regions and the
+explicit writing-axis flag on range geometry. No WebKit library patch, parsed
+content change, persistent cache or saved-data version change is required.
+Checkpoint reports were also corrected to describe the current WebKit frame;
+durable book/activity writes still merge source deltas on the worker.
+Validation evidence is retained under `build/pag4/f7/`. The quick native suite
+passes all 136 checks. Targeted checks cover dictionary context and nested
+history, saved source positions, choice persistence and failed-write recovery,
+same-section and adjacent-section handle continuation, source geometry after
+reflow, and shared image viewing on reader and phone layouts. The reader-session
+model and the dictionary, continuation and image UI checks also pass with
+address and undefined-behaviour instrumentation. The
+paired ARM renderer passes the source-geometry checks, and the Qt 5 host package
+passes compile, link and package validation.
+
+The image viewer's fit and zoom captures match the shared Blaze viewer pixel for
+pixel on both layouts; entry captures retain the engines' existing cover and
+return-label differences. Screen-review round 18 preserves the Original baseline
+and earlier review history. Its new image screens await human review. Physical
+F7 UI and performance acceptance have not run: the Forma retains the installed
+F6 package requested for manual testing.
+
 ## Limits and next milestone
 
-These results integrate the supported appearance and reader controls. The remaining
-navigation features and everyday-reader acceptance are unfinished.
+These results integrate the supported appearance, source navigation and local
+activity controls. F5 source navigation is available without full pagination;
+exact page navigation remains conditional on authoritative counts. F6 local
+activity, source statistics and completion have functional host and
+firmware-4 coverage. F7 dictionary, annotation and image interactions have
+functional host coverage, with source geometry checked against the paired ARM
+renderer and the host compiled and packaged for Qt 5 firmware. F8 saved-position
+interoperability is next; everyday-reader acceptance is unfinished.
 The matching frames do not resolve PAG3's nested-source, table, orphan,
 `vertical-lr` or authoritative-count limitations. Full firmware UI, physical
 performance and panel-refresh acceptance cohorts remain pending.
@@ -1515,7 +1777,10 @@ memory gate. PAG3's measured spread penalty remains the comparison baseline.
 Cache compatibility was reviewed. The fragment-invalidation layout change
 already has the PAG3 rendering-policy update. This milestone adds a guarded
 paint change and promotes patch selection; it changes neither parsed content
-nor saved data. The new dependency identity separates binaries. No user data
+nor saved-data formats. The subsequent F5–F7 host changes retain the existing
+book, history and pace formats. Source word measurements and frame image
+metadata remain in memory.
+The new dependency identity separates binaries. No user data
 or disposable cache is cleared.
 
 PAG4.4 continues with refreshed host packages, VirtualNickel and physical Forma

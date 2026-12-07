@@ -41,6 +41,7 @@ struct PageInfo
     std::vector<PageLink> links = {};
     Location pageEnd = {};
     SourceExtent source = {};
+    std::vector<PageLink> images = {};
 };
 
 // In-memory page model for one publication and layout. Exact totals require

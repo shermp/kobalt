@@ -303,6 +303,7 @@ constexpr char layoutScript[] = R"JS(
         if (measure)
             result.push(marks, reuse, [...firstWork, ...lastWork, ...linkWork, links.length], visibleDecodeUs);
         result[14] = sourceExtent(anchor);
+        result[15] = visibleImages(width, height);
 )JS"
 #ifdef KOBALT_WPE_NATIVE_PAGINATION
                                 R"JS(
@@ -419,8 +420,9 @@ bool readPageInfo(JSCValue *value, const std::string &href, PageInfo &info)
         else
             info.pageEnd = {};
     }
-    {
-        g_autoptr(JSCValue) links = jsc_value_object_get_property_at_index(value, 7);
+    for (const unsigned entry : { 7u, 15u }) {
+        auto &destinations = entry == 7 ? info.links : info.images;
+        g_autoptr(JSCValue) links = jsc_value_object_get_property_at_index(value, entry);
         if (links && jsc_value_is_array(links)) {
             g_autoptr(JSCValue) length = jsc_value_object_get_property(links, "length");
             const auto count = length ? jsc_value_to_int32(length) : 0;
@@ -438,8 +440,8 @@ bool readPageInfo(JSCValue *value, const std::string &href, PageInfo &info)
                     && std::string_view(uri).size() <= 1800 && integer(row, 1, 0, 2048, x)
                     && integer(row, 2, 0, 2048, y) && integer(row, 3, 1, 2048, width)
                     && integer(row, 4, 1, 2048, height))
-                    info.links.push_back({ uri, unsigned(x), unsigned(y), unsigned(width),
-                                           unsigned(height), bool(jsc_value_to_boolean(note)) });
+                    destinations.push_back({ uri, unsigned(x), unsigned(y), unsigned(width),
+                                             unsigned(height), bool(jsc_value_to_boolean(note)) });
             }
         }
     }
@@ -831,6 +833,10 @@ void View::rangeRects(const Location &start, const Location &end,
                 if (count < 0 || count > 64)
                     return (*finish)({});
                 RangeGeometry geometry;
+                g_autoptr(JSCValue) vertical = jsc_value_object_get_property_at_index(value, 3);
+                if (!vertical || !jsc_value_is_boolean(vertical))
+                    return (*finish)({});
+                geometry.vertical = jsc_value_to_boolean(vertical);
                 const auto edge = [value](unsigned index) {
                     g_autoptr(JSCValue) row = jsc_value_object_get_property_at_index(value, index);
                     int fixed = 0, first = 0, last = 0, direction = 0;

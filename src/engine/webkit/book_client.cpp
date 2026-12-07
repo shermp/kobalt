@@ -1,5 +1,6 @@
 #include "book_client.h"
 #include "publication/source_position.h"
+#include "render/page_content.h"
 #include <QUrl>
 
 #ifdef KOBALT_WITH_WEBKIT
@@ -133,6 +134,7 @@ BookClient::BookClient(QString executable, Source source, QSize capacity)
 {
     if (source_.hrefIndices.isEmpty())
         source_.indexSpine();
+    sourceWords_.fill(-1, source_.spine.size());
     chapterStarts_.resize(source_.chapterTargets.size());
     for (int i = 0; i < source_.chapterTargets.size(); ++i) {
         const auto &target = source_.chapterTargets[i];
@@ -290,13 +292,7 @@ void BookClient::linkDetails(const PageLink &link, std::function<void(LinkDetail
             engineWorker(),
             [scope = source_.resources, member = location.href, fragment, finished,
              details]() mutable {
-                const auto text = scope->noteText(member, fragment);
-                for (const auto &line : text.split(QLatin1Char('\n'))) {
-                    const auto paragraph = line.simplified();
-                    if (!paragraph.isEmpty())
-                        details.html += QStringLiteral("<p>") + paragraph.toHtmlEscaped()
-                                + QStringLiteral("</p>");
-                }
+                details.html = scope->noteHtml(member, fragment);
                 if (!details.html.isEmpty())
                     details.kind = LinkKind::Footnote;
                 qt::invoke(qApp, [finished, details] { finished(details); }, Qt::QueuedConnection);
@@ -318,6 +314,80 @@ void BookClient::wordAt(QPoint point, std::function<void(WordSelection)> finishe
                [finished](QueryReply reply) { finished(std::move(reply.word)); });
 }
 
+void BookClient::annotationPageEdges(std::function<void(AnnotationPageEdges)> finished)
+{
+    const auto page = displayed_;
+    const auto digest = source_.resources->fingerprint();
+    QPointer<BookClient> guard(this);
+    qt::invoke(
+            engineWorker(),
+            [scope = source_.resources, page, digest, guard, finished] {
+                auto words = scope->pageWords(sourcePositionToken(page.anchor, digest),
+                                              sourcePositionToken(page.pageEnd, digest));
+                qt::invoke(
+                        qApp,
+                        [guard, page, words = std::move(words), finished] {
+                            if (!guard || guard->closing_
+                                || !(guard->displayed_.revision == page.revision)) {
+                                finished({});
+                                return;
+                            }
+                            if (words.first.text.isEmpty() || words.second.text.isEmpty()) {
+                                finished({});
+                                return;
+                            }
+                            auto edges = std::make_shared<AnnotationPageEdges>();
+                            static_cast<WordSelection &>(edges->first) = words.first;
+                            static_cast<WordSelection &>(edges->last) = words.second;
+                            edges->continuesBefore = page.pages.chapterPage.ready()
+                                    && (page.pages.chapterPage.value() > 0 || page.before);
+                            edges->continuesAfter = page.pages.chapterPage.ready()
+                                    && page.pages.chapterPages.ready()
+                                    && (page.pages.chapterPage.value() + 1
+                                                < page.pages.chapterPages.value()
+                                        || page.after);
+                            guard->rangeGeometry(
+                                    words.first.start, words.first.end,
+                                    [guard, page, edges, finished](AnnotationGeometry first) {
+                                        if (!guard || guard->closing_
+                                            || !(guard->displayed_.revision == page.revision)) {
+                                            finished({});
+                                            return;
+                                        }
+                                        edges->first.rectangles = std::move(first.rectangles);
+                                        edges->start = first.start;
+                                        edges->vertical = first.vertical;
+                                        edges->columns = qMax(1, int(page.appearance.columns));
+                                        guard->rangeGeometry(edges->last.start, edges->last.end,
+                                                             [guard, page, edges,
+                                                              finished](AnnotationGeometry last) {
+                                                                 if (!guard || guard->closing_
+                                                                     || !(guard->displayed_.revision
+                                                                          == page.revision)) {
+                                                                     finished({});
+                                                                     return;
+                                                                 }
+                                                                 edges->last.rectangles =
+                                                                         std::move(last.rectangles);
+                                                                 edges->end = last.end;
+                                                                 edges->vertical |= last.vertical;
+                                                                 finished(std::move(*edges));
+                                                             });
+                                    });
+                        },
+                        Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
+}
+
+QString BookClient::imageResource(QPoint point) const
+{
+    for (const auto &image : displayed_.images)
+        if (image.second.contains(point))
+            return image.first;
+    return {};
+}
+
 void BookClient::rangeRects(const QString &start, const QString &end,
                             std::function<void(QVector<QRect>)> finished)
 {
@@ -330,12 +400,23 @@ void BookClient::rangeGeometry(const QString &start, const QString &end,
                                std::function<void(AnnotationGeometry)> finished)
 {
     const auto &digest = source_.resources->fingerprint();
-    const auto first = sourcePositionFromToken(start, digest);
-    const auto last = sourcePositionFromToken(end, digest);
-    if (!first.valid() || first.href != displayed_.anchor.href || first.href != last.href
+    auto first = sourcePositionFromToken(start, digest);
+    auto last = sourcePositionFromToken(end, digest);
+    const int from = source_.hrefIndices.value(first.href, -1);
+    const int to = source_.hrefIndices.value(last.href, -1);
+    const int current = displayed_.spineIndex;
+    if (!first.valid() || !last.valid() || from < 0 || to < from || current < from || current > to
         || first.offset < 0 || last.offset < 0) {
         finished({});
         return;
+    }
+    if (current > from) {
+        first.path.clear();
+        first.offset = -1;
+    }
+    if (current < to) {
+        last.path.clear();
+        last.offset = -1;
     }
     const auto encode = [](const Location &location, std::string &bytes) {
         spike::BookAnchor anchor;
@@ -778,6 +859,137 @@ Query<double> BookClient::chapterProgress(ChapterSelection selection, bool hideN
             QueryBasis::Bytes, generation);
 }
 
+Query<double> BookClient::sourceWords(double first, double after, bool filtered) const
+{
+    const LayoutGeneration generation{ source_.lease->generation(), 0 };
+    if (!(first >= 0 && first <= after && after <= 1) || closing_ || failed_
+        || source_.lease->revoked() || !source_.progress.valid()
+        || sourceWords_.size() != source_.progress.spineCount())
+        return Query<double>::unsupported({});
+    if (first == after)
+        return Query<double>::estimated(0, QueryBasis::Words, generation);
+    const auto beginAt = source_.progress.at(first, filtered);
+    const auto endAt = source_.progress.at(after, filtered);
+    if (!beginAt.valid() || !endAt.valid())
+        return Query<double>::unsupported({});
+    double total = 0;
+    for (int i = beginAt.spineIndex; i <= endAt.spineIndex; ++i) {
+        const auto begin = source_.progress.boundary(i, 0, filtered);
+        const auto end = source_.progress.boundary(i + 1, 0, filtered);
+        if (!begin.ready() || !end.ready())
+            return Query<double>::unsupported({});
+        const double overlap = qMin(after, end.value()) - qMax(first, begin.value());
+        if (overlap <= 0)
+            continue;
+        if (sourceWords_[i] == -1)
+            return Query<double>::pending(generation);
+        if (sourceWords_[i] < 0)
+            return Query<double>::unsupported({});
+        total += sourceWords_[i] * overlap / (end.value() - begin.value());
+    }
+    return Query<double>::estimated(total, QueryBasis::Words, generation);
+}
+
+void BookClient::pauseWords(bool paused)
+{
+    wordsPaused_ = paused;
+    if (!paused)
+        scheduleWords();
+}
+
+void BookClient::scheduleWords()
+{
+    if (closing_ || failed_ || wordsPaused_ || wordPending_ || wordRetry_ || complete_ || query_
+        || readingPending_ || queuedRender_ || !queuedPreviews_.isEmpty()
+        || !queuedQueries_.isEmpty() || !displayed_.anchor.valid() || source_.lease->revoked())
+        return;
+    const int current = displayed_.spineIndex;
+    if (current >= 0 && sourceWords_.value(current, -2) == -1)
+        wordItem_ = current;
+    else if (wordItem_ < 0 || sourceWords_.value(wordItem_, -2) != -1) {
+        wordItem_ = sourceWords_.indexOf(-1);
+        if (wordItem_ < 0)
+            return;
+    }
+    if (engineWorkQuietMilliseconds() < 20) {
+        wordRetry_ = true;
+        QPointer<BookClient> guard(this);
+        qt::later(20, this, [guard] {
+            if (!guard)
+                return;
+            guard->wordRetry_ = false;
+            guard->scheduleWords();
+        });
+        return;
+    }
+    wordPending_ = true;
+    const auto requests = engineWorkRequests();
+    const auto item = wordItem_;
+    QPointer<BookClient> guard(this);
+    qt::invoke(
+            engineWorkerForIdle(),
+            [guard, source = source_.resources, lease = source_.lease, item, requests] {
+                WebResources::WordStep result;
+                if (!lease->revoked() && requests == engineWorkRequests())
+                    result = source->measureWordsStep(item);
+                qt::invoke(
+                        qApp,
+                        [guard, item, result] {
+                            if (!guard)
+                                return;
+                            guard->wordPending_ = false;
+                            if (guard->closing_)
+                                return guard->settled();
+                            if (result.complete) {
+                                guard->sourceWords_[item] = result.words < 0 ? -2 : result.words;
+                                if (guard->wordsChanged
+                                    && (item == guard->displayed_.spineIndex
+                                        || !guard->sourceWords_.contains(-1)))
+                                    guard->wordsChanged();
+                            }
+                            guard->scheduleWords();
+                        },
+                        Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
+}
+
+Query<ChapterSourceMap> BookClient::chapterSourceMap(bool hideNonlinear) const
+{
+    if (closing_ || failed_ || !source_.lease || source_.lease->revoked())
+        return {};
+    const LayoutGeneration generation{ source_.lease->generation(), 0 };
+    ChapterSourceMap result;
+    result.starts.fill(-1, source_.chapterTargets.size());
+    int last = -1;
+    for (int i = 0; i < source_.chapterTargets.size(); ++i) {
+        const auto &target = source_.chapterTargets[i];
+        if (target.item < 0 || (hideNonlinear && !source_.linearSpine.value(target.item, true)))
+            continue;
+        const auto start = chapterStarts_.value(i);
+        if (!start.ready()) {
+            if (start.state() != QueryState::Unsupported)
+                return Query<ChapterSourceMap>::pending(generation);
+            continue;
+        }
+        const auto raw = source_.progress.at(start.value(), false);
+        const auto projected = raw.valid()
+                ? source_.progress.boundary(raw.spineIndex, raw.fraction, hideNonlinear)
+                : Query<double>{};
+        if (!projected.ready())
+            return Query<ChapterSourceMap>::pending(generation);
+        result.starts[i] = projected.value();
+        last = qMax(last, target.item);
+    }
+    const auto end =
+            last < 0 ? Query<double>{} : source_.progress.boundary(last + 1, 0, hideNonlinear);
+    if (!end.ready())
+        return Query<ChapterSourceMap>::unsupported(
+                QStringLiteral("Chapter lengths are unavailable"));
+    result.after = end.value();
+    return Query<ChapterSourceMap>::estimated(std::move(result), QueryBasis::Bytes, generation);
+}
+
 QVector<double> BookClient::chapterTicks(double first, double after, bool hideNonlinear,
                                          int maximum) const
 {
@@ -1070,6 +1282,7 @@ void BookClient::finishQuery(QueryReply reply)
         next();
     if (finished)
         finished(std::move(reply));
+    scheduleWords();
 }
 
 void BookClient::searchText(const QString &query, SearchCursor cursor, SearchScope scope,
@@ -1397,7 +1610,7 @@ bool BookClient::handle(const spike::Message &message)
     }
     if (message.type == spike::BookRangeReply) {
         const auto size = message.payload.size();
-        constexpr size_t header = 14;
+        constexpr size_t header = 15;
         if (!query_ || message.id != queryId_ || message.type != queryReply_
             || (size && (size < header || size > header + 64 * 8 || (size - header) % 8)))
             return false;
@@ -1427,6 +1640,9 @@ bool BookClient::handle(const spike::Message &message)
                 return true;
             };
             const auto *p = message.payload.data();
+            if (spike::read(p + 14, 1) > 1)
+                return false;
+            result.vertical = spike::read(p + 14, 1) != 0;
             if (!decodeEdge(p, result.start) || !decodeEdge(p + 7, result.end))
                 return false;
         }
@@ -1513,6 +1729,24 @@ bool BookClient::handle(const spike::Message &message)
                 existing->kind = kind;
         }
     }
+    auto &content = page.content;
+    content.images.known = true;
+    for (const auto &image : packet.images) {
+        if (image.x + image.width > candidate_.frame.width
+            || image.y + image.height > candidate_.frame.height)
+            return false;
+        const auto uri = QByteArray(image.uri.data(), int(image.uri.size()));
+        const auto parsed = QUrl::fromEncoded(uri, QUrl::StrictMode);
+        if (!parsed.isValid() || parsed.hasQuery() || parsed.hasFragment()
+            || parsed.scheme() != QLatin1String("kobalt-epub")
+            || parsed.host() != QUrl::fromEncoded(source_.uris.value(index_)).host())
+            continue;
+        const QRect rect(image.x, image.y, image.width, image.height);
+        content.images.rectangles.append(rect);
+        page.images.append(qMakePair(QString::fromUtf8(uri), page.viewport.toBody(rect)));
+    }
+    content.textOnly = false;
+    content.imageOnly = !page.images.isEmpty() && page.anchor.offset < 0 && page.pageEnd.offset < 0;
     page.rendererPid = transport_->group;
     if (measure_) {
         page.requestId = message.id;
@@ -1653,6 +1887,7 @@ void BookClient::accept(Page &page)
         page.pages.bookPages = Query<int>::estimated(int(total), QueryBasis::Pages, generation);
     displayed_ = page;
     displayed_.image = {};
+    scheduleWords();
 }
 
 BookClient *BookClient::recover()
@@ -1665,6 +1900,9 @@ BookClient *BookClient::recover()
     replacement->displayed_ = displayed_;
     replacement->chapterPages_ = chapterPages_;
     replacement->observedLayout_ = observedLayout_;
+    replacement->sourceWords_ = sourceWords_;
+    replacement->wordsPaused_ = wordsPaused_;
+    replacement->wordsChanged = wordsChanged;
     close();
     return replacement;
 }
@@ -1688,6 +1926,7 @@ void BookClient::finish(Page page)
         if (next)
             next();
     }
+    scheduleWords();
 }
 
 void BookClient::stopProcess()
@@ -1746,7 +1985,8 @@ void BookClient::close()
 
 void BookClient::settled()
 {
-    if (done_ || !closing_ || readingPending_ || transport_->child.state() != QProcess::NotRunning)
+    if (done_ || !closing_ || readingPending_ || wordPending_
+        || transport_->child.state() != QProcess::NotRunning)
         return;
     done_ = true;
     stopProcess();

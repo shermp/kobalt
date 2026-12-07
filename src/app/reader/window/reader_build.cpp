@@ -559,21 +559,39 @@ void Reader::buildReadingPage()
             showDictionaryVisit(false);
             return;
         }
-        book->saveDictionaryChoice(id, [this, previous](bool saved) {
+        const auto epoch = ++dictionaryChoiceEpoch;
+        QPointer<Reader> guard(this);
+        book->saveDictionaryChoice(id, [guard, epoch, previous](bool saved) {
+            if (!guard || guard->dictionaryChoiceEpoch != epoch)
+                return;
+            auto *reader = guard.data();
             if (!saved) {
-                if (!previous.isEmpty()) {
+                const auto choice = reader->book->dictionaryChoice().isEmpty()
+                        ? previous
+                        : reader->book->dictionaryChoice();
+                if (!choice.isEmpty()) {
                     QString ignored;
-                    dictionary->select(book->identity(), previous, &ignored);
+                    reader->dictionary->select(reader->book->identity(), choice, &ignored);
                 }
-                showSettingsWriteError();
+                if (!reader->lifecycleHidden && !reader->closing && !reader->services.suspended()) {
+                    if (reader->dictionaryPanel->isVisible()) {
+                        reader->dictionaryVisit.result = reader->dictionary->lookup(
+                                reader->book->identity(), reader->dictionaryVisit.query);
+                        reader->dictionaryVisit.page = 0;
+                        reader->dictionaryVisit.definitionWord = {};
+                        reader->showDictionaryVisit(false);
+                    }
+                    reader->showSettingsWriteError();
+                }
                 return;
             }
-            if (!dictionaryPanel->isVisible() || lifecycleHidden || closing)
+            if (!reader->dictionaryPanel->isVisible() || reader->lifecycleHidden || reader->closing)
                 return;
-            dictionaryVisit.result = dictionary->lookup(book->identity(), dictionaryVisit.query);
-            dictionaryVisit.page = 0;
-            dictionaryVisit.definitionWord = {};
-            showDictionaryVisit();
+            reader->dictionaryVisit.result = reader->dictionary->lookup(
+                    reader->book->identity(), reader->dictionaryVisit.query);
+            reader->dictionaryVisit.page = 0;
+            reader->dictionaryVisit.definitionWord = {};
+            reader->showDictionaryVisit();
         });
     };
     linkPanel = new kobalt::LinkPanel(this);
@@ -666,10 +684,10 @@ void Reader::buildReadingPage()
         progressTick();
     };
     page->imageHeld = [this](QPoint point) {
-        if (session->usesWebKit() || session->busy() || lifecycleHidden || closing || exitPending
-            || exportRunning || annotationSaving || services.suspended() || book->deviceTransition()
+        if (session->busy() || lifecycleHidden || closing || exitPending || exportRunning
+            || annotationSaving || services.suspended() || book->deviceTransition()
             || appearanceEdit.panelOpen() || settingsVisible() || searchPanel->isVisible()
-            || linksActive() || !pageImageAtPoint(page->image, point))
+            || linksActive() || !session->canPreviewImage(point))
             return false;
         // Small image-only note references keep their link/selection behavior.
         for (const auto &link : session->pageLinks())
@@ -1015,7 +1033,7 @@ void Reader::buildBottomControls()
         }
     };
     pageScrubber->imageRequested = [this] {
-        const auto target = pageSingleImage(page->image);
+        const auto target = session->singleImage();
         if (!target.isEmpty() && page->imageHeld)
             page->imageHeld(target.center());
     };

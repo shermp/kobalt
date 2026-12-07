@@ -104,7 +104,8 @@
   - Margins and paragraph gaps do not start selections. Handles drag immediately, in either direction and across each other. They remain usable while the mark choices are open; starting a grip drag closes the choices and keeps the selection.
   - Expanding requires dragging past the far edge of the added word. At a line boundary, dragging into the adjacent margin includes the first or last word. Off-page endpoints have no handle.
 - Clear selection discards the draft. Tapping outside the menu closes it and keeps the draft. Swipes and hardware page buttons still turn pages.
-- A highlight can cross pages within a section. Automatic handle dragging stops at EPUB spine sections, semantic sections and table-of-contents chapter boundaries. At those boundaries it selects the first or last word on the current page and ends the drag. Ordinary paragraph endings do not block continuation.
+- A highlight can cross pages within a section. In Blaze, automatic handle dragging stops at EPUB spine sections, semantic sections and table-of-contents chapter boundaries. At those boundaries it selects the first or last word on the current page and ends the drag. Ordinary paragraph endings do not block continuation.
+  - WebKit handles can also continue into an adjacent spine section when the source passage is available. Unsupported or unresolved saved anchors remain in the annotation list.
 - In highlight mode, drag either handle beyond the first or last word to turn to the previous or next page and continue selecting.
   - Each cross-page extension ends the drag at the last word of the previous page or the first word of the next page. Holding or moving the same press cannot turn another page or move that boundary.
   - Release and grab a handle again to continue adjusting the selection. An extension cannot cross another saved highlight.

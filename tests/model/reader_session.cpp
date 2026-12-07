@@ -1,6 +1,9 @@
 #include "reader_inputs.h"
 #include "book_fixtures.h"
 #include "reading/reading_book.h"
+#include "storage/activity_records.h"
+#include "storage/profile_database.h"
+#include <QSqlQuery>
 #include "reading/bookmark_session.h"
 #include "reading/highlight_session.h"
 #include "publication/source_position.h"
@@ -2816,6 +2819,21 @@ static int webKitReader(int argc, char **argv)
                         && spineCount.page == reader->page() + 1
                         && spineCount.pages == reader->pages(),
                 "WebKit chapter progress did not describe the measured spine item");
+        const auto sharedPixels = reader->image().constBits();
+        const auto illustration = reader->singleImage();
+        require(!illustration.isEmpty() && reader->canPreviewImage(illustration.center())
+                        && reader->imageContent().images.known,
+                "WebKit did not expose eligible illustration geometry without page metadata writes");
+        QImage extracted;
+        QEventLoop imageDone;
+        reader->imageAt(illustration.center(), [&](QImage value) {
+            extracted = std::move(value);
+            QTimer::singleShot(0, &imageDone, &QEventLoop::quit);
+        });
+        imageDone.exec();
+        require(!extracted.isNull() && extracted.size() == QSize(600, 851)
+                        && reader->image().constBits() == sharedPixels,
+                "Image extraction changed the leased page buffer or lost the admitted illustration");
         const auto first = reader->image().copy();
         const auto layout = reader->layoutRevision();
         reader->setPublisherPageNumbers(true);
@@ -2896,11 +2914,12 @@ static int webKitReader(int argc, char **argv)
         const QSize thumbnailBounds(160, 130);
         const auto firstPosition = reader->state().value("position");
         QImage preview;
+        QEventLoop previewDone;
         reader->previewAdjacentPage(1, thumbnailBounds, {}, [&](QImage image, bool) {
             preview = std::move(image);
-            finished.quit();
+            previewDone.quit();
         });
-        finished.exec();
+        previewDone.exec();
         require(preview.size() == thumbnailBounds && reader->image() == first
                         && reader->state().value("position") == firstPosition,
                 "WPE preview replaced the confirmed reading position or pixels");
@@ -2910,9 +2929,9 @@ static int webKitReader(int argc, char **argv)
         QImage committedPreview;
         reader->previewPage(reader->page(), thumbnailBounds, [&](QImage image) {
             committedPreview = std::move(image);
-            finished.quit();
+            previewDone.quit();
         });
-        finished.exec();
+        previewDone.exec();
         require(committedPreview == preview, "WPE preview did not match the target page");
         require(reader->turn(-1), "WPE rejected a reverse turn");
         wait();
@@ -3041,15 +3060,142 @@ static int webKitReader(int argc, char **argv)
         require(storage::writeBookState(paths, identity, legacyState),
                 "Could not seed legacy state");
         {
-            auto book = std::make_unique<ReadingBook>(std::move(reader), paths.bookState(identity),
-                                                      paths, identity, digest, nullptr,
-                                                      nickelUnread, nickelUnread);
+            qint64 activeClock = 1000;
+            auto book = std::make_unique<ReadingBook>(
+                    std::move(reader), paths.bookState(identity), paths, identity, digest, nullptr,
+                    nickelUnread, nickelUnread, QString(), ReadingHistory::UtcClock(),
+                    [&] { return activeClock; });
+            book->observeReading();
+            require(book->readingActive() && book->tracksReadingHistory(),
+                    "WPE did not start shared local reading history");
+            activeClock += 60000;
+            book->sleepReading({});
+            activeClock += 60000;
+            require(book->readingMilliseconds() == 60000, "WPE counted sleep as reading time");
+            book->observeReading();
+            activeClock += 30000;
+            book->rememberAppearance();
+            QEventLoop appearanceSaved;
+            QTimer appearancePoll;
+            QObject::connect(&appearancePoll, &QTimer::timeout, &appearanceSaved, [&] {
+                if (!book->savesPending())
+                    appearanceSaved.quit();
+            });
+            appearancePoll.start(1);
+            if (book->savesPending())
+                appearanceSaved.exec();
+            auto newer = storage::readBookState(paths, identity).object;
+            newer["future_engine_field"] = QStringLiteral("keep latest");
+            require(storage::writeBookState(paths, identity, newer),
+                    "Could not seed a concurrent supported book-field edit");
+            const auto chooseDictionary = [&](const QString &id) {
+                QEventLoop choiceDone;
+                bool complete = false, saved = false;
+                book->saveDictionaryChoice(id, [&](bool ok) {
+                    saved = ok;
+                    complete = true;
+                    choiceDone.quit();
+                });
+                if (!complete)
+                    choiceDone.exec();
+                return saved;
+            };
+            require(chooseDictionary(QStringLiteral("fixture-a"))
+                            && book->dictionaryChoice() == "fixture-a",
+                    "WebKit did not accept the shared dictionary preference");
+            const auto dictionaryRecord = storage::readBookState(paths, identity).object;
+            require(dictionaryRecord.value("dictionary_id").toString() == "fixture-a"
+                            && dictionaryRecord.value("future_engine_field").toString()
+                                    == "keep latest"
+                            && dictionaryRecord.value("position") == legacy
+                            && dictionaryRecord.value("dom_version") == domVersion,
+                    "Dictionary preference changed a source checkpoint or another engine's fields");
+            require(storage::profileTransaction(
+                            paths.directory,
+                            [](QSqlDatabase &db) {
+                                return QSqlQuery(db).exec(
+                                        "CREATE TRIGGER reject_dictionary BEFORE UPDATE ON book_state "
+                                        "BEGIN SELECT RAISE(FAIL,'dictionary fixture'); END");
+                            }),
+                    "Could not prepare dictionary rollback check");
+            require(!chooseDictionary(QStringLiteral("rejected-choice"))
+                            && book->dictionaryChoice() == "fixture-a"
+                            && storage::readBookState(paths, identity)
+                                            .object.value("dictionary_id")
+                                            .toString()
+                                    == "fixture-a",
+                    "Failed dictionary persistence changed the accepted preference");
+            require(storage::profileTransaction(paths.directory,
+                                                [](QSqlDatabase &db) {
+                                                    return QSqlQuery(db).exec(
+                                                            "DROP TRIGGER reject_dictionary");
+                                                }),
+                    "Could not release dictionary rollback check");
+            QEventLoop choicesDone;
+            int choiceCallbacks = 0;
+            bool choicesSaved = true;
+            const auto choiceComplete = [&](bool ok) {
+                choicesSaved &= ok;
+                if (++choiceCallbacks == 2)
+                    choicesDone.quit();
+            };
+            book->saveDictionaryChoice(QStringLiteral("fixture-b"), choiceComplete);
+            book->saveDictionaryChoice(QStringLiteral("fixture-a"), choiceComplete);
+            if (choiceCallbacks != 2)
+                choicesDone.exec();
+            require(choicesSaved && book->dictionaryChoice() == "fixture-a"
+                            && storage::readBookState(paths, identity)
+                                            .object.value("dictionary_id")
+                                            .toString()
+                                    == "fixture-a",
+                    "Queued dictionary edits did not preserve the last explicit choice");
+            newer = storage::readBookState(paths, identity).object;
+            require(storage::profileTransaction(
+                            paths.directory,
+                            [](QSqlDatabase &db) {
+                                return QSqlQuery(db).exec(
+                                        "CREATE TRIGGER reject_activity BEFORE UPDATE ON reading_sessions "
+                                        "BEGIN SELECT RAISE(FAIL,'activity fixture'); END");
+                            }),
+                    "Could not prepare the activity rollback fixture");
+            QEventLoop failedSave;
+            bool failed = false;
+            book->onCheckpointFailed([&] {
+                failed = true;
+                failedSave.quit();
+            });
+            book->saveReadingActivity();
+            failedSave.exec();
+            ActivityRecords rolledBack;
+            require(failed && book->activitySaveCoolingDown()
+                            && ActivityRecordStore::read(paths.directory, {}, QDate::currentDate(),
+                                                         &rolledBack)
+                            && rolledBack.sessions.size() == 1
+                            && rolledBack.sessions.first().milliseconds == 60000
+                            && storage::readBookState(paths, identity).object == newer,
+                    "WPE failed activity transaction changed its book record or history");
+            require(storage::profileTransaction(paths.directory,
+                                                [](QSqlDatabase &db) {
+                                                    return QSqlQuery(db).exec(
+                                                            "DROP TRIGGER reject_activity");
+                                                }),
+                    "Could not release the activity rollback fixture");
+            QJsonObject queued;
+            require(book->checkpoint(&queued, true), "Could not retry the WPE activity checkpoint");
+            require(queued.value("position") == book->session()->state().value("position"),
+                    "WebKit checkpoint report did not describe the current reader position");
+            // Closing during the retry must capture the newer duration.
+            activeClock += 10000;
+            book->stopReading(true);
+            require(book->readingMilliseconds() == 100000,
+                    "WPE active reading time did not resume after sleep");
             bool saved = false;
+            QEventLoop savedLoop;
             book->checkpointForClose([&](bool ok) {
                 saved = ok;
-                finished.quit();
+                savedLoop.quit();
             });
-            finished.exec();
+            savedLoop.exec();
             require(saved, "WPE close did not checkpoint its position");
             require(book->session()->turn(1), "WPE rejected turn before close");
         }
@@ -3057,7 +3203,16 @@ static int webKitReader(int argc, char **argv)
         finished.exec();
         require(lease->revoked(), "WPE kept the source lease after close");
         const auto record = storage::readBookState(paths, identity).object;
+        ActivityRecords activity;
+        require(ActivityRecordStore::read(paths.directory, {}, QDate::currentDate(), &activity)
+                        && activity.sessions.size() == 1
+                        && activity.sessions.first().milliseconds == 100000
+                        && !activity.sessions.first().startPosition.isEmpty()
+                        && !activity.sessions.first().endPosition.isEmpty()
+                        && record.value("future_engine_field").toString() == "keep latest",
+                "WPE activity checkpoint lost history, source positions or a saved engine field");
         require(record.value("position") == legacy && record.value("dom_version") == domVersion
+                        && record.value("dictionary_id").toString() == "fixture-a"
                         && savedSourcePosition(record, digest) == savedLocation,
                 "WPE changed legacy fields or lost the source location");
         auto nativeCheck = record;
@@ -3078,7 +3233,35 @@ static int webKitReader(int argc, char **argv)
         reader = openAgain(path, record, firstSize);
         require(reader->usesWebKit() && reader->sourceLocation().href == target,
                 "WPE did not reopen the saved chapter with a different viewport");
-        reader.reset();
+        {
+            auto book = std::make_unique<ReadingBook>(std::move(reader), paths.bookState(identity),
+                                                      paths, identity, digest, nullptr,
+                                                      ReadingProgress{}, ReadingProgress{});
+            require(!book->offerFinish(), "WPE offered completion near the beginning");
+            require(book->session()->goToFraction(1), "WPE rejected end navigation");
+            finished.exec();
+            require(book->dictionaryChoice() == "fixture-a",
+                    "WebKit did not restore its saved dictionary preference");
+            require(book->offerFinish(), "WPE did not offer source-based completion");
+            book->markFinished();
+            book->suppressFinishPrompt();
+            const auto accepted = book->session()->state().value("position").toString();
+            bool saved = false;
+            QEventLoop savedLoop;
+            book->checkpointForClose([&](bool ok) {
+                saved = ok;
+                savedLoop.quit();
+            });
+            savedLoop.exec();
+            const auto completed = storage::readBookState(paths, identity).object;
+            require(saved && book->finishedHere() && !book->offerFinish()
+                            && completed.value("finished_position").toString() == accepted
+                            && completed.value("suppress_finish_prompt").toBool()
+                            && completed.value("position") == legacy
+                            && completed.value("future_engine_field")
+                                    == record.value("future_engine_field"),
+                    "WPE completion did not preserve local workflow or saved engine fields");
+        }
         ReaderSession::drain([&] { finished.quit(); });
         finished.exec();
         qunsetenv("KOBALT_WPE_RENDERER");
@@ -3106,11 +3289,12 @@ static int webKitReader(int argc, char **argv)
                     std::move(fallback), deferredPaths.bookState(identity), deferredPaths, identity,
                     digest, nullptr, ReadingProgress{}, ReadingProgress{});
             bool saved = false;
+            QEventLoop savedLoop;
             book->checkpointForClose([&](bool ok) {
                 saved = ok;
-                finished.quit();
+                savedLoop.quit();
             });
-            finished.exec();
+            savedLoop.exec();
             const auto afterClose = storage::readBookState(deferredPaths, identity).object;
             require(saved && savedSourcePosition(afterClose, digest) == unresolved,
                     "Closing a fallback view discarded its unresolved companion");
@@ -3135,11 +3319,12 @@ static int webKitReader(int argc, char **argv)
                                                       paths, identity, digest, nullptr,
                                                       ReadingProgress{}, ReadingProgress{});
             bool saved = false;
+            QEventLoop savedLoop;
             book->checkpointForClose([&](bool ok) {
                 saved = ok;
-                finished.quit();
+                savedLoop.quit();
             });
-            finished.exec();
+            savedLoop.exec();
             require(saved, "Blaze checkpoint with a shared location failed");
         }
         const auto fromBlaze = storage::readBookState(paths, identity).object;
@@ -3192,7 +3377,8 @@ static int webKitReader(int argc, char **argv)
                 "</body>",
                 "<p><a href='#inline-note'>Inline reference</a>"
                 "<a epub:type='noteref' href='second.xhtml#absent-note'>Missing note</a></p>"
-                "<aside id='inline-note' role='doc-footnote'>Fish &lt; Chips</aside></body>");
+                "<aside id='inline-note' role='doc-footnote'>Fish &lt; Chips</aside>"
+                "<p>A rain<strong>bow</strong> appears.</p><p>漢字。</p></body>");
         files["OEBPS/second.xhtml"].replace("</body>",
                                             "<p>needle <em>through</em> markup</p></body>");
         require(test::writeBook(fixture.path(), "links.epub", files),
@@ -3255,6 +3441,28 @@ static int webKitReader(int argc, char **argv)
                         && end.href == begin.href
                         && end.offset - begin.offset == selected.text.size(),
                 "WPE word query did not return visible geometry and counted source boundaries");
+        TextRange wordContext;
+        links->textRange(
+                selected.start, selected.end,
+                [&](TextRange value) {
+                    wordContext = std::move(value);
+                    queried.quit();
+                },
+                true);
+        queried.exec();
+        require(wordContext.text == selected.text && wordContext.context == "Read a short note."
+                        && wordContext.start == selected.start,
+                "WebKit dictionary context did not preserve its source passage");
+        AnnotationPageEdges firstEdges;
+        links->annotationPageEdges([&](AnnotationPageEdges value) {
+            firstEdges = std::move(value);
+            queried.quit();
+        });
+        queried.exec();
+        require(!firstEdges.first.text.isEmpty() && !firstEdges.last.text.isEmpty()
+                        && !firstEdges.first.rectangles.isEmpty()
+                        && !firstEdges.last.rectangles.isEmpty(),
+                "Reader session did not supply page-edge handles for WebKit");
         WordSelection lastWord;
         links->wordAt(QPoint(reference.right() - 3, reference.center().y()),
                       [&](WordSelection word) {
@@ -3343,6 +3551,25 @@ static int webKitReader(int argc, char **argv)
             require(drawn && links->markup().imageKey == links->image().cacheKey()
                             && !links->markup().saved.first().rectangles.isEmpty(),
                     "WPE did not redraw the reopened highlight on its current frame");
+            const auto waitForEdit = [&] {
+                if (!reopened.saving())
+                    return;
+                QTimer poll;
+                QObject::connect(&poll, &QTimer::timeout, &queried, [&] {
+                    if (!reopened.saving())
+                        queried.quit();
+                });
+                poll.start(5);
+                queried.exec();
+            };
+            const auto id = reopened.highlights().first().id;
+            require(reopened.setNote(id, QStringLiteral("A local source note")),
+                    "WebKit could not edit the saved highlight note");
+            waitForEdit();
+            require(reopened.remove(id), "WebKit could not delete the saved highlight");
+            waitForEdit();
+            require(reopened.highlights().isEmpty(),
+                    "Deleted WebKit highlight remained in the active list");
         }
         const auto passage = findLink(QStringLiteral("destination"));
         require(passage.kind == LinkKind::Passage && !passage.tappable("footnotes")
@@ -3353,6 +3580,7 @@ static int webKitReader(int argc, char **argv)
         require(shortNote.kind == LinkKind::Footnote
                         && shortNote.html.contains(QString::fromUtf8("café &amp; tea"))
                         && shortNote.html.contains("</p><p>Second paragraph")
+                        && shortNote.html.contains("<strong>short</strong>")
                         && links->state().value("position").toString() == noteOrigin,
                 "WPE did not preview the cross-chapter note without moving");
         const auto inlineNote = findLink(QStringLiteral("inline-note"));
@@ -3459,6 +3687,45 @@ static int webKitReader(int argc, char **argv)
         require(!before.isEmpty() && !after.isEmpty() && before.size() + after.size() == 40
                         && before.last().start != after.first().start,
                 "WPE search scopes did not partition the long chapter at the displayed page");
+        const auto joinedWord = scan("rainbow", SearchScope::Book);
+        require(joinedWord.size() == 1 && links->goTo(joinedWord.first().start),
+                "Could not navigate to the inline dictionary fixture");
+        finished.exec();
+        QVector<QRect> inlineRects;
+        links->rangeRects(joinedWord.first().start, joinedWord.first().end,
+                          [&](QVector<QRect> value) {
+                              inlineRects = std::move(value);
+                              queried.quit();
+                          });
+        queried.exec();
+        require(!inlineRects.isEmpty(), "Inline word had no displayed geometry");
+        WordSelection inlineWord;
+        links->wordAt(inlineRects.last().center(), [&](WordSelection value) {
+            inlineWord = std::move(value);
+            queried.quit();
+        });
+        queried.exec();
+        require(inlineWord.text == "rainbow" && inlineWord.start == joinedWord.first().start
+                        && inlineWord.end == joinedWord.first().end,
+                "Dictionary word lookup did not join inline markup with stable source endpoints");
+        const auto hanHit = scan(QString::fromUtf8("漢字"), SearchScope::Book);
+        require(hanHit.size() == 1 && links->goTo(hanHit.first().start),
+                "Could not navigate to the Han dictionary fixture");
+        finished.exec();
+        links->rangeRects(hanHit.first().start, hanHit.first().end, [&](QVector<QRect> value) {
+            inlineRects = std::move(value);
+            queried.quit();
+        });
+        queried.exec();
+        require(!inlineRects.isEmpty(), "Han word had no displayed geometry");
+        links->wordAt(inlineRects.first().center(), [&](WordSelection value) {
+            inlineWord = std::move(value);
+            queried.quit();
+        });
+        queried.exec();
+        require(inlineWord.text == QString::fromUtf8("漢")
+                        || inlineWord.text == QString::fromUtf8("字"),
+                "WebKit dictionary lookup did not preserve individual Han selection");
         links->resize(QSize(540, 700));
         finished.exec();
         require(links->error().isEmpty() && links->bookPages() == 0 && !links->bookPagesEstimated()

@@ -21,6 +21,8 @@ public:
     void setProgress(const QString &title, int chapterPage, int chapterPages, int nextChapterPages,
                      int page, int pages, int bookPercent = -1, bool estimated = false,
                      bool useScreens = false);
+    // Source percentages remain estimates and are separate from page figures.
+    void setSourceProgress(int chapterPercent, bool active, qint64 chapterWords = -1);
     // `number` counts from 1 in the contents; 0 when the position is before them.
     void setChapterNumber(int number, int count);
     // `words` is the total for the selected scope, or -1 while unavailable.
@@ -31,7 +33,6 @@ public:
     // Dense charts show every chapter on one row; sparse charts page 20 at a time.
     void setDense(bool value);
     void setWordScopeAvailable(bool available);
-
 
     // The row under the cells that opens Activity, with today's reading and
     // the streak. Hidden without a handler.
@@ -110,6 +111,9 @@ private:
     QLabel *chapterWords, *bookWords;
     QString chapterWordsText, bookWordsText;
     bool wholeVolume = false;
+    int sourceChapterPercent = -1;
+    qint64 sourceChapterWords = -1;
+    bool sourceProgress = false;
     StatsCell *chapterCell, *bookCell, *sessionCell;
     int capacity() const;
     void refreshCells();

@@ -62,20 +62,37 @@ public:
     // Repeated frames retain the start time; jumps and reflows start a new sample.
     void observe(const ReadingActivity &activity, qint64 activeMilliseconds)
     {
-        if (activity.position.isEmpty() || activeMilliseconds < 0) {
+        if (activity.position.isEmpty() || activeMilliseconds < 0
+            || (activity.sourceFlow
+                && (!std::isfinite(activity.sourceWordsBefore)
+                    || activity.sourceWordsBefore < 0))) {
             pause();
             return;
         }
         if (observedAt >= 0 && activity.position == previous.position
-            && activity.pages == previous.pages && activity.totalWords == previous.totalWords
+            && activity.sourceFlow == previous.sourceFlow
+            && (activity.sourceFlow ? activity.sourceGeneration == previous.sourceGeneration
+                                && activity.sourceFiltered == previous.sourceFiltered
+                                && activity.sourceWordsBefore == previous.sourceWordsBefore
+                                    : activity.pages == previous.pages
+                                && activity.totalWords == previous.totalWords)
             && activeMilliseconds >= observedAt) {
             return;
         }
         const qint64 elapsed = observedAt >= 0 ? activeMilliseconds - observedAt : 0;
-        const int words = wordEstimates::pageWords(previous);
+        const double sourceWords = activity.sourceWordsBefore - previous.sourceWordsBefore;
+        const bool sourceForward = activity.sourceFlow && previous.sourceFlow
+                && activity.sourceGeneration == previous.sourceGeneration
+                && activity.sourceFiltered == previous.sourceFiltered && sourceWords > 0
+                && sourceWords <= std::numeric_limits<int>::max();
+        const int words = activity.sourceFlow ? (sourceForward ? qRound(sourceWords) : 0)
+                                              : wordEstimates::pageWords(previous);
         const bool forward = activity.turnDirection > 0
-                && qint64(activity.page) == qint64(previous.page) + 1
-                && activity.pages == previous.pages && activity.totalWords == previous.totalWords;
+                && (activity.sourceFlow ? sourceForward
+                                        : !previous.sourceFlow
+                                    && qint64(activity.page) == qint64(previous.page) + 1
+                                    && activity.pages == previous.pages
+                                    && activity.totalWords == previous.totalWords);
         previous = activity;
         observedAt = activeMilliseconds;
         if (!forward || elapsed < 2000 || elapsed > learningMilliseconds || words <= 0) {
@@ -97,17 +114,35 @@ public:
 
     ReadingEstimates estimates(const ReadingActivity &activity) const
     {
-        // A fixed starting estimate fades out as accepted reading accumulates.
-        const double prior = qMax(0.0, double(learningMilliseconds) - milliseconds_);
-        const double secondsPerWord =
-                (milliseconds_ + prior) / (words_ + prior * initialWordsPerMinute / 60000) / 1000;
-        auto result = wordEstimates::readingEstimates(activity, secondsPerWord);
-        result.learningPace = result.bookMilliseconds >= 0
-                && (milliseconds_ < learningMilliseconds || samples_ < 3);
+        auto result = wordEstimates::readingEstimates(activity, millisecondsPerWord() / 1000);
+        result.learningPace = result.bookMilliseconds >= 0 && learning();
+        return result;
+    }
+
+    ReadingEstimates estimatesWords(qint64 chapterRemaining, qint64 bookRemaining) const
+    {
+        const auto duration = [this](qint64 words) -> qint64 {
+            const double value = std::ceil(words * millisecondsPerWord());
+            return words >= 0 && std::isfinite(value)
+                            && value <= double(std::numeric_limits<int>::max()) * 1000
+                    ? qint64(value)
+                    : -1;
+        };
+        ReadingEstimates result{ duration(chapterRemaining), duration(bookRemaining), false };
+        result.learningPace =
+                (result.chapterMilliseconds >= 0 || result.bookMilliseconds >= 0) && learning();
         return result;
     }
 
 private:
+    double millisecondsPerWord() const
+    {
+        const double prior = qMax(0.0, double(learningMilliseconds) - milliseconds_);
+        return (milliseconds_ + prior) / (words_ + prior * initialWordsPerMinute / 60000);
+    }
+
+    bool learning() const { return milliseconds_ < learningMilliseconds || samples_ < 3; }
+
     double milliseconds_ = 0, words_ = 0;
     int samples_ = 0;
     bool dirty_ = false;

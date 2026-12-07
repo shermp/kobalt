@@ -778,6 +778,11 @@ void Reader::syncReadingControls()
                               session->firstMainPage(), session->lastMainPage(),
                               secondaryNumberStyle());
     }
+    const auto &sourceMap = session->sourceChapterMap();
+    if (session->usesWebKit() && sourceMap.ready())
+        pageScrubber->setSourceMap(sourceMap.value().starts, sourceMap.value().after);
+    else
+        pageScrubber->setSourceMap({}, 0);
     pageScrubber->setEnabled(!session->busy());
     const auto chapter = session->chapterTitle().isEmpty() ? strings::get("reader.contents")
                                                            : session->chapterTitle();
@@ -836,7 +841,7 @@ void Reader::syncReadingControls()
                                              && (bookmarksShown || annotationsShown || wordsShown));
     toolbarComposition.formattingWarning->setVisible(standardActions && !settingsOpen && !zen
                                                      && session->formattingWarning());
-    toolbarButtons.graph->setEnabled(standardActions && !session->busy()
+    toolbarButtons.graph->setEnabled(session->chapterGraphAvailable() && !session->busy()
                                      && !appearanceEdit.applying());
     toolbarButtons.graph->setChecked(chapterGraph->isVisible()
                                      || appearanceEdit.destination()
@@ -922,13 +927,35 @@ void Reader::openPendingDestination()
 // the chapter navigation and the existing page-length fallback available.
 void Reader::updateGraph()
 {
-    const bool counted = session->totalWords() >= 0;
+    const bool source = session->usesWebKit();
+    const auto measured = session->chapterGraph();
+    const bool counted = source ? !measured.isEmpty() : session->totalWords() >= 0;
     chapterGraph->setWordScopeAvailable(session->hasMainTextBoundary());
-    const auto graph = counted
-            ? session->chapterGraph()
+    const auto &map = session->sourceChapterMap();
+    const auto graph = counted ? measured
+            : source && map.ready()
+            ? kobalt::chapterSourceLengths(session->chapters(), map.value())
             : kobalt::chapterPageLengths(session->chapters(), session->bookPages());
-    chapterGraph->setData(graph, counted ? session->graphSelection() : session->contentsSelection(),
-                          true, {});
+    auto selection = counted ? session->graphSelection() : session->contentsSelection();
+    const auto &sourceProgress = session->chapterSourceProgress();
+    const int chapterPercent = sourceProgress.ready() ? int(sourceProgress.value() * 100) : -1;
+    if (source) {
+        const auto contents = session->chapters();
+        const int selected = session->contentsSelection().current;
+        selection = {};
+        if (selected >= 0 && selected < contents.size())
+            for (int i = 0; i < graph.size(); ++i)
+                if (graph[i].position == contents[selected].position
+                    && graph[i].title == contents[selected].title)
+                    selection.current = i;
+        // Only the chart's fill ratio uses these units; page labels stay absent.
+        if (sourceProgress.ready()) {
+            selection.pages = 1000000;
+            selection.page = 1 + qRound(sourceProgress.value() * selection.pages);
+        }
+    }
+    chapterGraph->setData(graph, selection, !source || map.ready(), {});
+    chapterGraph->setSourceProgress(chapterPercent, source, session->sourceReadingStats().chapter);
     const auto contents = session->chapters();
     const int next = session->contentsSelection().next;
     int nextPages = 0;
@@ -946,11 +973,13 @@ void Reader::updateGraph()
     const bool volume = statsUseWholeVolume();
     const int pages = volume ? session->bookPages() : session->mainPages();
     const int page = volume ? session->bookPage() : session->mainPage();
-    chapterGraph->setProgress(
-            session->chapterTitle(), session->chapterPage(), session->chapterPages(), nextPages,
-            qBound(0, page, qMax(0, pages)), pages, session->statsPercent(volume),
-            volume ? session->bookPagesEstimated() : session->mainPagesEstimated(),
-            publisherPagesEnabled());
+    chapterGraph->setProgress(session->chapterTitle(), source ? 0 : session->chapterPage(),
+                              source ? 0 : session->chapterPages(), source ? 0 : nextPages,
+                              source ? 0 : qBound(0, page, qMax(0, pages)), source ? 0 : pages,
+                              session->statsPercent(volume),
+                              volume ? session->bookPagesEstimated()
+                                     : session->mainPagesEstimated(),
+                              publisherPagesEnabled());
 }
 
 void Reader::updateBatteryIndicators(const BatteryStatus &battery)

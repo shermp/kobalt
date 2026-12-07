@@ -42,6 +42,8 @@ struct SourceMarker
 
 struct RangeGeometry
 {
+    bool vertical = false;
+
     struct Edge
     {
         unsigned fixed = 0, first = 0, last = 0, direction = 0;

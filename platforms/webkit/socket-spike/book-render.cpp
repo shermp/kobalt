@@ -195,7 +195,8 @@ bool BookRender::query(const Message &message)
     const auto second = 26 + size;
     BookAnchor first, last;
     if (second > message.payload.size() || !first.decode(message.payload.substr(26, size), 0)
-        || !last.decode(message.payload.substr(second), 0) || first.offset < 0 || last.offset < 0) {
+        || !last.decode(message.payload.substr(second), 0)
+        || (first.offset < 0 && !first.path.empty()) || (last.offset < 0 && !last.path.empty())) {
         queryId = 0;
         return false;
     }
@@ -209,6 +210,7 @@ bool BookRender::query(const Message &message)
                              put(payload, edge.last, 2);
                              put(payload, edge.direction, 1);
                          }
+                         put(payload, geometry.vertical, 1);
                          for (const auto &rect : geometry.rects) {
                              put(payload, rect.x, 2);
                              put(payload, rect.y, 2);
@@ -518,6 +520,9 @@ void BookRender::finish(bool success)
             frame.links.push_back({ link.uri, link.x, link.y, link.width, link.height, link.note });
         frame.pageEnd = { info.pageEnd.path, info.pageEnd.offset, info.pageEnd.after };
         frame.source = info.source;
+        for (const auto &image : info.images)
+            frame.images.push_back(
+                    { image.uri, image.x, image.y, image.width, image.height, false });
         reply(BookFrameReady, id, frame.encode(page.frame));
     }
     if (shutdownId && !queryId)

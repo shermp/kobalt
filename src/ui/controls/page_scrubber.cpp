@@ -15,6 +15,7 @@
 #include <QPainter>
 #include <QResizeEvent>
 #include <QTouchEvent>
+#include <algorithm>
 
 namespace kobalt::ui {
 namespace scrubber = metrics::scrubber;
@@ -212,7 +213,16 @@ PageScrubber::PageScrubber(QWidget *parent)
     overview = new RangeOverview(this);
     overview->setObjectName("scrubberOverview");
     overview->setAccessibleName(strings::get("reader.zoom_overview"));
-    overview->moved = [this](int first) { pan(first); };
+    overview->moved = [this](int first) {
+        if (chapterBar && percentageNavigation)
+            overview->setAccessibleDescription(indicator->accessibleDescription());
+        else
+            pan(first);
+    };
+    overview->committed = [this](int first) {
+        if (chapterBar && percentageNavigation && percentageRequested)
+            percentageRequested(first / 100000.0);
+    };
     rangeLabel = new PrivateTextLabel(this);
     rangeLabel->setObjectName("scrubberRange");
     overviewLabel = new PrivateTextLabel(this);
@@ -416,7 +426,7 @@ int PageScrubber::initialZoomLevel() const
 
 bool PageScrubber::zoomAvailable() const
 {
-    return !chapterBar && maximumZoomLevel() > 0;
+    return chapterBar ? percentageNavigation && !sourceStarts.isEmpty() : maximumZoomLevel() > 0;
 }
 
 int PageScrubber::zoomSpan(int level) const
@@ -443,7 +453,36 @@ void PageScrubber::syncRange(bool chaptersChanged)
             markers.append(chapter.first);
         position->setMarkers(markers);
     }
-    overview->setRange(totalPages, rangeFirst, rangeLast, current);
+    if (chapterBar && percentageNavigation && !sourceStarts.isEmpty()) {
+        const double first = qMax(0.0, sourceStarts.value(chapterIndex, 0));
+        double after = sourceAfter;
+        QVector<int> ticks;
+        int previous = -1;
+        auto ordered = sourceStarts;
+        std::sort(ordered.begin(), ordered.end());
+        const int maximumTicks = qMax(1, width() / qMax(1, px(12)));
+        for (const double start : ordered) {
+            if (start > first)
+                after = qMin(after, start);
+            const int tick = qRound(start * 100000);
+            if (start >= 0 && tick != previous) {
+                ticks.append(tick);
+                previous = tick;
+            }
+        }
+        if (ticks.size() > maximumTicks)
+            ticks.clear();
+        overview->setMarkers(std::move(ticks));
+        overview->setRange(100001, qRound(first * 100000),
+                           qMax(qRound(first * 100000), qRound(after * 100000) - 1),
+                           qBound(0, bookPercent, 100) * 1000, false);
+        overview->setAccessibleName(strings::get("reader.whole_book"));
+        overview->setAccessibleDescription(indicator->accessibleDescription());
+    } else {
+        overview->setAccessibleName(strings::get("reader.zoom_overview"));
+        overview->setMarkers({});
+        overview->setRange(totalPages, rangeFirst, rangeLast, current);
+    }
     const auto printedAt = [this](int page) {
         return !chapterBar && printedLabel ? printedLabel(page) : QString();
     };
@@ -489,6 +528,10 @@ void PageScrubber::syncRange(bool chaptersChanged)
     }
     overviewStart->setText(label(0, printedAt(0)));
     overviewEnd->setText(label(totalPages - 1, printedAt(totalPages - 1)));
+    if (chapterBar && percentageNavigation) {
+        overviewStart->setText(strings::percentage(0));
+        overviewEnd->setText(strings::percentage(100));
+    }
     updateButtons();
 }
 
@@ -655,6 +698,18 @@ void PageScrubber::setChapterPosition(int index, int count, QString title, int p
     if (changed)
         arrange();
     updateCaption();
+}
+
+void PageScrubber::setSourceMap(QVector<double> starts, double after)
+{
+    if (sourceStarts == starts && sourceAfter == after)
+        return;
+    sourceStarts = std::move(starts);
+    sourceAfter = after;
+    if (sourceStarts.isEmpty())
+        overviewExpanded = false;
+    syncRange();
+    arrange();
 }
 
 void PageScrubber::updateButtons()
@@ -1058,7 +1113,7 @@ void PageScrubber::arrange()
     buttonIcon(overviewToggle, overviewExpanded ? ControlIcon::Down : ControlIcon::Up);
     overviewToggle->setAccessibleName(
             strings::get(overviewExpanded ? "reader.collapse_book_map" : "reader.expand_book_map"));
-    overview->setEnabled(zoomLevel > 0);
+    overview->setEnabled(chapterBar ? percentageNavigation : zoomLevel > 0);
     barRule->setGeometry(0, bar.top(), width(), metrics::control::border);
     previous->setGeometry(0, bar.top(), button, bar.height());
     next->setGeometry(qMax(0, width() - button), bar.top(), button, bar.height());
@@ -1067,8 +1122,8 @@ void PageScrubber::arrange()
     zoomIn->setGeometry(qMax(0, width() - button), zoomOut->y(), button, scrubber::overviewHeight);
     previous->setVisible(barVisible);
     next->setVisible(barVisible);
-    zoomOut->setVisible(mapVisible);
-    zoomIn->setVisible(mapVisible);
+    zoomOut->setVisible(mapVisible && !chapterBar);
+    zoomIn->setVisible(mapVisible && !chapterBar);
     const int x = previous->geometry().right() + 1 + int(scrubber::gap);
     const int trackWidth = qMax(1, next->x() - int(scrubber::gap) - x);
     position->setGeometry(x, bar.top() + int(scrubber::verticalPadding), trackWidth,

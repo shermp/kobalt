@@ -5,6 +5,7 @@
 #include "platforms/kobo/common/native_light.h"
 #include "platforms/kobo/common/native_ui.h"
 #include "platforms/kobo/common/native_fallback.h"
+#include "support/qt_compat.h"
 #include "platforms/kobo/common/reader_host_services.h"
 #include "platform/api/display_refresh.h"
 #include "platform/api/reader_refresh.h"
@@ -23,6 +24,26 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <memory>
+
+// Empty saved objects must accept a first edit on the firmware's Qt runtime.
+static void checkEmptyObjectEdit()
+{
+    using namespace kobalt;
+    auto record = qt::object({ { "boundaries", QJsonObject() } });
+    const auto original = record.value("boundaries").toObject();
+    auto marks = qt::editableObject(original);
+    marks["start"] = qt::object({ { "index", 1 } });
+    record["boundaries"] = marks;
+    record["bounded"] = true;
+    require(record.value("boundaries").toObject().value("start").toObject().value("index").toInt(-1)
+                    == 1,
+            "First edit of an empty saved object was corrupted");
+    require(original.isEmpty(), "Editing changed the original empty object");
+    auto reset = qt::editableObject(marks);
+    reset.remove("start");
+    require(reset.isEmpty() && marks.contains("start"),
+            "Resetting a copied object changed its original");
+}
 
 // Accepting a fallback may immediately replace the opening; retained requests
 // must be consumed once, and cancellation must release them without opening.
@@ -482,6 +503,7 @@ int main(int argc, char **argv)
 {
     QApplication application(argc, argv);
     checkOpeningContinuation();
+    checkEmptyObjectEdit();
     checkUpdateChannels();
     checkSleepRefresh();
     checkReaderRefresh();

@@ -181,6 +181,7 @@ kobalt::headerfooter::Values Reader::chromeValues(ChromeFields fields)
     values.bookMilliseconds = estimates.bookMilliseconds;
     values.learningPace = estimates.learningPace;
     values.approximateTime = remainingTime::approximate(preferences);
+    values.timeEstimated = session->usesWebKit();
     values.decimalPercentages = headerfooter::decimalPercentages(preferences);
     values.pageTurnMilliseconds = pageTurnMilliseconds;
     // WPE keeps one spine item laid out even after it knows the exact book total.

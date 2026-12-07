@@ -33,6 +33,7 @@ public:
     ~ReadingBook();
 
     bool discardQueuedWrites();
+
     void discardPendingSaves() { discardSaves = true; }
 
     ReaderSession *session() const { return session_.get(); }
@@ -63,14 +64,14 @@ public:
     // Once a minute while the reader is visible and awake.
     void minuteTick()
     {
-        if (bridge && !released)
+        if (bridge && !released && canWriteNative())
             bridge->minuteTick();
     }
 
     // After the final native write at close.
     void markRecent()
     {
-        if (bridge && !released && bridge->writable())
+        if (bridge && !released && canWriteNative())
             bridge->markRecent();
     }
 
@@ -231,7 +232,7 @@ private:
     quint64 nativeFinishGeneration = 0;
     QVector<std::function<void(NativeActivityResult)>> nativeFinishCallbacks;
     QJsonObject persistedCheckpoint(const QJsonObject &state) const;
-    void checkpointWebKit(std::function<void(bool)>);
+    void checkpointWebKit(std::function<void(bool)>, bool durable = true);
     struct CloseCheckpoint;
     void finishCloseCheckpoint(const CloseCheckpoint &save, bool saved,
                                std::function<void(bool)> done);

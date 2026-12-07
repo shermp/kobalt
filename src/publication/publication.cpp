@@ -4,14 +4,17 @@
 #include "image_policy.h"
 #include "zip_resource.h"
 #include "web_resources.h"
+#include "page_estimate.h"
 #include "source_lease.h"
 #include "source_position.h"
+#include "render/page_content.h"
 #include <QXmlStreamReader>
 #include <QDir>
 #include <QFileInfo>
 #include <QRegularExpression>
 #include <QCryptographicHash>
 #include <QSet>
+#include <QTextBoundaryFinder>
 #include <QBuffer>
 #include <QUrl>
 #include <QtEndian>
@@ -753,7 +756,17 @@ WebResources::Navigation WebResources::navigationData()
     return lease_->revoked() ? Navigation{} : result;
 }
 
-QString WebResources::noteText(const QString &spineMember, const QString &fragment)
+QString WebResources::noteText(const QString &member, const QString &fragment)
+{
+    return noteContent(member, fragment, false);
+}
+
+QString WebResources::noteHtml(const QString &member, const QString &fragment)
+{
+    return noteContent(member, fragment, true);
+}
+
+QString WebResources::noteContent(const QString &spineMember, const QString &fragment, bool markup)
 {
     constexpr int textLimit = 8192;
     const auto uri = url(spineMember);
@@ -766,7 +779,9 @@ QString WebResources::noteText(const QString &spineMember, const QString &fragme
         return {};
     QXmlStreamReader xml(data.bytes);
     QString text;
-    int depth = 0, body = 0, note = 0, skipped = 0;
+    int depth = 0, body = 0, note = 0, skipped = 0, characters = 0;
+    const QStringList tags{ "p",   "br",  "strong", "b",  "em", "i",         "code",
+                            "sup", "sub", "ul",     "ol", "li", "blockquote" };
     while (!xml.atEnd() && !lease_->revoked()) {
         xml.readNext();
         if (!cleanXml(xml)
@@ -779,33 +794,54 @@ QString WebResources::noteText(const QString &spineMember, const QString &fragme
             if (skipped)
                 continue;
             const auto tag = xml.name();
-            if (tag == QStringLiteral("script") || tag == QStringLiteral("style")) {
-                skipped = depth;
-                continue;
-            }
             if (!body && tag == QStringLiteral("body"))
                 body = depth;
             if (body && !note && depth > body
                 && xml.attributes().value(QStringLiteral("id")) == fragment)
                 note = depth;
-            if (note
-                && (tag == QStringLiteral("p") || tag == QStringLiteral("li")
-                    || tag == QStringLiteral("br")))
-                text += QLatin1Char('\n');
+            if (tag == QStringLiteral("script") || tag == QStringLiteral("style")
+                || (depth != note
+                    && (xml.attributes().hasAttribute(QStringLiteral("hidden"))
+                        || xml.attributes().value(QStringLiteral("aria-hidden"))
+                                == QLatin1String("true")))) {
+                skipped = depth;
+                continue;
+            }
+
+            if (note) {
+                if (markup && tags.contains(tag.toString()))
+                    text += QStringLiteral("<") + tag.toString()
+                            + (tag == QLatin1String("br") ? "/>" : ">");
+                else if (!markup
+                         && (tag == QLatin1String("p") || tag == QLatin1String("li")
+                             || tag == QLatin1String("br")))
+                    text += QLatin1Char('\n');
+            }
         } else if (xml.isEndElement()) {
-            if (depth == note)
-                return lease_->revoked() ? QString() : text.trimmed();
+            if (markup && note && !skipped && xml.name() != QLatin1String("br")
+                && tags.contains(xml.name().toString()))
+                text += QStringLiteral("</") + xml.name().toString() + ">";
+            if (depth == note) {
+                if (lease_->revoked())
+                    return {};
+                text = text.trimmed();
+                if (markup && !text.isEmpty() && !text.startsWith("<p>") && !text.startsWith("<ul>")
+                    && !text.startsWith("<ol>") && !text.startsWith("<blockquote>"))
+                    text = QStringLiteral("<p>") + text + "</p>";
+                return text;
+            }
             if (depth == body)
                 return {};
             if (depth == skipped)
                 skipped = 0;
             --depth;
         } else if (xml.isCharacters() && note && !skipped) {
-            if (xml.text().size() > textLimit - text.size())
+            if (xml.text().size() > textLimit - characters)
                 return {};
-            text += xml.text();
+            characters += int(xml.text().size());
+            text += markup ? xml.text().toString().toHtmlEscaped() : xml.text().toString();
         }
-        if (text.size() > textLimit)
+        if (text.size() > (markup ? 32768 : textLimit))
             return {};
     }
     return {};
@@ -887,6 +923,7 @@ bool WebResources::indexSearchItem(int item, const std::function<bool()> &curren
     searchBlocks_.clear();
     indexedElements_.clear();
     indexedText_.clear();
+    indexedHidden_.clear();
     const auto member = members_.constFind(url(spine_.value(item)));
     if (member == members_.cend() || member->size > packageLimit || !current())
         return false;
@@ -907,6 +944,7 @@ bool WebResources::indexSearchItem(int item, const std::function<bool()> &curren
     QVector<SearchBlock> blocks;
     QMap<QByteArray, QPair<int, int>> positions;
     QString textInOrder;
+    QVector<QPair<int, int>> hidden;
     int counted = 0;
     int storedIndexes = 0, storedKeyBytes = 0, spans = 0;
     bool body = false, nextBlock = true;
@@ -951,6 +989,11 @@ bool WebResources::indexSearchItem(int item, const std::function<bool()> &curren
         } else if (xml.isCharacters() && !elements.isEmpty()) {
             const auto text = xml.text().toString();
             const int length = countedBetween(text, 0, int(text.size()));
+            if (elements.last().hidden) {
+                if (hidden.size() >= 16384)
+                    return false;
+                hidden.append({ int(textInOrder.size()), int(textInOrder.size() + text.size()) });
+            }
             textInOrder += text;
             if (!elements.last().hidden && (!nextBlock || !xml.isWhitespace())) {
                 storedIndexes += elements.size();
@@ -981,6 +1024,7 @@ bool WebResources::indexSearchItem(int item, const std::function<bool()> &curren
     searchBlocks_ = std::move(blocks);
     indexedElements_ = std::move(positions);
     indexedText_ = std::move(textInOrder);
+    indexedHidden_ = std::move(hidden);
     return true;
 }
 
@@ -992,28 +1036,71 @@ int WebResources::countedPosition(const Location &location) const
             : at->first + location.offset;
 }
 
+QString WebResources::sourceExcerpt(int begin, int end) const
+{
+    auto text = indexedText_.mid(begin, end - begin);
+    for (const auto &hidden : indexedHidden_) {
+        if (hidden.first >= end)
+            break;
+        const int from = qMax(begin, hidden.first), to = qMin(end, hidden.second);
+        for (int i = from; i < to; ++i)
+            text[i - begin] = QLatin1Char(' ');
+    }
+    return text;
+}
+
 TextRange WebResources::textRange(const QString &start, const QString &end, bool withContext)
 {
     const auto first = sourcePositionFromToken(start, fingerprint_);
     const auto last = sourcePositionFromToken(end, fingerprint_);
-    const int item = spine_.indexOf(first.href);
-    if (item < 0 || first.href != last.href
-        || !indexSearchItem(item, [this] { return !lease_->revoked(); }))
+    const int from = spine_.indexOf(first.href), to = spine_.indexOf(last.href);
+    if (!first.valid() || !last.valid() || from < 0 || to < 0 || qAbs(to - from) > 16)
         return {};
-    int before = countedPosition(first), after = countedPosition(last);
-    if (before < 0 || after < 0 || before == after)
-        return {};
-    if (before > after)
+    if (from > to)
         return textRange(end, start, withContext);
-    const int begin = sourceUnit(indexedText_, before, first.after);
-    const int finish = sourceUnit(indexedText_, after, last.after);
-    if (begin < 0 || finish <= begin || finish - begin > 8192 || lease_->revoked())
-        return {};
-    TextRange range{ start, end, indexedText_.mid(begin, finish - begin).simplified() };
-    if (withContext) {
-        const auto left = qMax(0, begin - 100);
-        range.context = indexedText_.mid(left, finish - left + 100).simplified();
+    QString text, context;
+    for (int item = from; item <= to; ++item) {
+        if (!indexSearchItem(item, [this] { return !lease_->revoked(); }))
+            return {};
+        const int before = item == from ? countedPosition(first) : 0;
+        const int after = item == to ? countedPosition(last) : indexedElements_.value({}).second;
+        if (before < 0 || after < 0)
+            return {};
+        if (from == to && before > after)
+            return textRange(end, start, withContext);
+        const int begin = item == from ? sourceUnit(indexedText_, before, first.after) : 0;
+        const int finish =
+                item == to ? sourceUnit(indexedText_, after, last.after) : int(indexedText_.size());
+        if (begin < 0 || finish < begin || finish - begin > 8192 - text.size())
+            return {};
+        if (!text.isEmpty())
+            text += QLatin1Char(' ');
+        text += sourceExcerpt(begin, finish);
+        if (withContext && from == to) {
+            const int windowStart = qMax(0, begin - 512);
+            const int windowEnd =
+                    qMin(int(indexedText_.size()), qMin(finish + 512, windowStart + 1024));
+            const auto visible = sourceExcerpt(windowStart, windowEnd);
+            QTextBoundaryFinder sentence(QTextBoundaryFinder::Sentence, visible);
+            sentence.setPosition(begin - windowStart);
+            int left =
+                    sentence.isAtBoundary() ? sentence.position() : sentence.toPreviousBoundary();
+            sentence.setPosition(qMin(finish - windowStart, int(visible.size())));
+            int right = sentence.isAtBoundary() ? sentence.position() : sentence.toNextBoundary();
+            left = qMax(0, left);
+            right = right < 0 ? int(visible.size()) : right;
+            if (left < visible.size() && visible.at(left).isLowSurrogate())
+                ++left;
+            if (right > 0 && visible.at(right - 1).isHighSurrogate())
+                --right;
+            context = visible.mid(left, right - left).simplified();
+        }
     }
+    if (text.size() > 8192 || lease_->revoked())
+        return {};
+    TextRange range{ start, end, text.simplified() };
+    if (withContext)
+        range.context = from == to ? context : text.simplified();
     return range;
 }
 
@@ -1023,18 +1110,90 @@ TextRange WebResources::selectionRange(const QStringList &tokens)
         return {};
     const auto first = sourcePositionFromToken(tokens[0], fingerprint_);
     const auto last = sourcePositionFromToken(tokens[2], fingerprint_);
-    const int item = spine_.indexOf(first.href);
-    if (item < 0 || first.href != last.href
-        || !indexSearchItem(item, [this] { return !lease_->revoked(); }))
+    const int from = spine_.indexOf(first.href), to = spine_.indexOf(last.href);
+    if (!first.valid() || !last.valid() || from < 0 || to < 0)
         return {};
-    const int a = countedPosition(first), b = countedPosition(last);
-    if (a < 0 || b < 0)
-        return {};
-    const bool reverse = b < a;
+    bool reverse = to < from;
+    if (from == to) {
+        if (!indexSearchItem(from, [this] { return !lease_->revoked(); }))
+            return {};
+        const int a = countedPosition(first), b = countedPosition(last);
+        if (a < 0 || b < 0)
+            return {};
+        reverse = b < a;
+    }
     auto range = textRange(tokens[reverse ? 2 : 0], tokens[reverse ? 1 : 3], false);
     range.chosenStart = range.start;
     range.chosenEnd = range.end;
     return range;
+}
+
+QPair<WordSelection, WordSelection> WebResources::pageWords(const QString &start,
+                                                            const QString &end)
+{
+    const auto first = sourcePositionFromToken(start, fingerprint_);
+    const auto last = sourcePositionFromToken(end, fingerprint_);
+    const int item = spine_.indexOf(first.href);
+    if (item < 0 || first.href != last.href
+        || !indexSearchItem(item, [this] { return !lease_->revoked(); }))
+        return {};
+    const int low = countedPosition(first), high = countedPosition(last);
+    if (low < 0 || high <= low)
+        return {};
+    QPair<WordSelection, WordSelection> result;
+    for (const auto &block : searchBlocks_) {
+        const auto anchor = [&](int unit, int counted, bool leading) {
+            const auto found = std::upper_bound(
+                    block.spans.cbegin(), block.spans.cend(), leading ? unit : unit - 1,
+                    [](int value, const SearchSpan &span) { return value < span.unit; });
+            const auto &span = *std::prev(found);
+            Location location;
+            location.href = first.href;
+            location.path = span.path;
+            location.offset = span.offset + counted - span.counted;
+            location.after = leading;
+            return location;
+        };
+        if (block.text.isEmpty()
+            || countedPosition(anchor(int(block.text.size()), block.counted, false)) <= low)
+            continue;
+        const int base = countedPosition(anchor(0, 0, true));
+        if (base < 0 || base >= high)
+            break;
+        QTextBoundaryFinder words(QTextBoundaryFinder::Word, block.text);
+        const int firstUnit = sourceUnit(block.text, qMax(0, low - base), true);
+        words.setPosition(qMax(0, firstUnit));
+        if (!words.isAtBoundary())
+            words.toPreviousBoundary();
+        int begin = -1, beginCount = 0, previous = words.position();
+        int count = countedBetween(block.text, 0, previous);
+        do {
+            const auto reasons = words.boundaryReasons();
+            const int at = words.position();
+            count += countedBetween(block.text, previous, at);
+            previous = at;
+            if (reasons & QTextBoundaryFinder::EndOfItem && begin >= 0 && at > begin) {
+                const auto a = anchor(begin, beginCount, true), b = anchor(at, count, false);
+                if (base + beginCount < high && base + count > low && at - begin <= 256) {
+                    WordSelection word{ block.text.mid(begin, at - begin),
+                                        sourcePositionToken(a, fingerprint_),
+                                        sourcePositionToken(b, fingerprint_),
+                                        {} };
+                    if (result.first.text.isEmpty())
+                        result.first = word;
+                    result.second = std::move(word);
+                }
+                begin = -1;
+                if (base + count >= high)
+                    break;
+            }
+            if (reasons & QTextBoundaryFinder::StartOfItem) {
+                begin = at;
+                beginCount = count;
+            }
+        } while (words.toNextBoundary() >= 0 && !lease_->revoked());
+    }
+    return lease_->revoked() ? QPair<WordSelection, WordSelection>{} : result;
 }
 
 QVector<int> WebResources::intersectingRanges(const QString &start, const QString &end,
@@ -1042,29 +1201,49 @@ QVector<int> WebResources::intersectingRanges(const QString &start, const QStrin
 {
     const auto first = sourcePositionFromToken(start, fingerprint_);
     const auto last = sourcePositionFromToken(end, fingerprint_);
-    const int item = spine_.indexOf(first.href);
-    if (item < 0 || first.href != last.href
-        || !indexSearchItem(item, [this] { return !lease_->revoked(); }))
+    const int from = spine_.indexOf(first.href), to = spine_.indexOf(last.href);
+    if (!first.valid() || !last.valid() || from < 0 || to < from || to - from > 16)
         return { -1 };
-    const int a = countedPosition(first), b = countedPosition(last);
-    if (a < 0 || b < 0 || a >= b)
+    QHash<QString, int> offsets;
+    QSet<int> items{ from, to };
+    for (const auto &range : ranges)
+        for (const auto &token : { range.first, range.second }) {
+            const int item = spine_.indexOf(sourcePositionFromToken(token, fingerprint_).href);
+            if (item >= from && item <= to)
+                items.insert(item);
+        }
+    // Index each relevant item at most once, independently of annotation count.
+    for (const int item : items) {
+        if (!indexSearchItem(item, [this] { return !lease_->revoked(); }))
+            return { -1 };
+        const auto remember = [&](const QString &token) {
+            const auto location = sourcePositionFromToken(token, fingerprint_);
+            if (location.href == spine_[item])
+                offsets.insert(token, countedPosition(location));
+        };
+        remember(start);
+        remember(end);
+        for (const auto &range : ranges) {
+            remember(range.first);
+            remember(range.second);
+        }
+    }
+    const QPair<int, int> low{ from, offsets.value(start, -1) }, high{ to, offsets.value(end, -1) };
+    if (low.second < 0 || high.second < 0 || !(low < high))
         return { -1 };
     QVector<int> hits;
     for (int i = 0; i < ranges.size(); ++i) {
         const auto left = sourcePositionFromToken(ranges[i].first, fingerprint_);
         const auto right = sourcePositionFromToken(ranges[i].second, fingerprint_);
-        if (!left.valid() || !right.valid())
-            return { -1 };
-        const int from = spine_.indexOf(left.href), to = spine_.indexOf(right.href);
-        if (from < 0 || to < from)
-            return { -1 };
-        if (item < from || item > to)
+        const int a = spine_.indexOf(left.href), b = spine_.indexOf(right.href);
+        // Untranslated legacy entries remain saved and are never overlap edits.
+        if (!left.valid() || !right.valid() || a < 0 || b < a || b < from || a > to)
             continue;
-        const int low = from == item ? countedPosition(left) : 0;
-        const int high = to == item ? countedPosition(right) : indexedElements_.value({}).second;
-        if (low < 0 || high < low)
-            return { -1 };
-        if (a < high && low < b)
+        const QPair<int, int> begin{ a, offsets.value(ranges[i].first, 0) },
+                finish{ b, offsets.value(ranges[i].second, 0) };
+        if (begin.second < 0 || finish.second < 0 || (a == b && !(begin < finish)))
+            continue;
+        if (begin < high && low < finish)
             hits.append(i);
     }
     return lease_->revoked() ? QVector<int>{ -1 } : hits;
@@ -1147,6 +1326,37 @@ QByteArray WebResources::url(const QString &member) const
     return members_.contains(encoded) ? encoded : QByteArray();
 }
 
+WebResources::~WebResources() = default;
+
+WebResources::WordStep WebResources::measureWordsStep(int item)
+{
+    if (lease_->revoked() || item < 0 || item >= spine_.size())
+        return { true, -1 };
+    const auto member = members_.constFind(url(spine_[item]));
+    if (member == members_.cend() || member->size < 0 || member->size > maximumWordItemBytes)
+        return { true, -1 };
+    if (member->media != "application/xhtml+xml" && member->media != "text/html")
+        return { true, 0 };
+    if (wordItem_ != item || !wordMeasurer_) {
+        wordItem_ = item;
+        wordOffset_ = 0;
+        wordMeasurer_.reset(new PageEstimateMeasurer);
+    }
+    QByteArray bytes(int(qMin<qint64>(pageEstimatePart, member->size - wordOffset_)), '\0');
+    const auto read = cache_->read(member->name, wordOffset_, bytes.data(), bytes.size());
+    if (lease_->revoked() || read != bytes.size()) {
+        wordMeasurer_.reset();
+        return { true, -1 };
+    }
+    wordOffset_ += read;
+    wordMeasurer_->feed(bytes, wordOffset_ == member->size);
+    if (!wordMeasurer_->done())
+        return {};
+    const auto words = wordMeasurer_->item().parsed ? wordMeasurer_->item().words : -1;
+    wordMeasurer_.reset();
+    return { true, words };
+}
+
 WebResources::Resource WebResources::read(const QByteArray &encodedUrl)
 {
     constexpr int requestLimit = 4096;
@@ -1169,6 +1379,21 @@ WebResources::Resource WebResources::readMember(const Member &member)
         || !hasDeclaredSignature(bytes, member.media))
         return {};
     return { bytes, member.media };
+}
+
+QImage WebResources::image(const QByteArray &encodedUrl)
+{
+    const auto resource = read(encodedUrl);
+    if (!resource.mediaType.startsWith("image/") || lease_->revoked())
+        return {};
+    auto result = decodePublicationCover(resource.bytes, QSize(4096, 4096));
+    if (result.isNull() || lease_->revoked())
+        return {};
+    QCryptographicHash identity(QCryptographicHash::Sha256);
+    identity.addData(QByteArray("source-image-v1:"));
+    identity.addData(resource.bytes);
+    setImageContentId(result, QString::fromLatin1(identity.result().toHex()));
+    return result;
 }
 
 QImage WebResources::coverImage(QSize maximumSize)

@@ -96,7 +96,7 @@ function sourceUnitIndex() {
         total += count;
     }
     if (!total) return null;
-    holder.index = {units, starts, total, media, elements: new WeakMap(), offsetNodes: 0};
+    holder.index = {units, graphics: units.filter(unit => unit.graphic), starts, total, media, elements: new WeakMap(), offsetNodes: 0};
     return holder.index;
 }
 
@@ -480,28 +480,86 @@ function visibleLinks(width, height, work = null, deferResolution = false) {
     return links;
 }
 
+function visibleImages(width, height) {
+    const index = sourceUnitIndex();
+    const images = [];
+    if (!index) return images;
+    for (const unit of index.graphics) {
+        const element = unit.node;
+        const image = element.localName === 'img' ? element
+            : element.localName === 'svg' ? element.querySelector('image') : null;
+        if (!image) continue;
+        const address = image.localName === 'img' ? image.currentSrc || image.src
+            : image.getAttribute('href') || image.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+        if (!address) continue;
+        let uri;
+        try { uri = new URL(address, image.baseURI); } catch { continue; }
+        if (uri.protocol !== 'kobalt-epub:' || uri.host !== new URL(document.URL).host
+            || uri.search || uri.hash || uri.href.length > 1800) continue;
+        for (const rect of element.getClientRects()) {
+            const x = Math.max(0, Math.floor(rect.left)), y = Math.max(0, Math.floor(rect.top));
+            const right = Math.min(width, Math.ceil(rect.right));
+            const bottom = Math.min(height, Math.ceil(rect.bottom));
+            if (right > x && bottom > y)
+                images.push([uri.href, x, y, right - x, bottom - y, false]);
+            if (images.length === 24) return images;
+        }
+    }
+    return images;
+}
+
 function wordAtPoint(x, y) {
     const caret = document.caretRangeFromPoint(x, y);
     const node = caret && caret.startContainer;
     if (!node || node.nodeType !== Node.TEXT_NODE || !document.body.contains(node)
         || node.length > maxText || !Intl.Segmenter)
         return null;
-    const segments = new Intl.Segmenter(undefined, {granularity: 'word'}).segment(node.data);
-    // WebKit can place the caret on either edge of the glyph under the
-    // pointer. Only accept a candidate that actually covers the hit.
-    for (const offset of [caret.startOffset, caret.startOffset - 1]) {
-        const word = segments.containing(offset);
+    let text = node.data, caretOffset = caret.startOffset;
+    let spans = [{node, begin: 0, end: node.length}];
+    let root = node.parentElement;
+    while (root?.parentElement && root.parentElement !== document.body
+        && ['inline', 'contents'].includes(getComputedStyle(root).display))
+        root = root.parentElement;
+    if (root && root !== document.body) {
+        const walker = sourceText(root), joined = [];
+        let units = 0, visited = 0, found = false;
+        for (let part; (part = walker.nextNode());) {
+            if (++visited > 512 || joined.length === 256 || units + part.length > 8192) { found = false; break; }
+            if (part.parentElement.closest('script,style,[hidden]')) continue;
+            const style = getComputedStyle(part.parentElement);
+            if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') continue;
+            if (part === node) { caretOffset = units + caret.startOffset; found = true; }
+            joined.push({node: part, begin: units, end: units + part.length});
+            units += part.length;
+        }
+        if (found) {
+            spans = joined;
+            text = joined.map(part => part.node.data).join('');
+        } else caretOffset = caret.startOffset;
+    }
+    const segments = new Intl.Segmenter(undefined, {granularity: 'word'}).segment(text);
+    // WebKit can place the caret on either edge of the glyph under the pointer.
+    // Map the chosen word back through inline markup without changing the DOM.
+    for (const offset of [caretOffset, caretOffset - 1]) {
+        let word = segments.containing(offset);
         if (!word || !word.isWordLike || word.segment.length > 256)
             continue;
+        const character = String.fromCodePoint(text.codePointAt(offset));
+        if (/\p{Script=Han}/u.test(character))
+            word = {segment: character, index: offset};
+        const first = spans.find(part => part.begin <= word.index && word.index < part.end);
+        const finish = word.index + word.segment.length;
+        const last = spans.find(part => part.begin < finish && finish <= part.end);
+        if (!first || !last) continue;
         const range = document.createRange();
-        range.setStart(node, word.index);
-        range.setEnd(node, word.index + word.segment.length);
+        range.setStart(first.node, word.index - first.begin);
+        range.setEnd(last.node, finish - last.begin);
         const rects = Array.from(range.getClientRects());
         if (!rects.some(r => r.left <= x && x < r.right && r.top <= y && y < r.bottom))
             continue;
-        const start = sourcePosition(node, range.startOffset);
-        const end = sourcePosition(node, range.endOffset);
-        if (!start || !end || start[1] >= end[1])
+        const start = sourcePosition(first.node, range.startOffset);
+        const end = sourcePosition(last.node, range.endOffset);
+        if (!start || !end)
             return null;
         const bounds = range.getBoundingClientRect();
         const left = Math.max(0, Math.floor(bounds.left));
@@ -516,7 +574,9 @@ function wordAtPoint(x, y) {
 function rangeRects(first, last) {
     const resolve = value => resolveSource(
         value[0] ? value[0].split(',').map(Number) : [], value[1], Boolean(value[2]));
-    const start = resolve(first), end = resolve(last);
+    const start = first[1] === -1 && !first[0] ? [document.body, 0, 0] : resolve(first);
+    const end = last[1] === -1 && !last[0]
+        ? [document.body, document.body.childNodes.length, 0] : resolve(last);
     if (!start || start[2] || !end || end[2])
         return null;
     const range = document.createRange();
@@ -554,5 +614,6 @@ function rangeRects(first, last) {
             return [];
         return [fixed, first, last, (vertical ? 3 : 1) + Number(!backwards)];
     };
-    return [visible, endpoint(start, true), endpoint(end, false)];
+    return [visible, endpoint(start, true), endpoint(end, false),
+        getComputedStyle(document.body).writingMode.startsWith('vertical')];
 }

@@ -1,5 +1,6 @@
 #include "render/image_damage.h"
 #include "reading/header_footer.h"
+#include "publication/source_position.h"
 #include "support/host_presentation.h"
 #include "platform/posix/diagnostics.h"
 #include "app/reader/views/annotation_exporter.h"
@@ -5348,7 +5349,8 @@ void checkImageViewer(int preset, bool dark, bool screenshots)
     const auto position = fixture.state().value("page");
     const auto nativePosition = fixture.state().value("position");
     const auto imagePoint = page->image.rect().center();
-    QVERIFY(pageImageAtPoint(page->image, imagePoint));
+    if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+        QVERIFY(pageImageAtPoint(page->image, imagePoint));
     const auto at = view->mapFromScene(
             page->mapTo(fixture.window.readerWindow(), imagePoint + QPoint(0, page->topHeight())));
     const auto openImage = [&] {
@@ -5357,7 +5359,8 @@ void checkImageViewer(int preset, bool dark, bool screenshots)
         QTest::mouseRelease(view->viewport(), Qt::LeftButton, Qt::NoModifier, at);
         return visible;
     };
-    QVERIFY(!pageSingleImage(page->image).isEmpty());
+    if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+        QVERIFY(!pageSingleImage(page->image).isEmpty());
     QVERIFY(!fixture.visible("scrubberImage"));
     QVERIFY(fixture.press("readingPage"));
     QTRY_VERIFY(fixture.visible("scrubberImage"));
@@ -5499,13 +5502,19 @@ void checkImageViewer(int preset, bool dark, bool screenshots)
     // A bookmark jump to the cover offers both actions and preserves the return trip through the viewer.
     QVERIFY(fixture.click(page, page->bookmarkCorner().center()));
     QTRY_COMPARE(fixture.state().value("bookmark_count").toInt(), 1);
-    QVERIFY(fixture.turnPage(1));
+    QVERIFY2(fixture.turnPage(1),
+             qPrintable(QString::fromUtf8(QJsonDocument(fixture.state()).toJson())));
     const auto returnPosition = fixture.state().value("position");
     QVERIFY(fixture.press("readingPage"));
     QVERIFY(fixture.press("readingMenuBookmarks"));
     QTRY_VERIFY(fixture.visible("bookmark0"));
     QVERIFY(fixture.press("bookmark0"));
-    QTRY_VERIFY(!fixture.state().value("busy").toBool());
+    const auto returnedToCover = [&] {
+        const auto current = fixture.window.readerWindow()->inspect();
+        return !current.value("busy").toBool() && current.value("position") == nativePosition;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(returnedToCover(), 10000);
+    QTRY_COMPARE(fixture.state().value("position"), nativePosition);
     QTRY_COMPARE(fixture.state().value("page"), position);
     QVERIFY(fixture.press("readingPage"));
     QTRY_VERIFY(fixture.visible("scrubberReturn"));
@@ -9825,6 +9834,77 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QCOMPARE(fixture.state().value("position"), position);
     }
 
+    // Checks shared selection handles across WebKit pages and adjacent source sections.
+    void webKitSelectionContinuation_data()
+    {
+        QTest::addColumn<bool>("crossSpine");
+        QTest::newRow("same-section") << false;
+        QTest::newRow("adjacent-section") << true;
+    }
+
+    void webKitSelectionContinuation()
+    {
+        if (qEnvironmentVariableIsEmpty("KOBALT_WPE_RENDERER"))
+            QSKIP("Requires the standalone WebKit renderer");
+        QFETCH(bool, crossSpine);
+        Fixture fixture;
+        QVERIFY(fixture.prepared);
+        auto files = test::lookupBook();
+        files["one.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                             "<p>Ordinary source selection begins here.</p>";
+        if (!crossSpine)
+            files["one.xhtml"] +=
+                    QByteArray("<p>Continuation through ordinary reading text on later pages.</p>")
+                            .repeated(100);
+        files["one.xhtml"] += "</body></html>";
+        QVERIFY(test::writeBook(fixture.directory.path(), "continuation.epub", files));
+        QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
+        fixture.window.openBook(fixture.directory.filePath("continuation.epub"));
+        QTRY_COMPARE(opened.count(), 1);
+        QTRY_VERIFY(!fixture.state().value("busy").toBool());
+        auto *page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
+        QVERIFY(page);
+        const auto origin = fixture.state().value("position").toString();
+        QVERIFY(!origin.isEmpty());
+        QVERIFY(fixture.press("readingPage"));
+        QVERIFY(fixture.press("readingMenuAnnotate"));
+        QPoint word(-1, -1);
+        for (int y = 0; y < page->image.height() && word.x() < 0; ++y)
+            for (int x = 0; x < page->image.width(); ++x)
+                if (qGray(page->image.pixel(x, y)) < 100) {
+                    word = QPoint(x + 2 + fixture.state().value("margin_pixels").toInt(),
+                                  y + page->topHeight() + 2
+                                          + fixture.state().value("top_margin_pixels").toInt());
+                    break;
+                }
+        QVERIFY(word.x() >= 0);
+        QVERIFY(fixture.selectWord(page, word));
+        QTRY_VERIFY(!page->annotationHandleRect(false).isEmpty());
+        const auto handle = page->annotationHandleRect(false).center();
+        const auto beyond = QPoint(handle.x(), page->height() + ui::px(60));
+        QVERIFY(fixture.holdDrag(page, handle, beyond, [&] {
+            return QTest::qWaitFor(
+                    [&] {
+                        return fixture.state().value("position").toString() != origin
+                                && !fixture.state().value("busy").toBool()
+                                && !fixture.state().value("annotation_dragging").toBool();
+                    },
+                    5000);
+        }));
+        QTRY_VERIFY(!page->annotationHandleRect(false).isEmpty());
+        QTRY_VERIFY(fixture.visible("annotationSave"));
+        QVERIFY(fixture.press("annotationSave"));
+        QTRY_COMPARE(fixture.stored("highlights.json", "highlights").size(), 1);
+        const auto saved = fixture.stored("highlights.json", "highlights").first().toObject();
+        const auto fingerprint = fixture.state().value("fingerprint").toString().toLatin1();
+        const auto first = sourcePositionFromToken(saved.value("start").toString(), fingerprint);
+        const auto last = sourcePositionFromToken(saved.value("end").toString(), fingerprint);
+        QVERIFY(first.valid() && last.valid());
+        QCOMPARE(first.href != last.href, crossSpine);
+        QVERIFY(saved.value("text").toString().startsWith("Ordinary"));
+        QVERIFY(saved.value("text").toString().size() > 20);
+    }
+
     // Nested definition lookup keeps the book selection and restores the exact previous definition page.
     void dictionaryNestedLookup()
     {
@@ -9834,21 +9914,27 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         {
         public:
             QStringList queries;
+            QString selected = "fixture";
 
             QVector<DictionaryChoice> choices() const override
             {
-                return { { "fixture", "English fixture", "en", true } };
+                return { { "fixture", "English fixture", "en", true },
+                         { "alternate", "English alternate", "en", false } };
             }
 
-            bool select(const QString &, const QString &, QString *) override { return true; }
+            bool select(const QString &, const QString &id, QString *) override
+            {
+                selected = id;
+                return true;
+            }
 
             DictionaryResult lookup(const QString &, const QString &word) override
             {
                 queries.append(word);
                 DictionaryResult result;
                 result.word = word;
-                result.dictionary = "English fixture";
-                result.dictionaryId = "fixture";
+                result.dictionary = selected == "fixture" ? "English fixture" : "English alternate";
+                result.dictionaryId = selected;
                 result.received = result.restored = true;
                 if (word == "quartz")
                     result.html = "<p>漢 missing</p>";
@@ -9889,7 +9975,9 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
             for (int y = 0; y < page->image.height() && text.isNull(); ++y) {
                 for (int x = 0; x < page->image.width(); ++x) {
                     if (qGray(page->image.pixel(x, y)) < 100) {
-                        text = QPoint(x + 2, y + page->topHeight() + 2);
+                        text = QPoint(x + 2 + fixture.state().value("margin_pixels").toInt(),
+                                      y + page->topHeight() + 2
+                                              + fixture.state().value("top_margin_pixels").toInt());
                         break;
                     }
                 }
@@ -9910,6 +9998,23 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         auto *definition = static_cast<ui::PagedText *>(fixture.widget("dictionaryDefinition"));
         auto *headword = qobject_cast<QLabel *>(fixture.widget("dictionaryWord"));
         QVERIFY(provider && canvas && reader && definition && headword);
+        if (webKit) {
+            SavedWords saved(fixture.paths.directory);
+            QVector<SavedWord> rows;
+            bool loaded = false;
+            saved.load({}, [&](bool ok, QVector<SavedWord> value) {
+                rows = std::move(value);
+                loaded = ok;
+            });
+            QTRY_VERIFY(loaded);
+            QCOMPARE(rows.size(), 1);
+            QVERIFY(sourcePositionFromToken(
+                            rows.first().position,
+                            fixture.state().value("fingerprint").toString().toLatin1())
+                            .valid());
+            QVERIFY(rows.first().context.contains(rows.first().word));
+            QVERIFY(!rows.first().definition.isEmpty());
+        }
         const auto original = headword->text();
         QVERIFY(!fixture.visible("dictionaryBack"));
         QVERIFY(fixture.press("dictionaryNext"));
@@ -9993,10 +10098,30 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QCOMPARE(page->annotationHandleRect(false), trailing);
         QCOMPARE(fixture.state().value("position"), position);
 
+        if (webKit) {
+            QVERIFY(fixture.press("dictionarySelect"));
+            QTRY_VERIFY(fixture.visible("dictionaryChoice1"));
+            QVERIFY(fixture.press("dictionaryChoice1"));
+            QTRY_COMPARE(fixture.widget("dictionarySelect")->toolTip(),
+                         QString("English alternate"));
+            const auto identity = fixture.state().value("book").toString();
+            QCOMPARE(storage::readBookState(fixture.paths, identity)
+                             .object.value("dictionary_id")
+                             .toString(),
+                     QString("alternate"));
+            QCOMPARE(fixture.state().value("position"), position);
+        }
         QVERIFY(fixture.press("dictionaryClose"));
         QTRY_VERIFY(!fixture.visible("dictionary"));
         QVERIFY(page->annotationHandleRect(true).isEmpty());
         QCOMPARE(fixture.state().value("position"), position);
+        if (webKit) {
+            fixture.window.readerWindow()->close();
+            QTRY_VERIFY(fixture.window.idle());
+            fixture.window.openBook(fixture.directory.filePath("lookup.epub"));
+            QTRY_COMPARE(opened.count(), 2);
+            QCOMPARE(provider->selected, QString("alternate"));
+        }
     }
 
     // Checks book search from a dictionary lookup: edited query, results, navigation and return to the original position.
@@ -16743,6 +16868,33 @@ printf '[{"file":"%s.png","scene":"%s"}]' "$3" "$KOBALT_GALLERY_CAPTURE" > "$2/p
         QTRY_VERIFY(labelText(fixture, "activityReadingFigure") != hours);
     }
 
+    void sourceStatisticsUnits()
+    {
+        Fixture fixture;
+        QVERIFY(fixture.prepared);
+        ChapterGraph graph(nullptr);
+        graph.resize(ui::px(600), ui::px(700));
+        graph.setData({ { "Chapter", "source", -1, 0, 1000000000 } }, { 0, -1, 1, 1000000 }, true,
+                      {});
+        graph.setChapterNumber(1, 1);
+        graph.setSourceProgress(50, true, 37);
+        graph.setReading(1, 137, 60000, 120000);
+        const auto chapter = graph.findChild<QLabel *>("graphChapterWords");
+        const auto book = graph.findChild<QLabel *>("graphBookWords");
+        QVERIFY(chapter && book);
+        QVERIFY(chapter->text().contains(strings::count(37)) && chapter->text().contains('~'));
+        QVERIFY(book->text().contains(strings::count(137)) && book->text().contains('~'));
+        const auto time = graph.findChild<QLabel *>("graphBookDetail");
+        QVERIFY(time);
+        QCOMPARE(time->text().simplified(),
+                 strings::get("stats.time_left")
+                         .arg(strings::get("stats.duration_minutes").arg(2))
+                         .simplified());
+        graph.setSourceProgress(50, true);
+        QVERIFY(chapter->text().isEmpty()); // Unknown words cannot use relative bar weights.
+        QVERIFY(book->text().contains(strings::count(137)));
+    }
+
     void graphMode_data() { screenshotVariants(); }
 
     // The graph mode survives closing Settings and reopening a book.
@@ -21959,7 +22111,9 @@ private slots:
         captureBook = { { "title", "Native source-progress fixture" },
                         { "fixture", "Synthetic EPUB with equally sized prose sections" } };
         const auto restoreBook = qScopeGuard([previousBook] { captureBook = previousBook; });
-        Fixture fixture(dark);
+        Fixture fixture(dark, false, false, true, false, false, [](ReaderHostServices &services) {
+            services.development.detailedStateReports = true;
+        });
         QVERIFY(fixture.prepared);
         auto preferences = storage::readJson(fixture.paths.preferences());
         preferences["rendering_engine"] = "webkit";
@@ -21985,6 +22139,9 @@ private slots:
         QSignalSpy opened(&fixture.window, &desktop::Window::bookOpened);
         fixture.window.openBook(fixture.directory.filePath("progress.epub"));
         QTRY_COMPARE_WITH_TIMEOUT(opened.count(), 1, 10000);
+        QTRY_VERIFY(fixture.state().value("session_reading_ms").toDouble() > 0);
+        const auto firstActiveTime = fixture.state().value("session_reading_ms").toDouble();
+        QTRY_VERIFY(fixture.state().value("session_reading_ms").toDouble() > firstActiveTime);
         auto *page = static_cast<ReadingPage *>(fixture.widget("readingPage"));
         QVERIFY(page);
         const auto first = page->image.copy();
@@ -21998,6 +22155,25 @@ private slots:
         QVERIFY(fixture.widget("readingMenuProgress")->accessibleName().contains('~'));
         QTRY_COMPARE(page->progressTicks, QVector<double>({ 0.5 }));
         QVERIFY(capture(fixture, name + "-menu"));
+        QTRY_VERIFY(fixture.visible("navigationStats"));
+        QVERIFY(fixture.widget("navigationStats")->isEnabled());
+        QVERIFY(fixture.press("navigationStats"));
+        QTRY_VERIFY(fixture.visible("chapterBars"));
+        QTRY_VERIFY(labelText(fixture, "graphBookPercent").contains('~'));
+        QVERIFY(labelText(fixture, "graphChapterPercent").contains('~'));
+        QVERIFY(labelText(fixture, "graphBookFigure").isEmpty());
+        QTRY_VERIFY(labelText(fixture, "graphChapterWords").contains('~'));
+        QTRY_VERIFY(labelText(fixture, "graphBookWords").contains('~'));
+        QTRY_VERIFY(fixture.state().value("word_counts").toObject().value("ready").toBool());
+        const auto words = fixture.state().value("word_counts").toObject();
+        QVERIFY(words.value("ready").toBool() && words.value("estimated").toBool());
+        QVERIFY(words.value("total_words").toDouble() > 1000);
+        QVERIFY(words.value("total_words").toDouble() < 100000);
+        QTRY_VERIFY(
+                fixture.state().value("reading_estimates").toObject().value("book_ms").toDouble()
+                > 0);
+        QCOMPARE(page->image, first);
+        QVERIFY(capture(fixture, name + "-native-source-stats"));
         QVERIFY(fixture.press("navigationSeek"));
         QTRY_VERIFY(fixture.visible("bookPositionIndicator"));
         auto *navigator = dynamic_cast<ui::PageScrubber *>(fixture.widget("pageScrubber"));
@@ -22012,11 +22188,37 @@ private slots:
         QCOMPARE(static_cast<QLabel *>(fixture.widget("scrubberRangeEnd"))->text(),
                  strings::percentage(100));
         QVERIFY(capture(fixture, name + "-navigate"));
+        QTRY_VERIFY(fixture.visible("scrubberOverviewToggle"));
+        QVERIFY(fixture.press("scrubberOverviewToggle"));
+        QTRY_VERIFY(fixture.visible("scrubberOverview"));
+        QTRY_VERIFY_WITH_TIMEOUT(navigator->previewReady(), 10000);
+        QVERIFY(!fixture.visible("scrubberZoomIn") && !fixture.visible("scrubberZoomOut"));
+        auto *overview = fixture.widget("scrubberOverview");
+        QVERIFY(overview->accessibleDescription().contains('~'));
+        QVERIFY(capture(fixture, name + "-native-source-map"));
+        const QPoint destination(overview->width() * 3 / 4, overview->height() / 2);
+        QTest::mousePress(overview, Qt::LeftButton, Qt::NoModifier, destination);
+        QCOMPARE(page->image, first); // A drag must not start foreground navigation.
+        QEvent cancelled(QEvent::TouchCancel);
+        QApplication::sendEvent(overview, &cancelled);
+        QTest::mouseRelease(overview, Qt::LeftButton, Qt::NoModifier, destination);
+        QCOMPARE(page->image, first);
+        QTest::mousePress(overview, Qt::LeftButton, Qt::NoModifier, destination);
+        QTest::mouseRelease(overview, Qt::LeftButton, Qt::NoModifier, destination);
+        QTRY_VERIFY_WITH_TIMEOUT(
+                !fixture.state().value("busy").toBool() && page->progressFraction > 0.4, 10000);
+        QVERIFY(page->progressFraction < 0.65);
+        QVERIFY(page->image != first);
         const int inset = ui::metrics::control::sliderInset;
         const auto point = [&](int percent) {
             return QPoint(inset + (rail->width() - 2 * inset) * percent / 100,
                           rail->rect().center().y());
         };
+        QVERIFY(fixture.click(rail, point(0)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+                !fixture.state().value("busy").toBool() && page->progressFraction < 0.01, 10000);
+        QCOMPARE(page->image, first);
+        QTRY_VERIFY_WITH_TIMEOUT(navigator->previewReady(), 10000);
         QVERIFY(fixture.click(rail, point(75)));
         QTRY_VERIFY_WITH_TIMEOUT(
                 !fixture.state().value("busy").toBool() && page->progressFraction > 0.6, 10000);
@@ -22035,7 +22237,13 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(
                 !fixture.state().value("busy").toBool() && page->progressFraction < 0.01, 10000);
         QCOMPARE(page->image, first);
+        QVERIFY(fixture.click(rail, point(100)));
+        QTRY_VERIFY_WITH_TIMEOUT(
+                !fixture.state().value("busy").toBool() && page->progressFraction > 0.9, 10000);
         fixture.window.readerWindow()->close();
+        QTRY_VERIFY(fixture.visible("finishBook"));
+        QVERIFY(capture(fixture, name + "-native-finish"));
+        QVERIFY(fixture.press("markFinished"));
         QTRY_VERIFY_WITH_TIMEOUT(fixture.window.idle(), 10000);
     }
 

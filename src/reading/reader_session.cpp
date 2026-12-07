@@ -3,6 +3,7 @@
 #include "support/qt_compat.h"
 #include "support/percentage_text.h"
 #include "reader_session.h"
+#include "render/page_refresh_regions.h"
 #include "opening_job.h"
 #include "publication/source_position.h"
 #include "publication/web_resources.h"
@@ -1413,6 +1414,7 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
                      const QByteArray &fingerprint, bool preview = false)
 {
     frame.image = page.image;
+    frame.content = page.content;
     frame.imageBodySize = page.viewport.body;
     frame.imageOrigin = page.viewport.content.topLeft();
     frame.imagePaper = page.appearance.darkMode ? Qt::black : Qt::white;
@@ -1425,6 +1427,8 @@ void applyWebKitPage(ReaderFrame &frame, const webkit::Page &page, quint64 job, 
             - page.viewport.content.height();
     frame.pageInfo = page.pages;
     frame.mainSourceProgress = {};
+    frame.mainSourceFirst = frame.mainSourceAfter = {};
+    frame.sourceReading = {};
     if (page.pages.bookPages.exact() && page.pages.bookPage.exact())
         frame.pageInfo.bookProgress = Query<double>::exact(
                 pageProgressFraction(page.pages.bookPage.value(), page.pages.bookPages.value()),
@@ -1502,6 +1506,10 @@ void ReaderSession::openWebKit(const QString &renderer, OpeningOutput output,
     webKitClient_ = new webkit::BookClient(renderer, std::move(output.webSource), capacity);
     const auto anchor = webKitClient_->contains(output.webStart) ? output.webStart : Location{};
     QPointer<ReaderSession> guard(this);
+    webKitClient_->wordsChanged = [guard] {
+        if (guard)
+            guard->refreshWebKitWords();
+    };
     pendingWebKitOpen_ = [guard, lease, job, identity, finished, progress,
                           output = std::move(output)](webkit::Page page) mutable {
         if (!guard || guard->revision != job || guard->lease_ != lease)
@@ -1633,7 +1641,10 @@ void ReaderSession::refreshWebKitMainRange()
             || webKitClient_->hasDefaultMainBounds();
     frame.state["main_text_bounded"] = bounded;
     frame.mainSourceProgress = sourceProgress();
+    frame.mainSourceFirst = Query<double>::estimated(0, QueryBasis::Bytes);
+    frame.mainSourceAfter = Query<double>::estimated(1, QueryBasis::Bytes);
     if (!bounded) {
+        refreshWebKitWords();
         const auto ticks = webKitClient_->chapterTicks(
                 0, 1, frame.state.value("hide_nonlinear_fragments").toBool(),
                 frame.imageBodySize.width() / qMax(1, readingPixels(12)));
@@ -1645,6 +1656,8 @@ void ReaderSession::refreshWebKitMainRange()
         return;
     }
     frame.mainSourceProgress = Query<double>::pending({ lease_->generation(), 0 });
+    frame.mainSourceFirst = frame.mainSourceAfter = frame.mainSourceProgress;
+    refreshWebKitWords();
     const auto request = ++webKitMainRequest_;
     QPointer<ReaderSession> guard(this);
     webKitMainBounds(marks, false, [guard, request, marks](auto first, auto after) {
@@ -1685,12 +1698,15 @@ void ReaderSession::refreshWebKitMainRange()
                         return;
                     }
                     const auto current = guard->sourceProgress();
+                    guard->frame.mainSourceFirst = start;
+                    guard->frame.mainSourceAfter = end;
                     guard->frame.mainSourceProgress =
                             Query<double>::estimated(qBound(0.0,
                                                             (current.value() - start.value())
                                                                     / (end.value() - start.value()),
                                                             1.0),
                                                      QueryBasis::Bytes, current.generation());
+                    guard->refreshWebKitWords();
                     guard->frame.chapterTicks = guard->webKitClient_->chapterTicks(
                             start.value(), end.value(), filtered,
                             guard->frame.imageBodySize.width() / qMax(1, readingPixels(12)));
@@ -1733,7 +1749,7 @@ void ReaderSession::webKitChapterBoundaryActions(
         for (bool start : { true, false }) {
             const auto key = start ? "start" : "end";
             for (bool reset : { false, true }) {
-                auto marks = original;
+                auto marks = qt::editableObject(original);
                 double first = value(inputs->oldFirst), after = value(inputs->oldAfter);
                 if (reset) {
                     if (!marks.contains(key))
@@ -1817,8 +1833,14 @@ void ReaderSession::refreshWebKitChapters()
         if (!guard || guard->revision != job || guard->lease_ != lease || lease->revoked()
             || guard->busy() || guard->frame.pageStart != position)
             return;
-        const bool changed = guard->frame.contentsSelection != selection;
+        const auto map = guard->webKitClient_->chapterSourceMap(
+                guard->frame.state.value("hide_nonlinear_fragments").toBool());
+        const auto &previous = guard->frame.sourceChapterMap;
+        const bool changed = guard->frame.contentsSelection != selection
+                || map.state() != previous.state()
+                || (map.ready() && previous.ready() && map.value() != previous.value());
         guard->frame.contentsSelection = selection;
+        guard->frame.sourceChapterMap = map;
         guard->frame.chapterSourceProgress = guard->webKitClient_->chapterProgress(
                 selection, guard->frame.state.value("hide_nonlinear_fragments").toBool());
         guard->frame.chapterSpinePages = guard->webKitClient_->chapterUsesSpinePages(selection);
@@ -1830,6 +1852,69 @@ void ReaderSession::refreshWebKitChapters()
         if (guard && changed && guard->updated)
             guard->updated();
     });
+}
+
+void ReaderSession::refreshWebKitWords()
+{
+    if (!webKitClient_ || !lease_ || lease_->revoked() || busy() || frame.image.isNull())
+        return;
+    SourceReadingStats next;
+    next.filtered = frame.state.value("hide_nonlinear_fragments").toBool();
+    const auto words = [this, &next](double first, double after) {
+        return webKitClient_->sourceWords(first, after, next.filtered);
+    };
+    const auto count = [](const Query<double> &value) -> qint64 {
+        return value.ready() ? qint64(std::round(value.value())) : -1;
+    };
+    const auto current = sourceProgress();
+    next.volume = count(words(0, 1));
+    if (current.ready()) {
+        const auto before = words(0, current.value());
+        if (before.ready())
+            next.before = before.value();
+        next.volumeLeft = count(words(current.value(), 1));
+    }
+    if (frame.mainSourceFirst.ready() && frame.mainSourceAfter.ready()) {
+        const double first = frame.mainSourceFirst.value(), after = frame.mainSourceAfter.value();
+        next.main = count(words(first, after));
+        if (current.ready())
+            next.mainLeft = count(words(qBound(first, current.value(), after), after));
+    }
+    QVector<ChapterLink> graph;
+    if (frame.sourceChapterMap.ready()) {
+        const auto &map = frame.sourceChapterMap.value();
+        QVector<int> order;
+        for (int i = 0; i < map.starts.size(); ++i)
+            if (map.starts[i] >= 0)
+                order.append(i);
+        std::stable_sort(order.begin(), order.end(),
+                         [&](int a, int b) { return map.starts[a] < map.starts[b]; });
+        bool complete = true;
+        for (int i = 0; i < order.size(); ++i) {
+            const int index = order[i];
+            const double first = map.starts[index];
+            const double after = i + 1 < order.size() ? map.starts[order[i + 1]] : map.after;
+            auto chapter = frame.chapters[index];
+            chapter.words = count(words(first, after));
+            chapter.page = -1;
+            complete = complete && chapter.words >= 0;
+            graph.append(std::move(chapter));
+            if (index == frame.contentsSelection.current) {
+                next.chapter = graph.last().words;
+                if (current.ready())
+                    next.chapterLeft = count(words(qBound(first, current.value(), after), after));
+            }
+        }
+        if (!complete)
+            graph.clear();
+    }
+    const bool changed = next != frame.sourceReading || graph != frame.chapterGraph;
+    frame.sourceReading = next;
+    frame.totalWords = next.volume;
+    frame.mainWords = next.main;
+    frame.chapterGraph = std::move(graph);
+    if (changed && updated)
+        updated();
 }
 
 void ReaderSession::refreshWebKitPrintedPage()
@@ -2692,6 +2777,10 @@ void ReaderSession::cancelPendingTurn()
 
 void ReaderSession::pauseHybridTurnPreparation(bool paused)
 {
+#ifdef KOBALT_WITH_WEBKIT
+    if (webKitClient_)
+        webKitClient_->pauseWords(paused);
+#endif
     if (paused) {
         auto allowed = HybridTurnPreparation::Allowed;
         background_->hybridTurn.compare_exchange_strong(allowed, HybridTurnPreparation::Paused,
@@ -3758,10 +3847,22 @@ bool ReaderSession::currentSourceFrame(quint64 job) const
 
 void ReaderSession::annotationPageEdges(std::function<void(AnnotationPageEdges)> finished)
 {
+#ifdef KOBALT_WITH_WEBKIT
     if (usesWebKit()) {
-        finished({});
+        if (!webKitClient_ || busy()) {
+            finished({});
+            return;
+        }
+        QPointer<ReaderSession> guard(this);
+        webKitClient_->annotationPageEdges([guard, job = revision,
+                                            finished](AnnotationPageEdges edges) {
+            if (guard)
+                finished(guard->currentSourceFrame(job) && !guard->busy() ? std::move(edges)
+                                                                          : AnnotationPageEdges{});
+        });
         return;
     }
+#endif
     auto engine = engine_;
     QPointer<ReaderSession> guard(this);
     const auto job = revision;
@@ -3951,9 +4052,53 @@ void ReaderSession::wordAt(QPoint point, std::function<void(WordSelection)> fini
             Qt::QueuedConnection);
 }
 
+bool ReaderSession::canPreviewImage(QPoint point) const
+{
+    return pageImageAtPoint(frame.image.size(), imageContent().images, point - imageOrigin());
+}
+
+QRect ReaderSession::singleImage() const
+{
+    return pageSingleImage(frame.image.size(), imageContent()).translated(imageOrigin());
+}
+
 void ReaderSession::imageAt(QPoint point, std::function<void(QImage)> finished,
                             const QString &resource)
 {
+#ifdef KOBALT_WITH_WEBKIT
+    if (usesWebKit()) {
+        const auto scope = webResources();
+        const auto address = resource.isEmpty() && webKitClient_
+                ? webKitClient_->imageResource(point)
+                : resource;
+        if (busy() || !scope || address.isEmpty()) {
+            finished({});
+            return;
+        }
+        const auto lease = lease_;
+        const auto job = revision;
+        QPointer<ReaderSession> guard(this);
+        qt::invoke(
+                engineWorker(),
+                [scope, address, lease, job, guard, finished] {
+                    const auto image =
+                            lease && !lease->revoked() ? scope->image(address.toUtf8()) : QImage();
+                    qt::invoke(
+                            qApp,
+                            [guard, job, lease, image, finished] {
+                                if (guard)
+                                    finished(guard->currentSourceFrame(job)
+                                                             && guard->lease_ == lease
+                                                             && !guard->busy()
+                                                     ? image
+                                                     : QImage());
+                            },
+                            Qt::QueuedConnection);
+                },
+                Qt::QueuedConnection);
+        return;
+    }
+#endif
     if (running)
         return;
     auto engine = engine_;
@@ -4779,7 +4924,7 @@ void ReaderSession::chapterBoundaryActions(
                     const auto key = start ? "start" : "end";
                     for (bool reset : { false, true }) {
                         bool deferred = false;
-                        auto marks = original;
+                        auto marks = qt::editableObject(original);
                         if (reset) {
                             if (!marks.contains(key))
                                 continue;

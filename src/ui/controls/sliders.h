@@ -87,9 +87,11 @@ class RangeOverview final : public QWidget
 {
 public:
     explicit RangeOverview(QWidget *parent);
-    void setRange(int count, int first, int last, int current);
+    void setRange(int count, int first, int last, int current, bool lens = true);
+    void setMarkers(QVector<int> values);
     QRect windowBounds() const;
     std::function<void(int)> moved;
+    std::function<void(int)> committed;
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -101,6 +103,8 @@ protected:
 
 private:
     int count = 1, first = 0, last = 0, current = 0;
+    QVector<int> markers;
+    bool lens = true;
     int original = 0;
     qreal grab = 0;
     bool tracking = false;
@@ -109,6 +113,7 @@ private:
     int xAt(int value) const;
     void begin(qreal x);
     void move(qreal x);
+    void finish();
     void cancel();
 };
 

@@ -5,6 +5,7 @@
 #ifdef KOBALT_WITH_WEBKIT
 
 #  include "viewport.h"
+#  include "render/page_content.h"
 #  include "engine/query.h"
 #  include "engine/links.h"
 #  include "engine/types.h"
@@ -71,6 +72,8 @@ struct Page
     Location anchor;
     Location pageEnd;
     QVector<PageLink> links;
+    QVector<QPair<QString, QRect>> images;
+    PageContent content;
     spike::Revision revision;
     Restoration restoration = Restoration::Unresolved;
     int spineIndex = 0;
@@ -112,6 +115,11 @@ public:
     void cancelPreview();
 
     void accept(Page &);
+    // Source text measurements run on the existing worker in bounded idle steps.
+    // Every returned count remains estimated until CSS visibility is known.
+    Query<double> sourceWords(double first, double after, bool hideNonlinear) const;
+    void pauseWords(bool paused);
+    Post wordsChanged;
     BookClient *recover();
 
     bool contains(const Location &location) const
@@ -133,6 +141,8 @@ public:
                          QString *fragment = nullptr) const;
     void linkDetails(const PageLink &, std::function<void(LinkDetails)>);
     void wordAt(QPoint, std::function<void(WordSelection)>);
+    void annotationPageEdges(std::function<void(AnnotationPageEdges)>);
+    QString imageResource(QPoint point) const;
     void rangeRects(const QString &start, const QString &end, std::function<void(QVector<QRect>)>);
     void rangeGeometry(const QString &start, const QString &end,
                        std::function<void(AnnotationGeometry)>);
@@ -159,6 +169,7 @@ public:
     // Unvisited fragments remain unknown; spine counts stay separate.
     void chapterSelection(std::function<void(ChapterSelection)>);
     Query<double> chapterProgress(ChapterSelection, bool hideNonlinear) const;
+    Query<ChapterSourceMap> chapterSourceMap(bool hideNonlinear) const;
     bool chapterUsesSpinePages(ChapterSelection) const;
     QVector<double> chapterTicks(double first, double after, bool hideNonlinear, int maximum) const;
     void searchText(const QString &, SearchCursor, SearchScope, bool first,
@@ -180,6 +191,7 @@ private:
     void resource(const spike::Message &);
     void resourceChunk(quint64, unsigned);
     void submit();
+    void scheduleWords();
     void sendUserStyle();
     void fail(QString);
     void settled();
@@ -231,6 +243,9 @@ private:
     Completion complete_;
     Post queuedRender_;
     bool hideNonlinear_ = false;
+    QVector<qint64> sourceWords_; // -1 pending, -2 unavailable
+    int wordItem_ = -1;
+    bool wordPending_ = false, wordsPaused_ = false, wordRetry_ = false;
 
     struct QueuedPreview
     {

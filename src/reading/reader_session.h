@@ -1,4 +1,5 @@
 #pragma once
+#include "render/page_content.h"
 #include "engine/engine.h"
 #include "open_request.h"
 #include "reading_progress.h"
@@ -79,12 +80,16 @@ struct ReaderFrame
     quint64 renderId = 0;
     PageInfo pageInfo;
     Query<double> mainSourceProgress, chapterSourceProgress;
+    Query<double> mainSourceFirst, mainSourceAfter;
+    SourceReadingStats sourceReading;
+    Query<ChapterSourceMap> sourceChapterMap;
     // The selected ToC range is proved to be the complete displayed spine.
     bool chapterSpinePages = false;
     Location sourceLocation;
     int turnDirection = 0;
     bool formattingWarning = false;
     QImage image;
+    PageContent content;
     // Confirmed body geometry is separate from a smaller engine snapshot.
     // Empty size/origin retain the full-image placement used by Blaze.
     QSize imageBodySize;
@@ -421,6 +426,14 @@ public:
 
     QImage image() const { return frame.image; }
 
+    PageContent imageContent() const
+    {
+        return usesWebKit() ? frame.content : pageContent(frame.image);
+    }
+
+    bool canPreviewImage(QPoint) const;
+    QRect singleImage() const;
+
     QSize imageBodySize() const
     {
         return frame.imageBodySize.isEmpty() ? frame.image.size() : frame.imageBodySize;
@@ -510,6 +523,10 @@ public:
     }
 
     const Query<double> &sourceProgress() const { return frame.pageInfo.sourceProgress; }
+
+    const SourceReadingStats &sourceReadingStats() const { return frame.sourceReading; }
+
+    LayoutGeneration readingGeneration() const { return frame.pageInfo.chapterPage.generation(); }
 
     const Query<double> &mainSourceProgress() const { return frame.mainSourceProgress; }
 
@@ -730,6 +747,13 @@ public:
 
     QVector<ChapterLink> chapterGraph() const { return frame.chapterGraph; }
 
+    const Query<ChapterSourceMap> &sourceChapterMap() const { return frame.sourceChapterMap; }
+
+    bool chapterGraphAvailable() const
+    {
+        return !usesWebKit() || frame.sourceChapterMap.ready() || frame.totalWords >= 0;
+    }
+
     ChapterSelection contentsSelection() const { return frame.contentsSelection; }
 
     ChapterSelection graphSelection() const { return frame.graphSelection; }
@@ -764,6 +788,7 @@ private:
     void dispatchWebKit();
     void refreshWebKitPrintedPage();
     void refreshWebKitChapters();
+    void refreshWebKitWords();
     void previewWebKitPage(int delta, QSize bounds, QStringList bookmarkPositions,
                            std::function<void(QImage, bool)>);
     quint64 webKitPrintedRequest_ = 0;

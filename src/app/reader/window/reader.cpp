@@ -171,8 +171,6 @@ void Reader::checkpoint()
 
 void Reader::observeReading()
 {
-    if (session->usesWebKit())
-        return;
     if (closing || exitPending || lifecycleHidden || !isVisible() || services.suspended()) {
         if (!closing && !exitPending && services.suspended())
             book->sleepReading(preferences);
@@ -2299,26 +2297,49 @@ void Reader::lookupWebKitWord(QPoint point)
     session->wordAt(point, [guard, epoch](WordSelection word) {
         if (!guard || guard->lookupEpoch != epoch)
             return;
-        guard->lookupPending = false;
-        if (!word.text.isEmpty() && !word.rectangles.isEmpty() && !guard->closing
-            && !guard->exitPending && !guard->lifecycleHidden && !guard->services.suspended()) {
-            const auto result = guard->dictionary->lookup(guard->book->identity(), word.text);
-            if (!guard || guard->lookupEpoch != epoch || guard->lifecycleHidden)
-                return;
-            guard->page->mark(word.rectangles);
-            QRect bounds;
-            for (const auto &rect : word.rectangles)
-                bounds = bounds.united(rect);
-            guard->lookupBounds = bounds.translated(
-                    guard->page->mapTo(guard, QPoint(0, guard->page->topHeight())));
-            guard->dictionaryHistory.clear();
-            guard->dictionaryVisit = { word.text, result };
-            guard->lookupPosition = word.start;
-            guard->lookupContext.clear();
-            guard->showDictionaryVisit();
+        if (word.text.isEmpty() || word.rectangles.isEmpty()) {
+            guard->lookupPending = false;
+            guard->updateOrientationBlock();
+            guard->updateLinkReturn();
+            return;
         }
-        guard->updateOrientationBlock();
-        guard->updateLinkReturn();
+        const auto frame = guard->session->renderId();
+        const auto layout = guard->session->layoutRevision();
+        guard->session->textRange(
+                word.start, word.end,
+                [guard, epoch, word, frame, layout](TextRange range) {
+                    if (!guard || guard->lookupEpoch != epoch)
+                        return;
+                    guard->lookupPending = false;
+                    if (guard->session->busy() || guard->session->renderId() != frame
+                        || guard->session->layoutRevision() != layout) {
+                        guard->updateOrientationBlock();
+                        guard->updateLinkReturn();
+                        return;
+                    }
+                    if (!word.text.isEmpty() && !word.rectangles.isEmpty() && !guard->closing
+                        && !guard->exitPending && !guard->lifecycleHidden
+                        && !guard->services.suspended()) {
+                        const auto result =
+                                guard->dictionary->lookup(guard->book->identity(), word.text);
+                        if (!guard || guard->lookupEpoch != epoch || guard->lifecycleHidden)
+                            return;
+                        guard->page->mark(word.rectangles);
+                        QRect bounds;
+                        for (const auto &rect : word.rectangles)
+                            bounds = bounds.united(rect);
+                        guard->lookupBounds = bounds.translated(
+                                guard->page->mapTo(guard, QPoint(0, guard->page->topHeight())));
+                        guard->dictionaryHistory.clear();
+                        guard->dictionaryVisit = { word.text, result };
+                        guard->lookupPosition = word.start;
+                        guard->lookupContext = range.context;
+                        guard->showDictionaryVisit();
+                    }
+                    guard->updateOrientationBlock();
+                    guard->updateLinkReturn();
+                },
+                true);
     });
 }
 
@@ -2439,7 +2460,8 @@ void Reader::activateNavigation(kobalt::NavigationDestination destination)
     using Nav = kobalt::NavigationDestination;
     if (session->usesWebKit() && destination != Nav::Chapters && destination != Nav::Bookmarks
         && destination != Nav::Light && destination != Nav::Seek && destination != Nav::Annotate
-        && destination != Nav::Search && destination != Nav::Text && destination != Nav::Layout)
+        && destination != Nav::Search && destination != Nav::Text && destination != Nav::Layout
+        && destination != Nav::Stats)
         return;
     session->cancelPendingTurn();
     if (destination == Nav::Bookmarks) {
@@ -2675,7 +2697,7 @@ void Reader::syncNavigation()
     const bool zen = zenMode();
     const auto menuStyle = pageNavigation::menuView(preferences);
     const bool statsAvailable =
-            !session->usesWebKit() && features::enabled(preferences, features::Stats);
+            session->chapterGraphAvailable() && features::enabled(preferences, features::Stats);
     // Only Zen mode's reading stats use the estimates here.
     const bool zenStats = zen && preferences.value("zen_stats").toBool(false);
     const auto estimates = zenStats ? book->estimates() : decltype(book->estimates()){};
@@ -2699,7 +2721,7 @@ void Reader::syncNavigation()
             imageSuggestionPosition = position;
             imageSuggestionDismissed = false;
         }
-        const auto imageTarget = pageSingleImage(page->image);
+        const auto imageTarget = session->singleImage();
         bool imageFootnote = false;
         if (!imageTarget.isEmpty())
             for (const auto &link : session->pageLinks())
@@ -3166,7 +3188,7 @@ void Reader::toggleGraph()
 
 void Reader::openGraph()
 {
-    if (session->usesWebKit())
+    if (!session->chapterGraphAvailable())
         return;
     if (!features::enabled(preferences, features::Stats))
         return;
@@ -4090,6 +4112,7 @@ void Reader::describe(QJsonObject &state)
         }
         state["word_counts"] =
                 kobalt::qt::object({ { "ready", session->totalWords() >= 0 },
+                                     { "estimated", session->usesWebKit() },
                                      { "total_words", double(session->totalWords()) },
                                      { "main_words", double(session->mainWords()) },
                                      { "words", counts },

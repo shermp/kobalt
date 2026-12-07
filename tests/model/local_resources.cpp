@@ -2,6 +2,9 @@
 #include "publication/local_resources.h"
 #include "publication/publication.h"
 #include "publication/web_resources.h"
+#include "publication/page_estimate.h"
+#include "publication/source_position.h"
+#include "render/page_content.h"
 #ifdef KOBALT_WITH_WEBKIT
 #  include "reading/opening_job.h"
 #endif
@@ -143,6 +146,26 @@ void checkWebResources(const QString &fixture, const QString &scratch)
     require(!cover.isNull() && cover.width() <= coverBounds.width()
                     && cover.height() <= coverBounds.height(),
             "The admitted cover did not fit its requested bounds");
+    const auto illustration = book->image(book->url("OEBPS/cover.png"));
+    require(!illustration.isNull() && !imageContentId(illustration).isEmpty()
+                    && imageContentId(illustration)
+                            == imageContentId(book->image(book->url("OEBPS/cover.png")))
+                    && book->image(QByteArray("file:///tmp/absent.png")).isNull()
+                    && book->image(chapter).isNull(),
+            "Illustration extraction did not retain an admitted resource identity");
+    const auto expectedWords = measurePageEstimate(reading.bytes);
+    WebResources::WordStep measured;
+    int steps = 0;
+    do {
+        measured = book->measureWordsStep(book->spine().indexOf("OEBPS/chapter1.xhtml"));
+        ++steps;
+    } while (!measured.complete && steps < 1000);
+    require(expectedWords.parsed && measured.complete && measured.words == expectedWords.words
+                    && steps
+                            == qMax(1,
+                                    int((reading.bytes.size() + pageEstimatePart - 1)
+                                        / pageEstimatePart)),
+            "Source word measurement did not reuse the bounded shared text counter");
     const auto prefix = chapter.left(chapter.indexOf("/OEBPS/"));
     const auto requests = cache->statistics()["requests"].toInt();
     for (const auto &url :
@@ -200,6 +223,82 @@ void checkWebResources(const QString &fixture, const QString &scratch)
             resourceLease = std::make_shared<SourceLease>();
         return openLocalWebResources(scratch, std::move(resourceLease), &error);
     };
+    {
+        const auto original = files["OPS/ch ap.xhtml"];
+        files["OPS/ch ap.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>"
+                + QByteArray("source words ").repeated(2500) + "</p></body></html>";
+        auto words = openSynthetic(opf);
+        require(bool(words), "Could not open stepped word fixture");
+        auto step = words->measureWordsStep(0);
+        require(!step.complete, "Source counting consumed an entire long document in one step");
+        while (!step.complete)
+            step = words->measureWordsStep(0);
+        require(step.words == 5000,
+                "Stepped source measurement split logical words at chunk boundaries");
+        words.reset();
+        files["OPS/ch ap.xhtml"] = QByteArray(WebResources::maximumWordItemBytes + 1, 'x');
+        auto oversized = openSynthetic(opf);
+        require(oversized && oversized->measureWordsStep(0).complete
+                        && oversized->measureWordsStep(0).words == -1
+                        && oversized->read(oversized->url("OPS/ch ap.xhtml")).bytes.size()
+                                == WebResources::maximumWordItemBytes + 1,
+                "Advisory source counting accepted an oversized item");
+        oversized.reset();
+        files["OPS/ch ap.xhtml"] = original;
+    }
+    {
+        const auto original = files["OPS/ch ap.xhtml"];
+        files["OPS/ch ap.xhtml"] =
+                "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                "<p>Before sentence.</p><p>Alpha <em>café</em> ends here. Next sentence!</p>"
+                "<script>Hidden context.</script><p>Last word.</p></body></html>";
+        files["OPS/second.xhtml"] = "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                                    "<p>Other section.</p></body></html>";
+        auto package = opf;
+        package.replace(
+                "</manifest>",
+                "<item id='two' href='second.xhtml' media-type='application/xhtml+xml'/></manifest>");
+        package.replace("</spine>", "<itemref idref='two'/></spine>");
+        auto source = openSynthetic(package);
+        require(bool(source), "Could not open source interaction fixture");
+        const auto token = [&](const QString &href, QVector<int> path, int offset, bool after) {
+            Location at;
+            at.href = href;
+            at.path = std::move(path);
+            at.offset = offset;
+            at.after = after;
+            return sourcePositionToken(at, source->fingerprint());
+        };
+        const auto first = source->spine()[0], second = source->spine()[1];
+        const auto word = source->textRange(token(first, { 1, 0 }, 0, true),
+                                            token(first, { 1, 0 }, 4, false), true);
+        require(word.text == QString::fromUtf8("café")
+                        && word.context == QString::fromUtf8("Alpha café ends here."),
+                qPrintable(QString("Sentence context lost inline text: %1 / %2")
+                                   .arg(word.text, word.context)));
+        const auto left = token(first, { 3 }, 0, true), leftEnd = token(first, { 3 }, 4, false);
+        const auto right = token(second, { 0 }, 0, true), rightEnd = token(second, { 0 }, 5, false);
+        const auto spanning = source->selectionRange({ right, rightEnd, left, leftEnd });
+        require(spanning.start == left && spanning.end == rightEnd
+                        && spanning.text == "Last word. Other" && !spanning.text.contains("Hidden"),
+                "Cross-section selection did not retain source order and visible text");
+        const auto overlaps = source->intersectingRanges(
+                left, rightEnd,
+                { { left, leftEnd },
+                  { right, rightEnd },
+                  { QStringLiteral("/legacy/anchor"), QStringLiteral("/legacy/end") } });
+        require(overlaps == QVector<int>({ 0, 1 }),
+                "Cross-section overlap handling lost valid highlights or changed an unresolved anchor");
+        const auto edges =
+                source->pageWords(token(first, { 1 }, 0, true), token(first, { 1 }, 18, false));
+        require(edges.first.text == "Alpha" && edges.second.text == "here"
+                        && !edges.first.start.isEmpty() && !edges.second.end.isEmpty(),
+                qPrintable(QString("Visible word boundaries were not resolved: %1 / %2")
+                                   .arg(edges.first.text, edges.second.text)));
+        source.reset();
+        files["OPS/ch ap.xhtml"] = original;
+        files.remove("OPS/second.xhtml");
+    }
     auto navigationOpf = opf;
     navigationOpf.replace("<package ", "<package version='3.0' ");
     navigationOpf.replace("</manifest>",

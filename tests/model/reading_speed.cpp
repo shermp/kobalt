@@ -121,6 +121,46 @@ int main()
     }
     require(capped.estimates(page(0)).bookMilliseconds < 8000000,
             "Old history prevented learning a faster pace");
+    ReadingSpeed source;
+    const auto sourceFrame = [](int index, double before, quint64 layout = 1,
+                                bool filtered = false) {
+        ReadingActivity activity;
+        activity.position = QStringLiteral("source-%1").arg(index);
+        activity.turnDirection = 1;
+        activity.sourceFlow = true;
+        activity.sourceWordsBefore = before;
+        activity.sourceGeneration = { 19, layout };
+        activity.sourceFiltered = filtered;
+        return activity;
+    };
+    source.observe(sourceFrame(0, 0), 0);
+    auto countedMetadata = sourceFrame(0, 0);
+    countedMetadata.totalWords = 30000;
+    source.observe(countedMetadata, 50000);
+    source.observe(sourceFrame(1, 300), 100000);
+    const auto sourceState = source.state();
+    require(source.dirty() && sourceState.value("samples").toInt() == 1
+                    && sourceState.value("words").toDouble() == 300
+                    && sourceState.value("milliseconds").toDouble() == 100000,
+            "A confirmed source turn without page counts did not train local pace");
+    auto jump = sourceFrame(7, 2100);
+    jump.turnDirection = 0;
+    source.observe(jump, 200000);
+    source.observe(sourceFrame(8, 2400, 2), 300000);
+    source.observe(sourceFrame(9, 2700, 2, true), 400000);
+    source.observe(sourceFrame(8, 2400, 2, true), 500000);
+    unchanged(source, sourceState, "Source jump, reflow, filter or backward movement trained pace");
+    require(source.estimatesWords(300, 3000).chapterMilliseconds > 0
+                    && qAbs(source.estimatesWords(300, 3000).bookMilliseconds
+                            - source.estimatesWords(300, 3000).chapterMilliseconds * 10)
+                            < 10
+                    && source.estimatesWords(-1, 3000).chapterMilliseconds == -1,
+            "Source remaining-word estimates require or invent page counts");
+    ReadingSpeed sourceRestored;
+    sourceRestored.restore(sourceState);
+    require(sourceRestored.estimatesWords(300, 3000).bookMilliseconds
+                    == source.estimatesWords(300, 3000).bookMilliseconds,
+            "Source-trained pace did not use shared persistence");
     std::puts(
             "PASS: rough estimates, persisted partial/learned pace, sample filtering and bounded adaptation");
 }

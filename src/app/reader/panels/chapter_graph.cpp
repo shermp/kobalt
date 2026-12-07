@@ -348,6 +348,18 @@ void ChapterGraph::setProgress(const QString &title, int chapterPage, int chapte
     arrange();
 }
 
+void ChapterGraph::setSourceProgress(int chapterPercent, bool active, qint64 chapterWords)
+{
+    if (sourceProgress == active && sourceChapterPercent == chapterPercent
+        && sourceChapterWords == chapterWords)
+        return;
+    sourceProgress = active;
+    sourceChapterPercent = chapterPercent;
+    sourceChapterWords = chapterWords;
+    refreshCells();
+    arrangeWords();
+}
+
 void ChapterGraph::setChapterNumber(int number, int count)
 {
     chapterNumber = number > 0 && count > 0 ? number : 0;
@@ -395,7 +407,9 @@ static QString duration(qint64 milliseconds, bool shortForm = false)
 void ChapterGraph::refreshCells()
 {
     const auto &p = progress;
-    const int chapterValue = pageProgressPercent(qMax(1, p.chapterPage) - 1, p.chapterPages);
+    const int chapterValue = sourceProgress
+            ? sourceChapterPercent
+            : pageProgressPercent(qMax(1, p.chapterPage) - 1, p.chapterPages);
     const int bookValue = p.bookPercent >= 0 ? qBound(0, p.bookPercent, 100)
                                              : pageProgressPercent(p.page, p.pages);
     const int left = qMax(0, p.chapterPages - p.chapterPage + 1),
@@ -411,27 +425,36 @@ void ChapterGraph::refreshCells()
                                    : strings::get(p.useScreens ? "common.screens" : "common.pages"))
             : p.chapterPages > 0 ? strings::get("stats.last_chapter")
                                  : QString();
-    const auto wordTotal = [](qint64 count) {
-        if (count == 1)
-            return strings::get("words.count_one");
-        return count >= 0 ? strings::get("stats.words").arg(strings::count(count)) : QString();
+    const auto wordTotal = [this](qint64 count) {
+        if (count < 0)
+            return QString();
+        const auto text = count == 1 ? strings::get("words.count_one")
+                                     : strings::get("stats.words").arg(strings::count(count));
+        return sourceProgress ? strings::get("common.estimated_total").arg(text) : text;
     };
     // A chapter's total waits for the counts, and a failed count never shows
     // the page lengths that the chart falls back to.
-    const qint64 chapterTotal = words >= 0 && ready && error.isEmpty() && selection.current >= 0
+    const qint64 chapterTotal = sourceProgress ? sourceChapterWords
+            : words >= 0 && ready && error.isEmpty() && selection.current >= 0
                     && selection.current < chapters.size()
             ? chapters[selection.current].words
             : -1;
+    const auto percent = [this](int value) {
+        if (value < 0)
+            return QString();
+        const auto text = strings::percentage(value);
+        return sourceProgress ? strings::get("common.estimated_total").arg(text) : text;
+    };
     chapterCell->set(p.chapterPages > 0 ? QString::number(left) : QString(),
                      p.chapterPages > 0 ? remainingScreenUnit(left, p.useScreens) : QString(), next,
-                     p.chapterPages > 0 ? strings::percentage(chapterValue) : QString(),
+                     (sourceProgress || p.chapterPages > 0) ? percent(chapterValue) : QString(),
                      chapterTime >= 0 ? duration(chapterTime, true) : QString(),
                      wordsInCells() ? wordTotal(chapterTotal) : QString());
     chapterCell->percent->setAccessibleName(strings::get("chapter_graph.chapter_progress")
                                                     .arg(strings::percentArgument(chapterValue)));
     bookCell->set(p.pages > 0 ? QString::number(remaining) : QString(),
                   p.pages > 0 ? remainingScreenUnit(remaining, p.useScreens) : QString(),
-                  bookTime >= 0 ? duration(bookTime) : QString(), strings::percentage(bookValue),
+                  bookTime >= 0 ? duration(bookTime) : QString(), percent(bookValue),
                   bookTime >= 0 ? duration(bookTime, true) : QString(),
                   wordsInCells() ? wordTotal(words) : QString());
     bookCell->percent->setAccessibleName(
@@ -638,8 +661,8 @@ int ChapterGraph::chartHeight() const
             qMin(width(), parentWidget() ? parentWidget()->height() : availableHeight);
     const int growth = qBound(0, (shortEdge - int(chapters::growthShortEdge)) / 2,
                               int(chapters::maximumGrowth));
-    const int extra =
-            qMin(int(growth * chapterSpread / 3), qMax(0, room - base - int(chapters::exposedPaper)));
+    const int extra = qMin(int(growth * chapterSpread / 3),
+                           qMax(0, room - base - int(chapters::exposedPaper)));
     // Leave the text and cells intact when only a very short chart fits.
     const int least = base - chapters::barsHeight + 2;
     return qBound(least, room, base + extra);

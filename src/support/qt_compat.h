@@ -88,6 +88,13 @@ inline QJsonObject object(std::initializer_list<JsonField> fields)
     return result;
 }
 
+// Firmware Qt 5.2 cannot safely insert into a shared empty subobject. Keep
+// populated copies shared, but start an empty edit with its own object.
+inline QJsonObject editableObject(const QJsonObject &value)
+{
+    return value.isEmpty() ? QJsonObject() : value;
+}
+
 inline QJsonArray array(std::initializer_list<QJsonValue> values)
 {
     QJsonArray result;

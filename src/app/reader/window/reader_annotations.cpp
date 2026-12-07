@@ -547,7 +547,7 @@ bool Reader::beginAnnotationDrag(QPoint point, int boundary)
     annotationDraft->invalidate();
     annotationPopover->hide();
     annotationDrag.begin(AnnotationDrag::Boundary(boundary), point);
-    if (annotationDrag.handle && !session->usesWebKit())
+    if (annotationDrag.handle)
         loadAnnotationDragEdges();
     else
         requestAnnotationDrag();
@@ -681,8 +681,12 @@ void Reader::finishAnnotationDrag(bool cancelled)
 {
     setAnnotationDragRefresh(false);
     if (!annotationDrag.active()) {
-        if (annotationDrag.takeAwaitedRelease() && !cancelled && !annotationMode)
-            lookupSelection();
+        if (annotationDrag.takeAwaitedRelease() && !cancelled) {
+            if (!annotationMode)
+                lookupSelection();
+            else if (!annotationDraft->range().start.isEmpty())
+                annotationReopen.start();
+        }
         return;
     }
     if (cancelled) {
@@ -700,7 +704,7 @@ void Reader::requestAnnotationDrag()
     if (!annotationDrag.active() || annotationDrag.requestPending || session->busy()
         || lifecycleHidden || services.suspended())
         return;
-    const bool usesPageEdges = annotationDrag.handle && !session->usesWebKit();
+    const bool usesPageEdges = annotationDrag.handle;
     if (annotationDrag.turn || (usesPageEdges && annotationDrag.edges.first.text.isEmpty()))
         return;
     if (usesPageEdges) {

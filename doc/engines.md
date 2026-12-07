@@ -36,7 +36,12 @@ temporary comparisons use the current publication. Unsupported synthetic
 thickness, Bold Mode, tracking, hanging punctuation, vertical
 justification and chapter-start alignment controls stay hidden and their saved
 values survive other edits. Native Settings writes use the profile writer
-asynchronously. Book statistics and KOSync integration remain separate work.
+asynchronously. A resolved source chapter map supplies estimated chapter lengths
+and percentages in Stats and source navigation in the book map. Local reading
+time/history and source-based completion use the shared activity owner. Source
+text measurements supply estimated word totals, local pace and remaining time
+without whole-book layout. Unavailable measurements remain blank. KOSync and
+native Kobo activity synchronization remain deferred.
 
 Hide non-linear fragments filters ordinary WebKit traversal using OPF spine
 linearity. The complete admitted spine and source paths remain unchanged, so
@@ -44,10 +49,23 @@ links, Chapters, bookmarks and saved positions can still open skipped content.
 Known filtered page totals omit those sections; an intentionally visited hidden
 section has no page index in that filtered total. Inline asides remain visible.
 
+WebKit uses the shared dictionary, saved-word and annotation workflows. Dictionary
+context comes from bounded source sentences; words split by ordinary inline
+formatting retain their source endpoints. Selection handles continue across pages
+and adjacent spine sections when the source excerpt is available. Unknown legacy
+anchors stay saved for a separate translation path.
+
+Footnote previews retain basic paragraph, list and emphasis formatting in the
+shared popup. Admitted PNG, JPEG, GIF and WebP resources open through the shared
+image viewer. Visible image geometry travels with the confirmed frame; its
+metadata stays beside the leased pixels. Inspection decodes the admitted resource
+on the worker, without another WebView or a copy of the reading frame. Inline
+artwork without an extractable admitted resource remains on the reading page.
+
 Confirmed font family, size and line spacing save per book without a page turn. Text size
 uses the shared density-aware 6–48 pt range, and line spacing uses 100–300%.
 Both reflow around the current source location.
-The host and renderer require wire version 14 together; older renderer installations
+The host and renderer require wire version 15 together; older renderer installations
 are rejected cleanly.
 
 Native normalization exposes publisher margins, bounded chapter-start spacing,

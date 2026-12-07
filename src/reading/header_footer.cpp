@@ -54,7 +54,7 @@ QString pageFraction(int page, int pages, bool estimated, bool useScreens)
 }
 
 // A standalone estimate remains approximate while reading history accumulates.
-QString timeLeft(qint64 milliseconds, bool learningPace, bool approximate)
+QString timeLeft(qint64 milliseconds, bool learningPace, bool approximate, bool estimated)
 {
     if (milliseconds < 0)
         return learningPace ? strings::get("header_footer.learning_pace") : QString();
@@ -68,7 +68,7 @@ QString timeLeft(qint64 milliseconds, bool learningPace, bool approximate)
             ? strings::get("stats.duration_minutes").arg(minutes)
             : strings::get("stats.duration_hours").arg(minutes / 60).arg(minutes % 60);
     const auto result = strings::get("header_footer.time_left").arg(time);
-    return learningPace ? strings::get("stats.approximate_time").arg(result) : result;
+    return learningPace || estimated ? strings::get("stats.approximate_time").arg(result) : result;
 }
 
 // What a page field shows while chapter mode has no page numbers yet. An
@@ -550,12 +550,12 @@ Content content(Field field, const Values &values, bool uppercase)
         result.text = values.time;
         break;
     case Field::ChapterTimeLeft:
-        result.text =
-                timeLeft(values.chapterMilliseconds, values.learningPace, values.approximateTime);
+        result.text = timeLeft(values.chapterMilliseconds, values.learningPace,
+                               values.approximateTime, values.timeEstimated);
         break;
     case Field::BookTimeLeft:
-        result.text =
-                timeLeft(values.bookMilliseconds, values.learningPace, values.approximateTime);
+        result.text = timeLeft(values.bookMilliseconds, values.learningPace, values.approximateTime,
+                               values.timeEstimated);
         break;
     case Field::ChapterPercent:
         if (values.useSourceChapterPercent)

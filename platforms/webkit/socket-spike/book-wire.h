@@ -408,6 +408,7 @@ struct BookFrame
     std::vector<BookLink> links = {};
     BookAnchor pageEnd = {};
     retained::SourceExtent source = {};
+    std::vector<BookLink> images = {};
 
     std::string encode(const FrameSpec &frame) const
     {
@@ -428,6 +429,15 @@ struct BookFrame
                 break;
             link.append(data);
             ++data[count];
+        }
+        const auto imageCount = data.size();
+        data.push_back(0);
+        for (const auto &image : images) {
+            if (image.uri.size() > 1800 || data[imageCount] == 24
+                || data.size() + image.uri.size() + 10 > maxPayload - headerSize)
+                break;
+            image.append(data);
+            ++data[imageCount];
         }
         return data;
     }
@@ -464,6 +474,18 @@ struct BookFrame
             if (!link.decode(data, offset))
                 return false;
             links.push_back(std::move(link));
+        }
+        if (offset >= data.size())
+            return false;
+        const auto imageCount = read(data.data() + offset++, 1);
+        if (imageCount > 24)
+            return false;
+        images.clear();
+        for (unsigned i = 0; i < imageCount; ++i) {
+            BookLink image;
+            if (!image.decode(data, offset) || image.note)
+                return false;
+            images.push_back(std::move(image));
         }
         return offset == data.size();
     }

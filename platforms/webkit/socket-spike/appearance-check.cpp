@@ -57,10 +57,20 @@ int main()
     frame.revision = page.revision;
     frame.columns = 2;
     frame.source = { true, 25, 100 };
+    frame.images.push_back({ "kobalt-epub://book-1/cover.png", 2, 3, 100, 200, false });
     spike::BookFrame decoded;
     if (!decoded.decode(frame.encode(page.frame)) || !decoded.source.valid()
-        || decoded.source.before != 25 || decoded.source.total != 100)
+        || decoded.source.before != 25 || decoded.source.total != 100 || decoded.images.size() != 1
+        || decoded.images[0].uri != frame.images[0].uri || decoded.images[0].width != 100)
         return 1;
+    const auto imageFrame = frame.encode(page.frame);
+    for (size_t size = 0; size < imageFrame.size(); ++size)
+        if (decoded.decode(imageFrame.substr(0, size)))
+            return 1;
+    frame.images[0].note = true;
+    if (decoded.decode(frame.encode(page.frame)))
+        return 1;
+    frame.images[0].note = false;
     for (const auto source :
          { retained::SourceExtent{ true, 101, 100 }, retained::SourceExtent{ false, 25, 100 },
            retained::SourceExtent{ true, 0, 0 } }) {

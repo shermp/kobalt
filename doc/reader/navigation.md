@@ -39,6 +39,7 @@ In Chapters, tap the three dots beside Close for publisher navigation.
   - WebKit's layout-derived page totals also keep `~` after every section has been visited. These observations do not yet establish exact reading pages. Bookmarks and Return to passage keep their source destination without displaying an unverified whole-book page number.
   - Chapters selects the entry at the current source passage, including nested starts within one spine section. Unvisited fragment targets remain unknown until their section is opened. The measured section's page count remains separate from this selection.
   - Progress-bar chapter breaks use the same source estimate as the bar, including the selected main-text range and non-linear flow. They wait when unresolved fragments could change the chosen set; body-only chapter starts can appear immediately.
+  - The book map becomes available when its chapter destinations have resolved. It shows chapter breaks and the current chapter on the whole-volume source scale. Dragging changes the selected range; releasing navigates to its start. Cancelling the gesture keeps the current passage. Page-count zoom controls remain hidden for this source map.
 - Bluetooth remotes and keyboards turn pages with the arrow keys, like Nickel's reader: right and down go forward, left and up go back. Other remote keys, such as page up and down, volume and media keys, do nothing, as in Nickel's reader.
 
 - Paginated lists and text panels also accept horizontal swipes: swipe left for Next and right for Previous.

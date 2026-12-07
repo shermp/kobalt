@@ -229,6 +229,8 @@ struct Values
     int wholeBookPercent = -1;
     qint64 wholeBookMilliseconds = -1;
     bool wholeBookFailed = false;
+    // Source-count confidence is independent of the user's coarse time mode.
+    bool timeEstimated = false;
 };
 
 // One slot's text, and a battery icon drawn after it when `batteryIcon` is set.

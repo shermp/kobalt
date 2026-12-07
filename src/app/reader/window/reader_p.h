@@ -906,7 +906,7 @@ private:
     DictionaryVisit dictionaryVisit;
     QVector<DictionaryVisit> dictionaryHistory;
     QRect lookupBounds;
-    quint64 lookupEpoch = 0;
+    quint64 lookupEpoch = 0, dictionaryChoiceEpoch = 0;
     bool lookupPending = false;
     void dismissLookup(bool keepGesture = false);
     void dismissDictionary();

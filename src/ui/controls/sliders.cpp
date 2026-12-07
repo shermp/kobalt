@@ -294,21 +294,31 @@ RangeOverview::RangeOverview(QWidget *parent) : QWidget(parent)
     setFocusPolicy(Qt::NoFocus);
 }
 
-void RangeOverview::setRange(int values, int begin, int end, int reading)
+void RangeOverview::setRange(int values, int begin, int end, int reading, bool showLens)
 {
     values = qMax(1, values);
     begin = qBound(0, begin, values - 1);
     end = qBound(begin, end, values - 1);
     reading = qBound(0, reading, values - 1);
-    if (count == values && first == begin && last == end && current == reading) {
+    if (count == values && first == begin && last == end && current == reading
+        && lens == showLens) {
         return;
     }
+    lens = showLens;
     count = values;
     first = begin;
     last = end;
     current = reading;
     setAccessibleDescription(
             strings::get("reader.zoom_range").arg(first + 1).arg(last + 1).arg(count));
+    update();
+}
+
+void RangeOverview::setMarkers(QVector<int> values)
+{
+    if (markers == values)
+        return;
+    markers = std::move(values);
     update();
 }
 
@@ -366,6 +376,10 @@ void RangeOverview::paintEvent(QPaintEvent *)
                      int(metrics::control::border), metrics::scrubber::overviewDashHeight },
                    Qt::LeftEdge, divider);
     }
+    for (const int marker : markers) {
+        if (marker > 0 && marker < count - 1)
+            painter.fillRect(xAt(marker), track.top(), border, track.height(), divider);
+    }
     const int cap =
             qMin(window.width(),
                  qBound(int(metrics::scrubber::overviewBracketMinimum), qRound(window.width() * .1),
@@ -377,7 +391,7 @@ void RangeOverview::paintEvent(QPaintEvent *)
     const int icon = qMin(int(metrics::scrubber::overviewIcon),
                           qMin(window.width(), window.height())
                                   - 2 * int(metrics::scrubber::overviewIconPadding));
-    if (icon > 0) {
+    if (lens && icon > 0) {
         const int diameter = qMin(int(metrics::scrubber::overviewLens),
                                   qMin(window.width(), window.height()) - 2 * border);
         painter.save();
@@ -417,17 +431,29 @@ void RangeOverview::move(qreal x)
     }
     const int target =
             qRound(qBound(qreal(0), valueAt(x) - grab, qreal(count - 1 - (last - first))));
-    if (target != first && moved) {
-        moved(target);
+    if (target != first) {
+        setRange(count, target, target + last - first, current, lens);
+        if (moved)
+            moved(target);
     }
+}
+
+void RangeOverview::finish()
+{
+    const bool changed = tracking && first != original;
+    tracking = false;
+    if (changed && committed)
+        committed(first);
 }
 
 void RangeOverview::cancel()
 {
     const bool restore = tracking && first != original;
     tracking = false;
-    if (restore && moved) {
-        moved(original);
+    if (restore) {
+        setRange(count, original, original + last - first, current, lens);
+        if (moved)
+            moved(original);
     }
 }
 
@@ -451,9 +477,8 @@ bool RangeOverview::event(QEvent *event)
         } else {
             move(points.first().x());
         }
-        if (event->type() == QEvent::TouchEnd) {
-            tracking = false;
-        }
+        if (event->type() == QEvent::TouchEnd)
+            finish();
         event->accept();
         return true;
     }
@@ -476,7 +501,7 @@ void RangeOverview::mouseReleaseEvent(QMouseEvent *event)
 {
     if (isPointerMouse(event) && event->button() == Qt::LeftButton) {
         move(mousePosition(event).x());
-        tracking = false;
+        finish();
     }
 }
 

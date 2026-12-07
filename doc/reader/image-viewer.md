@@ -1,6 +1,6 @@
 # Image viewer
 
-Long-press a large illustration or the cover on a reading page to open the image viewer.
+Long-press a large illustration or the cover on a reading page to open the image viewer. WebKit uses the same viewer for admitted image resources. Inline drawings without an extractable resource stay on the reading page.
 
 - Small ornaments and narrow wordmarks keep their reading gestures.
 - Image eligibility uses the displayed image area, so low-resolution illustrations can still open. Image-only footnote references keep their note behavior.

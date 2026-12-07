@@ -60,7 +60,7 @@
 ## Highlights and notes
 
 - Each highlight stores `id`, `start`, `end`, `text`, `chapter` and `created`.
-- WPE stores fingerprint-bound `Location` tokens in the existing `start` and `end` fields. Ranges the active engine cannot resolve stay in storage.
+- WPE stores fingerprint-bound `Location` tokens in the existing `start` and `end` fields. A supported range can span adjacent spine sections. Ranges the active engine cannot resolve stay in storage and are excluded from overlap edits.
 - Optional `color` is `gray` (default), `yellow`, `green`, `blue` or `pink`. Optional `style` is `shaded` (default), `underline` or `dotted`. Unknown values stay through edits and show a fallback.
 - Optional `sentence_start` and `sentence_end` objects record endpoint provenance with `enabled` and `chosen_start` or `chosen_end`.
 - Optional `note` is plain text. A missing note is empty. Notes keep Unicode and line breaks. Passage edits and appearance changes keep the note.

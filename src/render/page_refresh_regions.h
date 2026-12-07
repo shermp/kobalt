@@ -4,6 +4,8 @@
 #include <QRegion>
 
 namespace kobalt {
+struct PageRegions;
+struct PageContent;
 
 inline bool hasVisibleColor(QRgb pixel)
 {
@@ -23,7 +25,9 @@ struct PageRefreshRegions
 PageRefreshRegions pageRefreshRegions(const QImage &image);
 // Image-viewer targets use displayed size, independently of source resolution.
 bool pageImageAtPoint(const QImage &image, QPoint point);
+bool pageImageAtPoint(QSize size, const PageRegions &, QPoint point);
 // Empty unless the page has exactly one eligible image and no body text.
 QRect pageSingleImage(const QImage &image);
+QRect pageSingleImage(QSize size, const PageContent &);
 
 } // namespace kobalt

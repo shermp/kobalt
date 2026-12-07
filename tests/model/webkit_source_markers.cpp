@@ -3,6 +3,7 @@
 #include "engine/engine_worker.h"
 #include "publication/local_resources.h"
 #include "publication/source_lease.h"
+#include "publication/page_estimate.h"
 #include "publication/source_position.h"
 #include "support/qt_compat.h"
 #include "reading/reader_session.h"
@@ -163,6 +164,7 @@ int main(int argc, char **argv)
     admitted.exec();
     auto *client = new webkit::BookClient(QString::fromLocal8Bit(argv[1]), std::move(source),
                                           QSize(640, 800));
+    client->pauseWords(true);
     quint64 layout = 0;
     const auto render = [&](QSize size, unsigned pixels, const Location &target = Location{}) {
         QEventLoop loop;
@@ -266,6 +268,59 @@ int main(int argc, char **argv)
         return result;
     };
     auto first = render(QSize(480, 640), 24);
+    require(!client->sourceWords(0, 1, false).ready(),
+            "First frame waited for source counts despite the paused counter");
+    AnnotationPageEdges pageEdges;
+    QEventLoop edgesDone;
+    bool edgesReady = false;
+    client->annotationPageEdges([&](AnnotationPageEdges value) {
+        pageEdges = std::move(value);
+        edgesReady = true;
+        edgesDone.quit();
+    });
+    if (!edgesReady)
+        edgesDone.exec();
+    require(pageEdges.first.text == "Ordinary" && !pageEdges.last.text.isEmpty()
+                    && !pageEdges.first.rectangles.isEmpty() && !pageEdges.last.rectangles.isEmpty()
+                    && pageEdges.continuesAfter && !pageEdges.continuesBefore,
+            "WebKit page-edge selection did not expose current text geometry and continuation");
+    Location crossEnd;
+    crossEnd.href = "two.xhtml";
+    crossEnd.path = { 0 };
+    crossEnd.offset = 5;
+    crossEnd.after = false;
+    AnnotationGeometry crossGeometry;
+    QEventLoop geometryDone;
+    client->rangeGeometry(pageEdges.first.start, sourcePositionToken(crossEnd, fingerprint),
+                          [&](AnnotationGeometry value) {
+                              crossGeometry = std::move(value);
+                              QTimer::singleShot(0, &geometryDone, &QEventLoop::quit);
+                          });
+    geometryDone.exec();
+    require(!crossGeometry.rectangles.isEmpty() && crossGeometry.start.visible
+                    && !crossGeometry.end.visible,
+            "Cross-section highlight geometry did not clip to the displayed document");
+    const auto firstImageKey = first.image.cacheKey();
+    QEventLoop counted;
+    client->wordsChanged = [&] {
+        if (client->sourceWords(0, 1, false).ready())
+            counted.quit();
+    };
+    client->pauseWords(false);
+    if (!client->sourceWords(0, 1, false).ready())
+        counted.exec();
+    client->wordsChanged = {};
+    const auto totalWords = client->sourceWords(0, 1, false);
+    const auto firstWords = client->sourceWords(0, firstSpineEnd, false);
+    qint64 expected = 0;
+    for (const auto *href : { "one.xhtml", "two.xhtml", "three.xhtml" })
+        expected += measurePageEstimate(files[href]).words;
+    require(totalWords.ready() && !totalWords.exact() && totalWords.basis() == QueryBasis::Words
+                    && qRound64(totalWords.value()) == expected && firstWords.ready()
+                    && qRound64(firstWords.value()) == measurePageEstimate(body).words
+                    && first.image.cacheKey() == firstImageKey,
+            "Source counts lost confidence, altered the frame or disagreed with shared measurements");
+
     const auto original = first.image.copy();
     const auto earlyTarget =
             QString::fromUtf8(client->resources()->url(client->resources()->spine().first()))
@@ -375,6 +430,18 @@ int main(int argc, char **argv)
     first.image = {};
     auto reflow = render(QSize(620, 780), 32);
     require(printedPage() == "iv", "Current publisher label changed after reflow");
+    AnnotationGeometry reflowedSelection;
+    QEventLoop reflowGeometryDone;
+    client->rangeGeometry(pageEdges.first.start, pageEdges.first.end,
+                          [&](AnnotationGeometry value) {
+                              reflowedSelection = std::move(value);
+                              QTimer::singleShot(0, &reflowGeometryDone, &QEventLoop::quit);
+                          });
+    reflowGeometryDone.exec();
+    require(!reflowedSelection.rectangles.isEmpty() && reflowedSelection.start.visible
+                    && reflowedSelection.end.visible
+                    && reflowedSelection.rectangles != pageEdges.first.rectangles,
+            "Saved source selection did not obtain fresh geometry after reflow");
     const auto after = markers(fragments);
     textAnchor.after = false; // A fresh query after reflow, rather than a cached result.
     require(boundary(textAnchor).ready() && boundary(textAnchor).value() == textBoundary.value(),
@@ -480,6 +547,22 @@ int main(int argc, char **argv)
                         && tickModel->chapterTicks(0, 1, true, 20)
                                 == QVector<double>({ rounded(1.0 / 3), rounded(2.0 / 3) }),
                 "Unneeded nested fragments delayed body ticks or non-linear flow changed their scale");
+        require(!tickModel->chapterSourceMap(false).ready(),
+                "Unvisited nested content produced an incomplete source length graph");
+        const auto filteredMap = tickModel->chapterSourceMap(true);
+        require(filteredMap.ready() && !filteredMap.exact()
+                        && filteredMap.basis() == QueryBasis::Bytes
+                        && filteredMap.value().starts
+                                == QVector<double>({ 0, -1, 1.0 / 3, 2.0 / 3, -1 }),
+                "Filtered source graph waited for excluded content or changed its scale");
+        const QVector<ChapterLink> unordered = { { "Later", "later" },
+                                                 { "First", "first" },
+                                                 { "Duplicate", "duplicate" } };
+        const auto lengths = chapterSourceLengths(unordered, { { 0.5, 0, 0 }, 0.75 });
+        require(lengths.size() == 3 && lengths[0].title == "First" && lengths[0].words == 0
+                        && lengths[1].words == 500000000 && lengths[2].words == 250000000
+                        && lengths[1].page == -1,
+                "Source graph lost source order, duplicate boundaries or its exclusive end");
         tickModel->close();
         require(!tickModel->chapterProgress({}, false).ready(),
                 "A closing source client retained usable chapter progress");

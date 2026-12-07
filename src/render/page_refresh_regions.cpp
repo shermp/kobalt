@@ -5,11 +5,15 @@ namespace kobalt {
 
 bool pageImageAtPoint(const QImage &image, QPoint point)
 {
-    const auto regions = pageContent(image).images;
-    if (image.isNull() || !regions.known)
+    return pageImageAtPoint(image.size(), pageContent(image).images, point);
+}
+
+bool pageImageAtPoint(QSize size, const PageRegions &regions, QPoint point)
+{
+    if (size.isEmpty() || !regions.known)
         return false;
-    const quint64 area = quint64(image.width()) * image.height();
-    const int minimumSide = qMin(image.width(), image.height()) * .08;
+    const quint64 area = quint64(size.width()) * size.height();
+    const int minimumSide = qMin(size.width(), size.height()) * .08;
     for (const auto &rect : regions.rectangles)
         if (rect.contains(point) && rect.width() >= minimumSide && rect.height() >= minimumSide
             && quint64(rect.width()) * rect.height() * 20 >= area)
@@ -19,10 +23,14 @@ bool pageImageAtPoint(const QImage &image, QPoint point)
 
 QRect pageSingleImage(const QImage &image)
 {
-    const auto content = pageContent(image);
+    return pageSingleImage(image.size(), pageContent(image));
+}
+
+QRect pageSingleImage(QSize size, const PageContent &content)
+{
     const auto &regions = content.images;
     if (!content.imageOnly || !regions.known || regions.rectangles.size() != 1
-        || !pageImageAtPoint(image, regions.rectangles.first().center()))
+        || !pageImageAtPoint(size, regions, regions.rectangles.first().center()))
         return {};
     return regions.rectangles.first();
 }
